@@ -128,6 +128,28 @@ class Traces(unittest.TestCase):
         self.assertEqual(e.finish(run, {})["status"], "completed")
         self.assertEqual(e.tracer.dropped, 2)
 
+    def test_a_resumed_run_reads_back_from_a_local_directory_as_one_tree(self):
+        out = self.tmp / "signals"
+        env = {"OBSERVABILITY_DIR": str(out), "OBSERVABILITY_TENANT": "tenant-a"}
+
+        def engine_():  # each one a process of its own, with its own pipeline
+            return engine.Engine(self.tmp / "runs", workers=dict(engine.WORKERS, echo=echo), log=lambda *a: None,
+                                 tracer=signals.from_env("workflows-hive/engine", "test", env))
+        first = engine_()
+        run = first.open("loop")
+        first.append(run, {"id": "a", "worker": "echo", "input": {}})
+        first.execute(run)
+        second = engine_()
+        run = second.load(run["runId"])
+        second.append(run, {"id": "b", "worker": "echo", "input": {}})
+        second.finish(second.execute(run), {})
+        merged, report = signals.export.read(out, "tenant-a")
+        self.assertEqual((report["read"], report["invalid"]), (3, 0))
+        lines = signals.export.tree(merged)
+        self.assertEqual([line.strip().split("  ")[0] for line in lines],
+                         [lines[0], "io.werkrbee.run", "io.werkrbee.step", "io.werkrbee.step"])
+        self.assertIn("$0.0010", lines[2])
+
     def test_untraced_by_default_and_unchanged(self):
         e = engine.Engine(self.tmp / "plain", workers=dict(engine.WORKERS, echo=echo), log=lambda *a: None)
         self.assertIsNone(e.tracer)

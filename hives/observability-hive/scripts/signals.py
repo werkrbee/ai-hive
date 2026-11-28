@@ -3,16 +3,21 @@
 
 Standard library only. A producer asks for a Tracer once, with from_env(), and gets None
 when nothing is configured, so with observability off it sends nothing and needs no
-package; only this module and check_signals.py, both standard library, are loaded. Configured, a Tracer builds spans of the signal contract (DESIGN.md), sanitizes their
-attributes before anything is queued, and hands them to a sink:
+package; only this module, check_signals.py and export.py, all standard library, are
+loaded. Configured, a Tracer builds spans of the signal contract (DESIGN.md), sanitizes
+their attributes before anything is queued, and hands them to export.py's Pipeline, which
+applies the export policy (caps, duplicates, sampling) and passes them to its sinks:
 
-  - MemorySink keeps them in a list, for tests and for a reader in the same process.
+  - export.FileSink writes them to a local directory, one tenant's signals per folder.
   - OtlpSink sends them to an OTLP/HTTP endpoint in the OTLP JSON encoding, from a
-    background thread with a bounded queue. A full queue or a failed send drops the batch
-    and counts it; nothing a run decides waits on it or changes because of it.
+    background thread with a queue bounded in items and bytes, retrying a failed send a
+    few times. A full queue or a send that still fails drops and counts; nothing a run
+    decides waits on it or changes because of it.
+  - MemorySink keeps them in a list, for tests.
 
 Configuration, by environment, read once:
 
+  OBSERVABILITY_DIR                    a local directory to write signals to
   OTEL_EXPORTER_OTLP_TRACES_ENDPOINT   where to send spans, as a full URL; or
   OTEL_EXPORTER_OTLP_ENDPOINT          a base URL, to which /v1/traces is added
   OTEL_EXPORTER_OTLP_HEADERS           headers to send, as key=value pairs separated by commas,
@@ -20,6 +25,10 @@ Configuration, by environment, read once:
   OTEL_EXPORTER_OTLP_PROTOCOL          http/json, the only one this sink speaks, when set
   OTEL_SDK_DISABLED                    true turns emission off whatever else is set
   OBSERVABILITY_TENANT                 the opaque tenant every signal belongs to (default: local)
+  OBSERVABILITY_POLICY                 the export policy, a JSON file (default:
+                                       schema/export-policy.json)
+
+Either destination, or both, turns emission on; with neither it stays off.
 
 An endpoint must be https, or http to localhost only, so spans never cross a network in
 the clear. A configuration this seam can't honour (an endpoint in the clear, another
@@ -31,7 +40,6 @@ IDs, so a run resumed in another process continues the same trace, and a step's 
 the one its outgoing calls name as their parent in traceparent. A traceparent that comes
 in is parsed strictly (check_signals.parse_traceparent) and continued only if valid.
 """
-import atexit
 import hashlib
 import importlib.util
 import json
@@ -40,24 +48,25 @@ import os
 import queue
 import re
 import threading
+import time
+import urllib.error
 import urllib.request
 from datetime import datetime, timezone
 from pathlib import Path
 from urllib.parse import unquote, urlsplit
 
 HERE = Path(__file__).resolve().parent
-_spec = importlib.util.spec_from_file_location("observability_check_signals", HERE / "check_signals.py")
-check_signals = importlib.util.module_from_spec(_spec)
-_spec.loader.exec_module(check_signals)
+_spec = importlib.util.spec_from_file_location("observability_export", HERE / "export.py")
+export = importlib.util.module_from_spec(_spec)
+_spec.loader.exec_module(export)
+check_signals = export.check_signals  # one copy, so its exceptions are one class
 
 CONTRACT = check_signals.CONVENTIONS["contract"]
 PINS = dict(check_signals.PINS)
 SCOPE = "io.werkrbee.observability-hive"
 TENANT = re.compile(r"[A-Za-z0-9_:.-]{1,128}")
-QUEUE_ITEMS = 1024
 BATCH = 128
-FLUSH_SECONDS = 2.0
-SEND_TIMEOUT = 5.0
+RETRY = {408, 429, 500, 502, 503, 504}  # worth another try; any other reply isn't
 log = logging.getLogger("observability-hive")
 
 
@@ -164,22 +173,39 @@ _OPENER = urllib.request.build_opener(_NoRedirect)
 
 class OtlpSink:
     """Spans to an OTLP/HTTP endpoint, best effort. put() never blocks and never raises: a
-    full queue drops the span, a failed send drops its batch, and both are counted."""
+    queue full in items or bytes drops the span, a batch that still fails after its retries
+    is dropped, and both are counted. Its health names no endpoint or header."""
 
-    def __init__(self, endpoint, headers=None):
+    name = "otlp"
+
+    def __init__(self, endpoint, headers=None, policy=None):
+        limits = (policy or export.load_policy())["export"]
         self.endpoint, self.headers = endpoint, dict(headers or {})
-        self.queue = queue.Queue(maxsize=QUEUE_ITEMS)
-        self.counts = {"sent": 0, "dropped": 0, "failed": 0}
+        self.max_bytes, self.retries = limits["queueBytes"], limits["retries"]
+        self.backoff, self.timeout = limits["backoffSeconds"], limits["timeoutSeconds"]
+        self.queue = queue.Queue(maxsize=limits["queueItems"])
+        self.counts = {"sent": 0, "dropped": 0, "failed": 0, "retried": 0}
+        self.queued_bytes = 0
+        self.lag = {"lastSeconds": None, "maxSeconds": None}
         self.lock = threading.Lock()
         self.thread = threading.Thread(target=self._run, name="observability-otlp", daemon=True)
         self.thread.start()
-        atexit.register(self.flush, FLUSH_SECONDS)
 
     def put(self, signal):
         try:
-            self.queue.put_nowait(signal)
-        except queue.Full:
-            self._count("dropped")
+            size = len(json.dumps(signal))
+        except Exception:
+            size = 0  # to_otlp refuses it when it's sent, and counts it failed
+        with self.lock:
+            if self.queued_bytes + size > self.max_bytes:
+                self.counts["dropped"] += 1
+                return
+            try:
+                self.queue.put_nowait((signal, size, time.monotonic()))
+            except queue.Full:
+                self.counts["dropped"] += 1
+                return
+            self.queued_bytes += size
 
     def _count(self, what, n=1):
         with self.lock:
@@ -194,26 +220,52 @@ class OtlpSink:
                 except queue.Empty:
                     break
             try:
-                self._send(batch)
+                self._send([s for s, _, _ in batch])
             finally:
+                lag = time.monotonic() - min(t for _, _, t in batch)
+                with self.lock:
+                    self.queued_bytes -= sum(n for _, n, _ in batch)
+                    self.lag = {"lastSeconds": round(lag, 3), "maxSeconds": round(max(lag, self.lag["maxSeconds"] or 0), 3)}
                 for _ in batch:
                     self.queue.task_done()
 
     def _send(self, batch):
-        """Send one batch; anything that goes wrong counts the batch as failed, so the
-        sender thread never dies and tracing never stops for good."""
-        ok = False
+        """Send one batch, retrying a timeout, a refused connection or a reply that asks for
+        another try, with backoff; anything else, or the last failure, counts the batch as
+        failed, so the sender thread never dies and tracing never stops for good."""
         try:
+            spans = sum(1 for s in batch if s.get("kind") == "span")
             body = json.dumps(to_otlp(batch)).encode("utf-8")
-            request = urllib.request.Request(self.endpoint, data=body, method="POST",
-                                             headers={"content-type": "application/json", **self.headers})
-            with _OPENER.open(request, timeout=SEND_TIMEOUT) as r:
-                ok = 200 <= r.status < 300
-        except Exception:  # a refused redirect is an HTTPError, like any other non-2xx reply
-            ok = False
-        self._count("sent" if ok else "failed", len(batch))
+        except Exception:
+            self._count("failed", len(batch))
+            return
+        if spans < len(batch):
+            self._count("dropped", len(batch) - spans)  # only spans go over OTLP
+        if not spans:
+            return
+        for attempt in range(self.retries + 1):
+            if attempt:
+                self._count("retried")
+                time.sleep(self.backoff * 2 ** (attempt - 1))
+            try:
+                request = urllib.request.Request(self.endpoint, data=body, method="POST",
+                                                 headers={"content-type": "application/json", **self.headers})
+                with _OPENER.open(request, timeout=self.timeout) as r:
+                    if 200 <= r.status < 300:
+                        self._count("sent", spans)
+                        return
+            except urllib.error.HTTPError as e:  # a refused redirect is one too, never retried
+                if e.code not in RETRY:
+                    break
+            except Exception:  # a timeout or a refused connection
+                pass
+        self._count("failed", spans)
 
-    def flush(self, timeout=FLUSH_SECONDS):
+    def health(self):
+        with self.lock:
+            return {**self.counts, "queued": self.queue.qsize(), "queuedBytes": self.queued_bytes, "lag": dict(self.lag)}
+
+    def flush(self, timeout=2.0):
         """Wait up to timeout seconds for what is queued to be sent; True if it was."""
         done = threading.Event()
 
@@ -306,14 +358,15 @@ class Tracer:
 
 
 def from_env(producer, version, env=None):
-    """The producer's Tracer, or None: when nothing is configured, when OTEL_SDK_DISABLED is
-    set, or, with a warning, when the configuration can't be honoured safely."""
+    """The producer's Tracer, or None: when no destination is configured, when
+    OTEL_SDK_DISABLED is set, or, with a warning, when the configuration can't be honoured
+    safely."""
     env = os.environ if env is None else env
     if env.get("OTEL_SDK_DISABLED", "").strip().lower() == "true":
         return None
     try:
-        endpoint = _endpoint(env)
-        if endpoint is None:
+        endpoint, directory = _endpoint(env), env.get("OBSERVABILITY_DIR")
+        if endpoint is None and not directory:
             return None
         protocol = env.get("OTEL_EXPORTER_OTLP_TRACES_PROTOCOL") or env.get("OTEL_EXPORTER_OTLP_PROTOCOL")
         if protocol and protocol != "http/json":
@@ -321,7 +374,11 @@ def from_env(producer, version, env=None):
         tenant = env.get("OBSERVABILITY_TENANT", "local")
         if not TENANT.fullmatch(tenant):
             raise ConfigError("OBSERVABILITY_TENANT must be an opaque ID: letters, digits, _ : . -")
-    except ConfigError as e:
+        policy = export.load_policy(env.get("OBSERVABILITY_POLICY"))
+        sinks = [export.FileSink(directory, tenant, policy)] if directory else []
+        if endpoint:
+            sinks.append(OtlpSink(endpoint, _headers(env.get("OTEL_EXPORTER_OTLP_HEADERS")), policy))
+    except (ConfigError, export.PolicyError) as e:
         log.warning("observability is off: %s", e)
         return None
-    return Tracer(producer, version, OtlpSink(endpoint, _headers(env.get("OTEL_EXPORTER_OTLP_HEADERS"))), tenant)
+    return Tracer(producer, version, export.Pipeline(sinks, policy, tenant, producer), tenant)

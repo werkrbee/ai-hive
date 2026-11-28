@@ -41,6 +41,7 @@ audit entry, a budget or an approval. The boundary is in
 |------|---------------|
 | [`schema/signal.schema.json`](schema/signal.schema.json) | A signal's shape |
 | [`schema/conventions.json`](schema/conventions.json) | The pinned standards, every attribute a signal may carry with its class and stability, the names per kind, and the migrations from older conventions |
+| [`schema/export-policy.json`](schema/export-policy.json) | The export policy it ships, versioned: sampling, caps, the daily volume budget, retries, the local file's retention and the price, if any |
 | [`examples/slice.jsonl`](examples/slice.jsonl) | The first vertical slice as synthetic signals: hosted Barry's run calling Patricia over A2A, in one trace |
 | [`examples/old-conventions.jsonl`](examples/old-conventions.jsonl) | Signals written under older conventions, read through their migration |
 | [`examples/invalid.json`](examples/invalid.json) | Synthetic signals the checker must refuse, each with its reason |
@@ -89,14 +90,16 @@ the examples, and runs the tests in [`tests/`](tests).
 
 [`scripts/signals.py`](scripts/signals.py) is the seam producers call. The workflows-hive
 engine sends a span per run, step and turn through it, and the A2A server one per task, MCP
-call and model call (#144). `from_env()` returns no tracer unless an OTLP endpoint is
-configured, so with observability off nothing is sent and no package is needed; the seam's
-two standard-library scripts are still loaded with the engine and the server. Turned
-on, a `Tracer` sanitizes each span's attributes before anything is queued, checks the span
-against the contract, and hands it to a sink:
+call and model call (#144). `from_env()` returns no tracer unless a local directory or an
+OTLP endpoint is configured, so with observability off nothing is sent or written and no
+package is needed; the seam's standard-library scripts are still loaded with the engine
+and the server. Turned on, a `Tracer` sanitizes each span's attributes before anything is
+queued, checks the span against the contract, and hands it to the export pipeline
+(below), which passes it to its sinks:
 
-- `MemorySink` keeps spans in a list, for tests.
+- `FileSink` writes them to `OBSERVABILITY_DIR`, one tenant's folder each.
 - `OtlpSink` posts them in the OTLP JSON encoding from a background thread, best effort.
+- `MemorySink` keeps spans in a list, for tests.
 
 Correlation IDs travel as `io.werkrbee.<field>` span attributes, and the tenant as a
 resource attribute. A run's trace and span IDs are derived from the tenant and the run's
@@ -109,16 +112,49 @@ OTEL_EXPORTER_OTLP_TRACES_ENDPOINT=http://localhost:4318/v1/traces OBSERVABILITY
 ```
 
 The endpoint must be https, or http to localhost. A configuration the seam can't honour,
-such as a gRPC endpoint or an endpoint in the clear, leaves it off with a warning, and the
-producer still starts.
+such as a gRPC endpoint, an endpoint in the clear or a policy that doesn't check, leaves
+it off with a warning, and the producer still starts.
+
+## Export and read back
+
+[`scripts/export.py`](scripts/export.py) is the pipeline between a producer and its sinks
+(#376). It applies the export policy, [`schema/export-policy.json`](schema/export-policy.json)
+or a product's own named by `OBSERVABILITY_POLICY`, before any sink sees a signal. It
+drops a duplicate, samples spans by trace and never an error, caps a signal's size, its
+attributes and a label's values, keeps a late signal and counts it, and stops at the
+day's byte budget. It counts every signal it drops, by why. Nothing in it can raise into
+the producer. The only work on the producer's thread is the policy and, when a directory
+is set, one local append per signal; sending to a backend happens on a thread of its own.
+
+```bash
+# Write a run's spans to a local directory, then read them back as a tree
+OBSERVABILITY_DIR=/tmp/signals python3 hives/workflows-hive/scripts/run.py start word-count --input path=README.md
+python3 hives/observability-hive/scripts/export.py tree /tmp/signals
+#   trace 8193c53a…
+#     io.werkrbee.run  0.004s  $0.0145  ok  runId=run_0edd…
+#       io.werkrbee.step  0.001s  $0.0073  ok  runId=run_0edd… step=read
+
+# Each producer's last health report: counts, sinks, lag, volume and cost
+python3 hives/observability-hive/scripts/export.py health /tmp/signals
+
+# Another harness's signals, already in the contract, as imported evidence
+python3 hives/observability-hive/scripts/export.py import theirs.jsonl /tmp/signals --adapter their-format
+```
+
+The directory holds a folder per tenant, named by a lowercase form of the tenant and a
+hash of it so no two tenants share one on any filesystem, with a file per UTC day of one
+signal per line and a `health/` folder. Files are readable by their owner only. A resumed run that emits
+a span again reads back once, and a span whose parent isn't there says so. A cost no span
+recorded reads unknown, never zero. The health report names no endpoint, header or path,
+and prices the volume only when the policy gives a price; otherwise its cost is unknown.
+An imported signal names its adapter and its producer reads as imported, not instrumented;
+a capture exception it carries is dropped with the content it would let in.
 
 ## What comes next
 
-These issues come after the contract and the spans, in the order set in
+These issues come after the contract, the spans and export, in the order set in
 [`docs/sprints/p2.4.md`](../../docs/sprints/p2.4.md):
 
-- bounded export with a local file sink, retries, sampling and volume budgets, and export
-  health (#376);
 - projections for ownership and lifecycle, health, performance and quality, security
   warnings, drift and outcomes (#377 to #381);
 - backend capability maps (#382), in `backends/<backend>/`;
@@ -132,8 +168,8 @@ new dependency.
 ```text
 observability-hive/
 ├── DESIGN.md      # the signal contract, the trust boundary, privacy and threats
-├── schema/        # signal.schema.json and conventions.json
-├── scripts/       # check_signals.py: the checker and boundary helpers; signals.py: the emit seam (stdlib)
+├── schema/        # signal.schema.json, conventions.json and export-policy.json
+├── scripts/       # check_signals.py: the checker; signals.py: the emit seam; export.py: the pipeline and reader (all stdlib)
 ├── examples/      # synthetic signals, valid, old and invalid
 ├── tests/
 └── assets/

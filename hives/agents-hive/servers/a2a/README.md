@@ -405,9 +405,12 @@ keeps its class, never its message. Patricia's spans name her by persona, and a 
 by its task and client, the keys her ledger entry has; her server isn't configured with
 her passport, so they don't yet carry its version or digest as the engine's spans do.
 
-It is off by default: with no OTLP endpoint set, nothing is sent and no request carries
-`traceparent`. Set `OTEL_EXPORTER_OTLP_TRACES_ENDPOINT` (or `OTEL_EXPORTER_OTLP_ENDPOINT`)
-and `OBSERVABILITY_TENANT` to turn it on. The sink speaks OTLP over HTTP with JSON, to an
+It is off by default: with no destination set, nothing is sent or written and no request
+carries `traceparent`. Set `OBSERVABILITY_DIR` to a local directory, or
+`OTEL_EXPORTER_OTLP_TRACES_ENDPOINT` (or `OTEL_EXPORTER_OTLP_ENDPOINT`), and
+`OBSERVABILITY_TENANT` to turn it on. Barry's engine and Patricia's server writing to one
+directory read back as one trace (observability-hive's
+[Export and read back](../../../observability-hive/README.md#export-and-read-back)). The sink speaks OTLP over HTTP with JSON, to an
 https endpoint or one on localhost. A configuration it can't honour, such as a gRPC
 endpoint a platform injects, leaves tracing off with a warning, and the server still
 starts. For sending hosted traces to Azure Monitor, see the deploy README.

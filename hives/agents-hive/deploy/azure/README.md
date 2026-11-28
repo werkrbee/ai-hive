@@ -447,8 +447,9 @@ turning it on waits for three things:
   start.
 - **The cost.** Azure Monitor charges for what it ingests and keeps, by the gigabyte. That
   rate hasn't been re-read here, and the deployment's $25 monthly budget covers everything
-  else it runs. Bounded export with sampling and a volume budget (observability-hive #376)
-  comes first, so the spend has a cap before any span is sent.
+  else it runs. observability-hive's export policy can now sample spans, and it caps the
+  bytes each app sends in a day (#376); a hosted deploy would set a policy whose daily budget, at
+  that rate, fits the budget before any span is sent.
 
 Until then, traces are for local runs and tests, where any OTLP collector on localhost can
 receive them.

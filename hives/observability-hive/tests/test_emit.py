@@ -148,7 +148,8 @@ class Export(unittest.TestCase):
         spans = [s for _, body in c.received for r in body["resourceSpans"] for s in r["scopeSpans"][0]["spans"]]
         self.assertEqual(len(spans), 2)
         self.assertEqual(c.received[0][0]["authorization"], "Bearer t")
-        self.assertEqual(tracer.sink.counts, {"sent": 2, "dropped": 0, "failed": 0})
+        otlp, = tracer.sink.sinks
+        self.assertEqual(otlp.counts, {"sent": 2, "dropped": 0, "failed": 0, "retried": 0})
 
     def test_an_outage_is_counted_and_never_raised(self):
         dead = Collector(status=503)
@@ -196,7 +197,7 @@ class Export(unittest.TestCase):
             sink = signals.OtlpSink(serve(Redirecting), {"authorization": "Bearer secret"})
             emit(signals.Tracer("p/q", "1", sink, "tenant-a"))
             self.assertTrue(sink.flush(5))
-            self.assertEqual(sink.counts, {"sent": 0, "dropped": 0, "failed": 1}, status)
+            self.assertEqual(sink.counts, {"sent": 0, "dropped": 0, "failed": 1, "retried": 0}, status)
         self.assertEqual(landed, [], "a redirect was followed")
 
     def test_an_encoding_failure_counts_and_the_sender_lives_on(self):
@@ -214,8 +215,8 @@ class Export(unittest.TestCase):
     def test_a_full_queue_drops_instead_of_blocking(self):
         sink = signals.OtlpSink.__new__(signals.OtlpSink)  # no sender thread: the queue only fills
         sink.queue = signals.queue.Queue(maxsize=2)
-        sink.counts = {"sent": 0, "dropped": 0, "failed": 0}
-        sink.lock = threading.Lock()
+        sink.counts = {"sent": 0, "dropped": 0, "failed": 0, "retried": 0}
+        sink.lock, sink.queued_bytes, sink.max_bytes = threading.Lock(), 0, 1 << 20
         for _ in range(5):
             sink.put({"kind": "span"})
         self.assertEqual(sink.counts["dropped"], 3)
