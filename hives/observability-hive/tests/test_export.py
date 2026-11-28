@@ -159,6 +159,14 @@ class Pipeline(unittest.TestCase):
         self.assertEqual(names, ["agent-0", "agent-1", None, None, None, None])  # barry was the first value
         self.assertEqual(p.counts["capped"], 5)
 
+    def test_a_refused_signal_takes_no_labels_place(self):
+        p, sink = pipeline(policy(limits__valuesPerAttribute=1, limits__signalBytes=1024))
+        p.put(span(attributes={"gen_ai.agent.name": "big", "gen_ai.tool.name": "x" * 250,
+                               "gen_ai.request.model": "y" * 250, "gen_ai.response.model": "z" * 250}))
+        self.assertEqual(p.counts["refused"], 1)
+        p.put(span(step="s2", attributes={"gen_ai.agent.name": "barry"}))
+        self.assertEqual(sink.signals[0]["attributes"], {"gen_ai.agent.name": "barry"})
+
     def test_a_late_signal_is_kept_and_counted(self):
         p, sink = pipeline()
         p.put(span(ended=NOW - timedelta(hours=3)))
@@ -213,7 +221,7 @@ class LocalFile(unittest.TestCase):
         p.put(span(step="s2"))
         restarted, _ = pipeline(sinks=[self.sink()])  # another process, after a crash, emits again
         restarted.put(span())
-        path = self.dir / "tenant-a" / "signals-2026-11-28.jsonl"
+        path = self.dir / export.folder("tenant-a") / "signals-2026-11-28.jsonl"
         lines = path.read_text().splitlines()
         self.assertEqual(lines[0], export.encode(json.loads(lines[0])))
         self.assertEqual(stat.S_IMODE(path.stat().st_mode), 0o600)
@@ -235,7 +243,7 @@ class LocalFile(unittest.TestCase):
         self.assertEqual(sink.counts["written"], written + 1)
 
     def test_files_past_their_retention_are_removed_and_nothing_else(self):
-        folder = self.dir / "tenant-a"
+        folder = self.dir / export.folder("tenant-a")
         folder.mkdir()
         for name in ("signals-2026-10-01.jsonl", "signals-2026-11-27.jsonl", "notes.txt", "signals-old.jsonl"):
             (folder / name).write_text("")
@@ -253,12 +261,39 @@ class LocalFile(unittest.TestCase):
         self.assertEqual(sink.counts["failed"], 1)
 
     def test_a_tenant_can_name_only_its_own_folder(self):
-        for tenant in ("..", ".", "a/b"):
+        for tenant in ("a/b", "", "a\\b", None):
             with self.assertRaises(export.PolicyError, msg=tenant):
                 export.FileSink(self.dir, tenant, policy())
+        names = {t: export.folder(t) for t in ("Acme", "acme", "..", "c:evil", "d:evil")}
+        self.assertEqual(len({n.lower() for n in names.values()}), 5)  # distinct, even ignoring case
+        for name in names.values():
+            self.assertRegex(name, r"^[a-z0-9_][a-z0-9_.-]*-[0-9a-f]{12}$")
+
+    def test_tenants_that_differ_only_in_case_never_share_a_folder(self):
+        for tenant in ("Acme", "acme"):
+            t = signals.Tracer("workflows-hive/engine", "test", signals.MemorySink(), tenant)
+            p = export.Pipeline([export.FileSink(self.dir, tenant, policy())], policy(), tenant, "workflows-hive/engine",
+                                lambda: NOW)
+            p.put(span(tracer=t, tenant=tenant))
+            p.flush(1)
+        for tenant in ("Acme", "acme"):
+            merged, _ = export.read(self.dir, tenant)
+            self.assertEqual([s["tenant"] for s in merged], [tenant])
+            self.assertEqual(export.health_reports(self.dir, tenant)["workflows-hive/engine"]["tenant"], tenant)
+
+    def test_a_health_report_of_another_tenant_is_refused_and_a_broken_one_skipped(self):
+        p, _ = pipeline(sinks=[self.sink()])
+        p.put(span())
+        p.flush(1)
+        health = self.dir / export.folder("tenant-a") / "health"
+        (health / "broken.json").write_text("{not json")
+        self.assertEqual(list(export.health_reports(self.dir, "tenant-a")), ["workflows-hive/engine"])
+        (health / "other.json").write_text(json.dumps({"tenant": "tenant-b"}))
+        with self.assertRaises(check_signals.CrossTenant):
+            export.health_reports(self.dir, "tenant-a")
 
     def test_the_reader_skips_what_is_invalid_and_refuses_another_tenant(self):
-        folder = self.dir / "tenant-a"
+        folder = self.dir / export.folder("tenant-a")
         folder.mkdir()
         good = export.encode({**span(), "ingestedAt": export.stamp(NOW)})
         (folder / "signals-2026-11-28.jsonl").write_text("\n".join([good, "not json", '{"kind": "span"}']) + "\n")
@@ -295,6 +330,18 @@ class Imported(unittest.TestCase):
         self.assertEqual(h["sources"], {"other-harness/runner": {"signals": 1, "coverage": "imported"},
                                         "workflows-hive/engine": {"signals": 1, "coverage": "instrumented"},
                                         "agents-hive/a2a": {"signals": 0, "coverage": "unknown"}})
+
+    def test_an_imported_capture_exception_is_its_own_claim_and_lets_nothing_through(self):
+        p, sink = pipeline()
+        outside = {**span(), "capture": {"policy": "self-asserted", "fields": ["gen_ai.input.messages"],
+                                         "retentionDays": 1},
+                   "attributes": {"gen_ai.input.messages": [{"role": "user", "content": "SSN 078-05-1120"}]}}
+        self.assertEqual(check_signals.check(outside)[0], [])  # valid as written, so only ingest can stop it
+        self.assertTrue(p.ingest(outside, "vendor-json"))
+        kept, = sink.signals
+        self.assertNotIn("capture", kept)
+        self.assertEqual(kept["attributes"], {})
+        self.assertNotIn("078-05", json.dumps(sink.signals))
 
     def test_what_cant_be_imported_is_refused_and_counted(self):
         p, sink = pipeline()
@@ -356,6 +403,16 @@ class Export(unittest.TestCase):
         sink.put(span())
         self.assertTrue(sink.flush(5))
         self.assertEqual((sink.counts["sent"], sink.counts["retried"], c.posts), (1, 2, [503, 429, 200]))
+
+    def test_only_spans_go_over_otlp_and_only_spans_count_as_sent(self):
+        c = Collector()
+        self.addCleanup(c.close)
+        sink = self.sink(c.url)
+        event = next(s for _, s in check_signals.read_lines(HIVE / "examples" / "slice.jsonl") if s["kind"] == "event")
+        sink.put(span())
+        sink.put(event)
+        self.assertTrue(sink.flush(5))
+        self.assertEqual((sink.counts["sent"], sink.counts["dropped"], len(c.spans)), (1, 1, 1))
 
     def test_a_refusal_isnt_retried_and_retries_are_bounded(self):
         bad = Collector(statuses=(400,))

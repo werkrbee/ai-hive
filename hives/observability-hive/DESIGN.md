@@ -335,17 +335,27 @@ backoff, and never retries another reply or a redirect. Its health gives what it
 dropped, failed and retried, what is still queued, and the lag from queueing to sending.
 At exit each pipeline flushes for up to `flushSeconds`; a flush that runs out of time says
 so, and what is left is lost; the health report it writes shows how much was still queued.
+A health report is written only at a flush, so a process killed by a signal Python doesn't
+handle, such as an unhandled SIGTERM, leaves its last one, or none; its signals already in
+the file stay.
 
 **Imported evidence.** A signal from a harness this House doesn't instrument comes in
 through `ingest` with the name of the adapter that translated it. It is sanitized and
 checked like any other, and its producer reads as imported in the health report. A
+capture exception it carries is its own claim, not this product's policy, so it is
+dropped, and the content attributes it would have let in go with it. A
 producer the report was told to expect and never heard from reads as unknown. Neither is
 read as fully instrumented.
 
 **The local file** is one folder per tenant, a file per UTC day, one signal per line with
 sorted keys, written by single appends so producers can share it, readable by its owner
-only. The reader is scoped to one tenant and refuses a file holding another's. Health
-reports go beside the signals and name no endpoint, header or path.
+only. The append happens on the producer's thread, the one piece of export that does. A
+folder's name is the tenant lowercased, with anything but letters, digits, `_`, `.` and
+`-` replaced, and a hash of the tenant as given, so tenants that differ only in case never
+share a folder on a filesystem that ignores case, and no tenant names a path outside the
+directory. The reader is scoped to one tenant and refuses a file, or a health report,
+holding another's. Health reports go beside the signals and name no endpoint, header or
+path.
 
 ## Out of scope here
 

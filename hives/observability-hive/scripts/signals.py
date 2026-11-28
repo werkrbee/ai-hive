@@ -234,9 +234,14 @@ class OtlpSink:
         another try, with backoff; anything else, or the last failure, counts the batch as
         failed, so the sender thread never dies and tracing never stops for good."""
         try:
+            spans = sum(1 for s in batch if s.get("kind") == "span")
             body = json.dumps(to_otlp(batch)).encode("utf-8")
         except Exception:
             self._count("failed", len(batch))
+            return
+        if spans < len(batch):
+            self._count("dropped", len(batch) - spans)  # only spans go over OTLP
+        if not spans:
             return
         for attempt in range(self.retries + 1):
             if attempt:
@@ -247,14 +252,14 @@ class OtlpSink:
                                                  headers={"content-type": "application/json", **self.headers})
                 with _OPENER.open(request, timeout=self.timeout) as r:
                     if 200 <= r.status < 300:
-                        self._count("sent", len(batch))
+                        self._count("sent", spans)
                         return
             except urllib.error.HTTPError as e:  # a refused redirect is one too, never retried
                 if e.code not in RETRY:
                     break
             except Exception:  # a timeout or a refused connection
                 pass
-        self._count("failed", len(batch))
+        self._count("failed", spans)
 
     def health(self):
         with self.lock:

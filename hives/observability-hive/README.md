@@ -123,7 +123,8 @@ or a product's own named by `OBSERVABILITY_POLICY`, before any sink sees a signa
 drops a duplicate, samples spans by trace and never an error, caps a signal's size, its
 attributes and a label's values, keeps a late signal and counts it, and stops at the
 day's byte budget. It counts every signal it drops, by why. Nothing in it can raise into
-the producer or make it wait.
+the producer. The only work on the producer's thread is the policy and, when a directory
+is set, one local append per signal; sending to a backend happens on a thread of its own.
 
 ```bash
 # Write a run's spans to a local directory, then read them back as a tree
@@ -140,12 +141,14 @@ python3 hives/observability-hive/scripts/export.py health /tmp/signals
 python3 hives/observability-hive/scripts/export.py import theirs.jsonl /tmp/signals --adapter their-format
 ```
 
-The directory holds a folder per tenant, a file per UTC day with one signal per line,
-and a `health/` folder. Files are readable by their owner only. A resumed run that emits
+The directory holds a folder per tenant, named by a lowercase form of the tenant and a
+hash of it so no two tenants share one on any filesystem, with a file per UTC day of one
+signal per line and a `health/` folder. Files are readable by their owner only. A resumed run that emits
 a span again reads back once, and a span whose parent isn't there says so. A cost no span
 recorded reads unknown, never zero. The health report names no endpoint, header or path,
 and prices the volume only when the policy gives a price; otherwise its cost is unknown.
-An imported signal names its adapter and its producer reads as imported, not instrumented.
+An imported signal names its adapter and its producer reads as imported, not instrumented;
+a capture exception it carries is dropped with the content it would let in.
 
 ## What comes next
 

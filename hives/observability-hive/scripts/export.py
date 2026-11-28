@@ -16,14 +16,15 @@ to every signal before any sink sees it:
   - sampling: spans only, by trace ID so a trace is kept whole; an error span is always
     kept; metrics, events and evaluations are never sampled
   - imported evidence: a signal translated from another harness's or backend's format
-    names its adapter, is sanitized and checked like any other, and its producer is
-    reported as imported, not instrumented
+    names its adapter, is sanitized and checked like any other, loses any capture
+    exception it claims, and its producer is reported as imported, not instrumented
 
-It never raises and never blocks: telemetry can't change what a run decides. Every drop is
+It never raises: telemetry can't change what a run decides. On the producer's thread it
+does only the policy and, for a FileSink, one local append; sending is off-thread. Every drop is
 counted, and health() reports the counts, each sink's state, batch lag, the volume and its
 cost (unknown unless the policy prices it).
 
-FileSink writes one tenant's signals to <directory>/<tenant>/signals-<UTC date>.jsonl, one
+FileSink writes one tenant's signals to <directory>/<folder>/signals-<UTC date>.jsonl, one
 compact JSON object per line with sorted keys, under a daily byte budget and a retention in
 days; its health goes beside them. read() reads them back for one tenant, merging
 duplicates, and tree() prints each trace.
@@ -128,17 +129,22 @@ def bucket(trace_id):
     return int(trace_id[:8], 16) / 0x100000000
 
 
-def safe_tenant(tenant):
-    if not re.fullmatch(r"[A-Za-z0-9_:.-]{1,128}", tenant or "") or set(tenant) == {"."}:
-        raise PolicyError("a tenant names a directory of its own: letters, digits, _ : . -, not only dots")
-    return tenant
+def folder(tenant):
+    """A tenant's folder name: readable, but safe on any filesystem. It is lowercase with
+    only letters, digits, _ . and -, and ends in a hash of the tenant as given, so tenants
+    that differ only in case, or in a character a filesystem treats specially, never share
+    a folder, and none can name a path outside the directory."""
+    if not isinstance(tenant, str) or not re.fullmatch(r"[A-Za-z0-9_:.-]{1,128}", tenant):
+        raise PolicyError("a tenant is an opaque ID: letters, digits, _ : . -")
+    readable = re.sub(r"[^a-z0-9_.-]", "_", tenant.lower()).lstrip(".")[:64] or "_"
+    return f"{readable}-{hashlib.sha256(tenant.encode('utf-8')).hexdigest()[:12]}"
 
 
 # ---- The pipeline ------------------------------------------------------------------------
 
 class Pipeline:
     """A Tracer's sink: applies the policy, then hands each kept signal to every sink. put()
-    never raises and never blocks; every signal not passed on is counted by why."""
+    never raises; every signal not passed on is counted by why."""
 
     def __init__(self, sinks, policy, tenant, producer=None, clock=utcnow):
         self.sinks, self.policy, self.tenant, self.producer, self.clock = list(sinks), policy, tenant, producer, clock
@@ -161,13 +167,19 @@ class Pipeline:
                 try:
                     sink.put(kept)
                 except Exception:
-                    self.counts["failed"] += 1
+                    self._failed()
         except Exception:  # best effort: nothing about export may stop the work it observes
+            self._failed()
+
+    def _failed(self):
+        with self.lock:
             self.counts["failed"] += 1
 
     def ingest(self, signal, adapter):
         """A signal from another harness or backend, translated by adapter: sanitized, checked
-        and then passed like any other, its producer reported as imported. False if refused."""
+        and then passed like any other, its producer reported as imported. False if refused.
+        A capture exception it carries is its own claim, not this product's policy, so it is
+        dropped and its content attributes with it."""
         try:
             if not ADAPTER.fullmatch(adapter or "") or not isinstance(signal, dict) or \
                     signal.get("tenant") != self.tenant or not isinstance(signal.get("source"), dict):
@@ -175,8 +187,8 @@ class Pipeline:
                 return False
             signal = json.loads(json.dumps(signal))
             signal["source"]["adapter"] = adapter
-            signal["attributes"], _ = check_signals.sanitize(signal.get("attributes"), signal.get("kind"),
-                                                             signal.get("capture"))
+            signal.pop("capture", None)
+            signal["attributes"], _ = check_signals.sanitize(signal.get("attributes"), signal.get("kind"))
             if check_signals.check(signal)[0]:
                 self.counts["refused"] += 1
                 return False
@@ -208,19 +220,19 @@ class Pipeline:
                 if rate < 1:
                     signal["sampling"] = {"rate": rate}
         attrs = dict(signal.get("attributes") or {})
-        capped = False
+        capped, new_values = False, []
         for name in sorted(attrs)[limits["attributes"]:]:
             del attrs[name]
             capped = True
         for name, value in list(attrs.items()):
             spec = check_signals.ATTRIBUTES.get(name, {})
             if spec.get("class") == "label" and isinstance(value, str):
-                seen = self.values.setdefault((signal.get("kind"), name), set())
+                seen = self.values.get((signal.get("kind"), name), set())
                 if value not in seen and len(seen) >= limits["valuesPerAttribute"]:
                     del attrs[name]
                     capped = True
-                else:
-                    seen.add(value)
+                elif value not in seen:
+                    new_values.append(((signal.get("kind"), name), value))
         if "attributes" in signal:
             signal["attributes"] = attrs
         signal["ingestedAt"] = stamp(now)
@@ -237,6 +249,8 @@ class Pipeline:
         ended = check_signals.parse_time(signal.get("endAt") or signal["observedAt"])
         if (now - ended).total_seconds() > limits["lateSeconds"]:
             self.counts["late"] += 1
+        for where, value in new_values:  # only a signal passed on takes a value's place
+            self.values.setdefault(where, set()).add(value)
         self.counts["capped"] += capped
         self.counts["accepted"] += 1
         self.bytes += size
@@ -305,7 +319,7 @@ class FileSink:
     name = "file"
 
     def __init__(self, directory, tenant, policy, clock=utcnow):
-        self.root = Path(directory) / safe_tenant(tenant)
+        self.root = Path(directory) / folder(tenant)
         self.retention, self.budget = policy["file"]["retentionDays"], policy["file"]["bytesPerDay"]
         self.clock = clock
         self.counts = {"written": 0, "overBudget": 0, "failed": 0, "removed": 0}
@@ -368,7 +382,7 @@ def read(directory, tenant):
     """One tenant's signals, oldest file first, with duplicates merged (the first one read is
     kept) and anything that isn't a valid signal skipped, both counted. A line of another
     tenant refuses the read (check_signals.CrossTenant), never filtered quietly."""
-    root = Path(directory) / safe_tenant(tenant)
+    root = Path(directory) / folder(tenant)
     report = {"files": 0, "read": 0, "invalid": 0, "duplicate": 0}
     out, seen = [], set()
     files = sorted(p for p in root.iterdir() if FILE.fullmatch(p.name)) if root.is_dir() else []
@@ -398,9 +412,21 @@ def read(directory, tenant):
 
 
 def health_reports(directory, tenant):
-    folder = Path(directory) / safe_tenant(tenant) / "health"
-    return {p.stem.replace("--", "/"): json.loads(p.read_text()) for p in sorted(folder.glob("*.json"))} \
-        if folder.is_dir() else {}
+    """Each producer's last health report for one tenant. A file that isn't a report is
+    skipped; a report of another tenant refuses the read, as read() does."""
+    where = Path(directory) / folder(tenant) / "health"
+    reports = {}
+    for path in sorted(where.glob("*.json")) if where.is_dir() else []:
+        try:
+            report = json.loads(path.read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            continue
+        if not isinstance(report, dict):
+            continue
+        if report.get("tenant") != tenant:
+            raise check_signals.CrossTenant(f"a health report of another tenant given to a read for {tenant}")
+        reports[path.stem.replace("--", "/")] = report
+    return reports
 
 
 def _seconds(span):
