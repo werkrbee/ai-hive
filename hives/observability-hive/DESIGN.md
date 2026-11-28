@@ -93,9 +93,9 @@ counted it (the ledger's `metered`), `estimated` when it was computed (the ledge
 `estimated`), and `unknown` when nobody knows. An unknown metric has a `value` of `null`,
 never `0`, and a `null` value is always unknown. No evidence about an agent is unknown,
 never healthy. The pinned GenAI token metrics differ: they record `0` when a response has
-no usage. A House signal keeps `null`, and an exporter (#376, #382) that writes those
-metrics must carry the unknown alongside, such as with `error.type`, rather than let it
-read as zero tokens.
+no usage. A House signal keeps `null`, and the local file keeps it as written. An
+exporter that writes those metrics to a backend (#382) must carry the unknown alongside,
+such as with `error.type`, rather than let it read as zero tokens.
 
 Three house metrics say how good the evidence is:
 
@@ -286,11 +286,68 @@ its own. The hash includes the tenant, so the same run ID in two tenants is two 
 **On the wire.** The OTLP sink posts the OTLP JSON encoding to an https endpoint, or http
 on localhost, with headers from the environment for a credential kept outside the repo.
 Correlation IDs become `io.werkrbee.<field>` span attributes and the tenant a resource
-attribute. Its queue holds 1,024 spans; a full queue or a failed send drops and counts.
-Retries, sampling, a file sink, volume budgets and export health come with #376.
+attribute. Only spans go over OTLP; metrics, events and evaluations stay in the local
+file until #382 maps them.
+
+## Exporting signals
+
+`scripts/export.py` is the pipeline between a `Tracer` and its sinks (#376). It applies
+the export policy to every signal before any sink sees it, so a limit holds for the file
+and the backend alike, and the order matters: a duplicate is dropped first, then a span
+is sampled, then attributes are capped, then the signal's size and the day's budget are
+checked.
+
+**The policy** is a JSON file with a name and a version, `schema/export-policy.json` by
+default, and a product's own by `OBSERVABILITY_POLICY`. Every limit must be present and in
+range, or the whole policy is refused and export stays off with a warning; it is never
+patched to something that loads. Changing it is a reviewed change, like moving the pins,
+and a health report names the policy and version it ran under.
+
+**Sampling** is of spans only, and by trace: a trace is kept when its ID falls below the
+rate, so every producer keeps or drops the same trace and a kept one is whole. A span with
+an error is always kept, with no `sampling`, since nothing like it was dropped; a kept span
+otherwise says its rate. Metrics, events and evaluations are never sampled. No audit entry,
+budget, approval or cost figure reads a signal, so sampling can't weaken any of them; cost
+comes from the ledger, and a count read from sampled spans is an estimate.
+
+**Caps.** A signal larger than `signalBytes` is refused. Attributes past the count limit
+are dropped in name order. A label, the class that may name a metric's series, keeps at
+most `valuesPerAttribute` distinct values per kind; a new value past that drops the
+attribute from that signal. IDs aren't capped, because they never label a metric.
+
+**Duplicates and late signals.** A signal's identity is its tenant, trace and span IDs for
+a span, and its content, without when it was ingested, for anything else. The pipeline
+drops one it has passed in its recent window, and the reader merges what reaches the file
+twice, keeping the first, so a run resumed after a crash that emits a span again reads
+back once. A signal that ended more than `lateSeconds` before it arrived is kept, counted
+late and given its `ingestedAt`, so a reader can tell.
+
+**Volume and cost.** Each pipeline stops passing signals for the rest of a UTC day once
+its byte budget is spent, and the file stops at its own daily budget across every producer
+that shares it. Files past their retention are removed; nothing else in the folder is
+touched. The health report gives the volume and, only when the policy prices a gigabyte,
+an estimated cost; otherwise the cost of telemetry is unknown, and so is the cost of
+evaluation, which the ledger holds.
+
+**The OTLP sink** queues at most `queueItems` spans and `queueBytes` bytes, retries a
+timeout, a refused connection or a 408, 429 or 5xx reply up to `retries` times with
+backoff, and never retries another reply or a redirect. Its health gives what it sent,
+dropped, failed and retried, what is still queued, and the lag from queueing to sending.
+At exit each pipeline flushes for up to `flushSeconds`; a flush that runs out of time says
+so, and what is left is lost; the health report it writes shows how much was still queued.
+
+**Imported evidence.** A signal from a harness this House doesn't instrument comes in
+through `ingest` with the name of the adapter that translated it. It is sanitized and
+checked like any other, and its producer reads as imported in the health report. A
+producer the report was told to expect and never heard from reads as unknown. Neither is
+read as fully instrumented.
+
+**The local file** is one folder per tenant, a file per UTC day, one signal per line with
+sorted keys, written by single appends so producers can share it, readable by its owner
+only. The reader is scoped to one tenant and refuses a file holding another's. Health
+reports go beside the signals and name no endpoint, header or path.
 
 ## Out of scope here
 
-Bounded export (#376), projections and views (#377 to #381), and backend mappings (#382)
-come later. Each builds on this contract and moves no source of truth.
+Projections and views (#377 to #381) and backend mappings (#382) come later. Each builds on this contract and moves no source of truth.
 Nothing here is hosted, live or billable.

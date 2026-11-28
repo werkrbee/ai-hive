@@ -41,15 +41,17 @@ class Traces(unittest.TestCase):
     def tearDown(self):
         self.tmp.cleanup()
 
-    def review_over_a2a(self, headers=None, provider=None):
-        t, sink = tracer()
+    def review_over_a2a(self, headers=None, provider=None, t=None):
+        sink = None
+        if t is None:
+            t, sink = tracer()
         with self.client(write_config(self.root), tracer=t,
                          provider=provider or Fixed(json.dumps({"verdict": "block", "reason": "r"}))) as c:
             body = {"jsonrpc": "2.0", "id": 1, "method": "SendMessage", "params": message(PROPOSAL)}
             r = c.post("/", json=body, headers={"A2A-Version": "1.0",
                                                 "Authorization": f"Bearer {test_server.token()}", **(headers or {})})
         self.assertEqual(r.status_code, 200, r.text)
-        return r.json()["result"]["task"], sink.signals
+        return r.json()["result"]["task"], sink.signals if sink else None
 
     def assert_content_free(self, spans):
         text = json.dumps(spans)
@@ -99,6 +101,34 @@ class Traces(unittest.TestCase):
         for s in sink.signals:
             self.assertEqual(check(s), ([], []))
         self.assert_content_free(sink.signals)
+
+    def test_the_slice_barrys_step_and_patricias_task_read_back_as_one_tree(self):
+        """Two producers writing to one local directory, joined by the traceparent of the
+        A2A call, read back as one trace: run, step, task, model call."""
+        out = self.root / "signals"
+        env = {"OBSERVABILITY_DIR": str(out), "OBSERVABILITY_TENANT": "tenant-a"}
+        eng = orchestrate.engine
+        barry = eng.Engine(self.root / "runs", workers=dict(eng.WORKERS, echo=lambda i, k, c: (i, {"usd": 0.0, "tokens": 0})),
+                           log=lambda *a: None, tracer=eng.signals.from_env("workflows-hive/engine", "test", env))
+        run = barry.open("loop")
+        barry.append(run, {"id": "review", "worker": "echo", "input": {}})
+        run = barry.execute(run)
+        header = barry.tracer.traceparent(run["runId"], run["steps"]["review"]["idempotencyKey"])
+        patricia = telemetry.signals.from_env(telemetry.PRODUCER, "test", env)
+        self.review_over_a2a({"traceparent": header}, t=patricia)
+        barry.finish(run, {})
+        self.assertTrue(barry.tracer.sink.flush(5) and patricia.sink.flush(5))
+        export = telemetry.signals.export
+        merged, report = export.read(out, "tenant-a")
+        self.assertEqual(report["invalid"], 0)
+        lines = export.tree(merged)
+        self.assertEqual(sum(line.startswith("trace ") for line in lines), 1, lines)
+        names = [line.strip().split("  ")[0] for line in lines[1:]]
+        depth = [len(line) - len(line.lstrip()) for line in lines[1:]]
+        self.assertEqual(list(zip(names, depth)), [("io.werkrbee.run", 2), ("io.werkrbee.step", 4),
+                                                   ("io.werkrbee.task", 6), ("chat fixed-model", 8)])
+        self.assertEqual(set(export.health_reports(out, "tenant-a")), {"workflows-hive/engine", telemetry.PRODUCER})
+        self.assert_content_free(merged)
 
     def test_with_nothing_configured_nothing_is_emitted(self):
         self.assertIsNone(telemetry.from_env())

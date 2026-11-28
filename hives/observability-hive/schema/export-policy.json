@@ -1,0 +1,34 @@
+{
+  "$comment": "The export policy observability-hive ships: what is kept, how much, for how long, and how hard export tries. A product replaces it with its own file (OBSERVABILITY_POLICY) through a reviewed change; a policy names its version so a health report says which one was in force. DESIGN.md, Exporting signals, says what each limit means.",
+  "policy": "observability-hive/default",
+  "version": 1,
+  "sampling": {
+    "spans": 1.0,
+    "keepErrors": true
+  },
+  "limits": {
+    "signalBytes": 16384,
+    "attributes": 64,
+    "valuesPerAttribute": 256,
+    "lateSeconds": 3600,
+    "dedupWindow": 65536
+  },
+  "export": {
+    "queueItems": 1024,
+    "queueBytes": 4194304,
+    "retries": 2,
+    "backoffSeconds": 0.5,
+    "timeoutSeconds": 5.0,
+    "flushSeconds": 2.0
+  },
+  "budget": {
+    "bytesPerDay": 67108864
+  },
+  "file": {
+    "retentionDays": 30,
+    "bytesPerDay": 67108864
+  },
+  "cost": {
+    "usdPerGiB": null
+  }
+}

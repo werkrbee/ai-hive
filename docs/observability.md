@@ -186,8 +186,8 @@ down with fixtures that try to break each one.
 
 ## The first vertical slice
 
-The smallest piece that proves the design. Its first two parts came with the spans (#144);
-the local reader comes with #376:
+The smallest piece that proves the design. Its first two parts came with the spans (#144),
+and the local reader with #376:
 
 1. **Two producers.** The workflows-hive engine, running hosted Barry's orchestration
    (a run, its turns and steps), and the A2A server's review executor, running Patricia's
@@ -197,10 +197,10 @@ the local reader comes with #376:
 2. **One context across the hop.** The delegation carries `traceparent`; Patricia's server
    validates it and continues the trace, and her ledger entry and Barry's run record share
    the IDs a reader needs to join them.
-3. **A local reader.** A stdlib command reads the signals written to a local file in the
-   OTLP JSON encoding and prints the run as a tree: each turn, step, task and model call
-   with its duration, its cost from the ledger, and what it couldn't see marked unknown.
-   The same signals go to an OTLP endpoint only when one is configured.
+3. **A local reader.** A stdlib command reads the signals written to a local directory,
+   one per line, and prints the run as a tree: each turn, step, task and model call with
+   its duration, the cost its producer recorded from the ledger, and what it couldn't see
+   marked unknown. The same spans go to an OTLP endpoint only when one is configured.
 4. **Offline proof.** The A2A server's tests already run with a stub model and no network.
    The slice runs there, on synthetic inputs, and the same tests run with observability off
    to show nothing changes.
