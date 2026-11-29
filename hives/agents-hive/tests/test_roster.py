@@ -12,6 +12,7 @@ import shutil
 import tempfile
 import unittest
 from datetime import datetime, timezone
+from unittest import mock
 from pathlib import Path
 
 HIVE = Path(__file__).resolve().parent.parent
@@ -59,6 +60,19 @@ class Roster(unittest.TestCase):
         self.assertEqual(explore["promotion"],
                          {"state": "no eval", "refusals": te.promotion("explore", self.engine)})
         self.assertNotIn("evaluations", explore)
+
+    def test_an_invalid_passport_is_refused_in_promotions_words(self):
+        check = te.vp.check
+
+        def broken(path):
+            return ["owner is missing"] if path.parent.name == "patricia" else check(path)
+        with mock.patch.object(te.vp, "check", broken):
+            patricia = self.rows()["patricia"]
+            promotion = te.promotion("patricia", self.engine)
+        self.assertEqual(promotion, ["passport patricia is invalid: owner is missing"])
+        self.assertEqual(patricia["promotion"], {"state": "invalid", "refusals": promotion})
+        self.assertEqual((patricia["valid"], patricia["problems"]), (False, ["owner is missing"]))
+        self.assertIn("  invalid   owner is missing", roster.detail(patricia))
 
     def test_a_held_agent_shows_the_drift_that_holds_it_and_agrees_with_promotion(self):
         p = te.passport("patricia")
@@ -136,6 +150,9 @@ class Roster(unittest.TestCase):
         base = te.passport("patricia")["eval"]["baseline"]["result"].split("#")[1]
         self.assertIn(base, [e["id"] for e in patricia["evaluations"]])
         self.assertTrue(all(set(e) >= {"outcome", "pins", "findings", "runs"} for e in patricia["evaluations"]))
+        p, lines = te.passport("patricia"), roster.detail(self.rows()["patricia"])
+        self.assertIn(f"  passport  sha256:{te.vp.digest(p)}", lines)
+        self.assertIn(f"  pins      {te.pins_digest(p)}", lines)
 
     def test_an_option_naming_no_passport_is_refused(self):
         for argv in (["list", "--ledger", "nobody=x.jsonl"], ["list", "--ceiling", "barry=-1"],

@@ -136,7 +136,7 @@ def refused_by(persona):
     return []
 
 
-def entry(persona,items, results, ledgers, ceilings, month, now):
+def entry(persona, items, results, ledgers, ceilings, month, now):
     """One agent's row: everything the listing shows, from its passport and the files given."""
     path = HIVE / "passports" / persona / "passport.json"
     problems = vp.check(path)
