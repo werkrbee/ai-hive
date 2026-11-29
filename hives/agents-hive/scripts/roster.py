@@ -58,21 +58,24 @@ def personas():
 
 def queue(path):
     """The review queue's items as they are on disk, oldest first. Unlike the engine's
-    listing this never settles an item, so it writes nothing."""
+    listing this never settles an item, so it writes nothing. An item that isn't an object
+    with a source, id, kind, status and createdAt is skipped."""
     items = []
     for f in sorted(Path(path).expanduser().glob("*.json")) if Path(path).expanduser().is_dir() else []:
         try:
             item = json.loads(f.read_text(encoding="utf-8"))
         except ValueError:
             continue
-        if isinstance(item, dict) and isinstance(item.get("source"), dict) and isinstance(item.get("id"), str):
+        if isinstance(item, dict) and isinstance(item.get("source"), dict) \
+                and all(isinstance(item.get(k), str) for k in ("id", "kind", "status", "createdAt")):
             items.append(item)
     return sorted(items, key=lambda i: str(i.get("createdAt")))
 
 
 def spend(path, month):
     """What a ledger records for month (YYYY-MM): its dollars, and how many of its entries
-    had none or were estimated rather than metered."""
+    had none or were estimated rather than metered. Its dollars are None when it has entries
+    for the month and none of them is priced: unknown, not zero."""
     found = {"usd": 0.0, "entries": 0, "unpriced": 0, "estimated": 0}
     for line in Path(path).read_text(encoding="utf-8").splitlines():
         try:
@@ -88,7 +91,7 @@ def spend(path, month):
         else:
             found["unpriced"] += 1
         found["estimated"] += entry.get("basis") == "estimated"
-    found["usd"] = round(found["usd"], 6)
+    found["usd"] = None if found["entries"] and found["unpriced"] == found["entries"] else round(found["usd"], 6)
     return found
 
 
@@ -123,7 +126,17 @@ def evaluations(persona, results):
     return sorted(found, key=lambda e: str(e.get("at")))
 
 
-def entry(persona, items, results, ledgers, ceilings, month, now):
+def refused_by(persona):
+    """Why promotion refuses a passport it can't evaluate, invalid or with no eval, in
+    trust_eval.py's own words."""
+    try:
+        te.passport(persona)
+    except te.EvalError as err:
+        return [str(err)]
+    return []
+
+
+def entry(persona,items, results, ledgers, ceilings, month, now):
     """One agent's row: everything the listing shows, from its passport and the files given."""
     path = HIVE / "passports" / persona / "passport.json"
     problems = vp.check(path)
@@ -140,9 +153,9 @@ def entry(persona, items, results, ledgers, ceilings, month, now):
     except (KeyError, TypeError):
         row["pins"] = row["sha256"] = None
     if problems:
-        row["eval"], row["promotion"] = None, {"state": "invalid", "refusals": problems[:1]}
+        row["eval"], row["promotion"] = None, {"state": "invalid", "refusals": refused_by(persona)}
     elif "eval" not in p:
-        row["eval"], row["promotion"] = None, {"state": "no eval", "refusals": []}
+        row["eval"], row["promotion"] = None, {"state": "no eval", "refusals": refused_by(persona)}
     else:
         base = p["eval"]["baseline"]
         row["eval"] = {"suite": p["eval"]["suite"], "threshold": p["eval"]["threshold"],
@@ -176,10 +189,11 @@ def roster(queue_dir=DEFAULT_QUEUE, results=(), ledgers=None, ceilings=None, mon
 
 
 def money(s):
-    if s["usd"] is None:
-        return "unknown"
-    text = f"${s['usd']:.2f}" + (f" of ${s['ceiling']:.2f}" if s["ceiling"] is not None else ", no ceiling given")
-    return text + (f" (+{s['unpriced']} unpriced)" if s["unpriced"] else "")
+    notes = [f"{s[k]} {k}" for k in ("unpriced", "estimated") if s.get(k)]
+    text = "unknown" if s["usd"] is None else f"${s['usd']:.2f}"
+    if s["usd"] is not None:
+        text += f" of ${s['ceiling']:.2f}" if s["ceiling"] is not None else ", no ceiling given"
+    return text + (f" ({', '.join(notes)})" if notes else "")
 
 
 def short(digest):
@@ -200,7 +214,7 @@ def table(rows):
 
 def detail(r):
     lines = [f"{r['passport']} v{r['version']}  owner {r['owner']}  capability {r['capability']}",
-             f"  passport  {r['sha256'] or '-'}", f"  pins      {r['pins'] or '-'}"]
+             f"  passport  {'sha256:' + r['sha256'] if r['sha256'] else '-'}", f"  pins      {r['pins'] or '-'}"]
     if r["budget"]:
         lines.append("  budget    per run " + ", ".join(f"{k} {v}" for k, v in sorted(r["budget"].items())))
     for problem in r["problems"]:
@@ -216,7 +230,7 @@ def detail(r):
         found = f", found {', '.join(e['findings'])}" if e["findings"] else ""
         lines.append(f"  eval      {e['id']}  {e['outcome']}  {scores}{found}{mark}")
     s = r["spend"]
-    counted = f", {s['entries']} entries" if s["usd"] is not None else ""
+    counted = f", {s['entries']} entries" if "entries" in s else ""
     lines.append(f"  spend     {money(s)} in {s['month']}{counted}")
     for i in r["open"]:
         what = i["finding"] or i["kind"]

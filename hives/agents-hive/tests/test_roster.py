@@ -53,10 +53,11 @@ class Roster(unittest.TestCase):
         self.assertEqual(patricia["eval"]["baseline"]["result"], p["eval"]["baseline"]["result"].split("#")[1])
         self.assertEqual(patricia["promotion"], {"state": "passes", "refusals": []})
 
-    def test_an_agent_with_no_eval_says_so_and_is_not_refused(self):
+    def test_an_agent_with_no_eval_says_so_and_is_refused_as_promotion_refuses_it(self):
         explore = self.rows()["explore"]
         self.assertIsNone(explore["eval"])
-        self.assertEqual(explore["promotion"], {"state": "no eval", "refusals": []})
+        self.assertEqual(explore["promotion"],
+                         {"state": "no eval", "refusals": te.promotion("explore", self.engine)})
         self.assertNotIn("evaluations", explore)
 
     def test_a_held_agent_shows_the_drift_that_holds_it_and_agrees_with_promotion(self):
@@ -103,8 +104,24 @@ class Roster(unittest.TestCase):
         s = rows["patricia"]["spend"]
         self.assertEqual((s["month"], s["usd"], s["entries"], s["unpriced"], s["estimated"], s["ceiling"]),
                          ("2030-01", 1.75, 3, 1, 1, 25))
-        self.assertEqual(roster.money(s), "$1.75 of $25.00 (+1 unpriced)")
+        self.assertEqual(roster.money(s), "$1.75 of $25.00 (1 unpriced, 1 estimated)")
         self.assertEqual(self.rows(ledgers={"patricia": ledger}, month="2029-12")["patricia"]["spend"]["usd"], 9)
+
+    def test_a_month_of_only_unpriced_entries_is_unknown_and_an_empty_one_zero(self):
+        ledger = self.tmp / "ledger.jsonl"
+        ledger.write_text('{"at": "2030-01-02T00:00:00Z", "tokens": 900, "basis": "metered"}\n')
+        rows = self.rows(ledgers={"barry": ledger}, ceilings={"barry": 15})
+        self.assertEqual(roster.money(rows["barry"]["spend"]), "unknown (1 unpriced)")
+        rows = self.rows(ledgers={"barry": ledger}, ceilings={"barry": 15}, month="2029-12")
+        self.assertEqual(roster.money(rows["barry"]["spend"]), "$0.00 of $15.00")
+
+    def test_a_damaged_queue_item_is_skipped(self):
+        item = self.engine.drift(te.agent(te.passport("patricia")), "2030-01-15-patricia-eval", {})
+        (self.queue / ("cd" * 32 + ".json")).write_text(json.dumps({"id": "sha256:" + "cd" * 32, "source": {}}))
+        (self.queue / ("ef" * 32 + ".json")).write_text("{not json")
+        patricia = self.rows()["patricia"]
+        self.assertEqual([i["id"] for i in patricia["open"]], [item["id"]])
+        self.assertEqual(patricia["promotion"]["state"], "held")
 
     def test_spend_with_no_ledger_is_unknown_never_zero(self):
         s = self.rows(ceilings={"barry": 15})["barry"]["spend"]

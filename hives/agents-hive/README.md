@@ -182,11 +182,14 @@ promotion, its recent evaluations and each open item.
 
 ```bash
 python3 hives/agents-hive/scripts/roster.py list --ledger patricia=ledger.jsonl --ceiling patricia=25
-# Illustrative, with a drift open for Patricia:
-# agent     version  owner      pins                  baseline  promotion  spend                         open
-# barry     v6       @werkrbee  sha256:6744a28b94bb…  15 of 15  passes     unknown in 2026-11            0
-# explore   v1       @werkrbee  sha256:5b8159b6fb07…  -         no eval    unknown in 2026-11            0
-# patricia  v10      @werkrbee  sha256:889e6d9f1306…  17 of 17  held       $3.10 of $25.00 in 2026-11    1
+# With a synthetic drift open for Patricia and a synthetic ledger of $3.10:
+# agent            version  owner      pins                  baseline  promotion  spend                       open
+# barry            v6       @werkrbee  sha256:6744a28b94bb…  15 of 15  passes     unknown in 2026-11          0
+# charter-review   v1       @werkrbee  sha256:61494737059e…  -         no eval    unknown in 2026-11          0
+# code-review      v1       @werkrbee  sha256:907a208ede6d…  -         no eval    unknown in 2026-11          0
+# explore          v1       @werkrbee  sha256:5b8159b6fb07…  -         no eval    unknown in 2026-11          0
+# patricia         v10      @werkrbee  sha256:889e6d9f1306…  17 of 17  held       $3.10 of $25.00 in 2026-11  1
+# security-review  v1       @werkrbee  sha256:7e67cd98c8cf…  -         no eval    unknown in 2026-11          0
 
 python3 hives/agents-hive/scripts/roster.py show patricia \
   --ledger patricia=ledger.jsonl --ceiling patricia=25 --queue-dir ~/.local/state/workflows-hive/queue
@@ -195,12 +198,15 @@ python3 hives/agents-hive/scripts/roster.py show patricia \
 It is read-only and needs no credentials beyond reading the files it's given. Promotion is
 trust_eval.py's own rule over the same files, but the roster reads the review queue as it
 is on disk rather than through the engine, so it never settles an item: an approval past
-its expiry shows as overdue, not expired. A ledger entry doesn't name its agent, so each
-`--ledger` is one agent's, as each hosted server keeps its own on its file share, which the
-roster doesn't reach. Spend with no ledger reads unknown, never zero. The monthly ceiling
-is a deployment's setting, given with `--ceiling`; a passport's budget is per run. `--json`
-prints the same rows as JSON. It reads this hive's `passports/`; reading a product's
-pinned copy waits on the policy and contract checkers reading a product's files (#65).
+its expiry shows as overdue, not expired, and an item it can't read is skipped. An agent
+with no eval reads `no eval`, which promotion refuses, in trust_eval.py's words. A ledger
+entry doesn't name its agent, so each `--ledger` is one agent's, as each hosted server
+keeps its own on its file share, which the roster doesn't reach. Spend with no ledger
+reads unknown, never zero, and so does a month whose entries name no dollars; unpriced and
+estimated entries are counted beside it. The monthly ceiling is a deployment's setting,
+given with `--ceiling`; a passport's budget is per run. `--json` prints the same rows as
+JSON. It reads this hive's `passports/`; reading a product's pinned copy waits on the
+policy and contract checkers reading a product's files (#65).
 
 ## Agent Cards (A2A)
 
