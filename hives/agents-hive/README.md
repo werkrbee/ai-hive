@@ -201,16 +201,17 @@ is on disk rather than through the engine, so it never settles an item: an appro
 its expiry shows as overdue, not expired, and an item it can't read is skipped. An agent
 with no eval reads `no eval`, which promotion refuses, in trust_eval.py's words. Each
 hosted server keeps its own ledger on its file share, which the roster doesn't reach; give
-a copy as `--ledger PERSONA=PATH`, which counts that agent's entries and older ones that
-name no passport, and skips any that name another. A ledger entry names the passport it
-was spent under (#390), so a ledger several agents share, given as `--ledger PATH`, is
-split by it, and what names no listed passport there is counted as unattributed, never
-given to an agent. Spend with no ledger reads unknown, never zero, and so does a month
-whose entries name no dollars; unpriced and estimated entries are counted beside it. The
-monthly ceiling is a deployment's setting, given with `--ceiling`; a passport's budget is
-per run. `--json` prints the same as JSON: for `list`, the agents' rows and what is
-unattributed. It reads this hive's `passports/`; reading a product's pinned copy waits on
-the policy and contract checkers reading a product's files (#65).
+a copy as `--ledger PERSONA=PATH`. A ledger entry names the passport it was spent under
+(#390), so a ledger several agents share can be given as `--ledger PATH`. Every entry
+given is counted once: for the listed passport it names; when it names none, for the agent
+whose own ledger it is in; otherwise as unattributed, never guessed. A ledger given twice
+is refused. An agent's spend reads unknown, never zero, unless its own ledger is given or
+an entry names it, and so does a month whose entries name no dollars; unpriced and
+estimated entries are counted beside it. The monthly ceiling is a deployment's setting,
+given with `--ceiling`; a passport's budget is per run. `--json` prints the same as JSON:
+for `list`, the agents' rows and what is unattributed. It reads this hive's `passports/`;
+reading a product's pinned copy waits on the policy and contract checkers reading a
+product's files (#65).
 
 ## Agent Cards (A2A)
 

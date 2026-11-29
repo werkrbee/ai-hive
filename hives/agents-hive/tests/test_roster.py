@@ -150,18 +150,30 @@ class Roster(unittest.TestCase):
                              {"at": "2030-01-05T00:00:00Z", "usd": 0.25, "basis": "metered", "passport": "nobody"})
         rows = self.rows(shared=[shared])
         self.assertEqual((rows["patricia"]["spend"]["usd"], rows["barry"]["spend"]["usd"]), (1.0, 2.0))
-        self.assertEqual(rows["explore"]["spend"]["entries"], 0, "a shared ledger is read for every agent")
-        rest = roster.unattributed([shared], "2030-01")
+        self.assertEqual((rows["explore"]["spend"]["entries"], rows["explore"]["spend"]["usd"]), (0, None),
+                         "no entry names it and it has no ledger of its own: unknown, not zero")
+        rest = roster.unattributed({}, [shared], "2030-01")
         self.assertEqual((rest["usd"], rest["entries"]), (0.75, 2), "never given to one agent")
-        self.assertEqual(roster.remainder(rest), "unattributed in shared ledgers: $0.75 in 2030-01, 2 entries")
+        self.assertEqual(roster.remainder(rest), "unattributed: $0.75 in 2030-01, 2 entries")
 
-    def test_an_agents_own_ledger_counts_older_entries_and_skips_another_agents(self):
+    def test_an_agents_own_ledger_counts_older_entries_and_each_entry_once(self):
         own = self.ledger("own.jsonl",
                           {"at": "2030-01-02T00:00:00Z", "usd": 1.0, "basis": "metered"},
                           {"at": "2030-01-03T00:00:00Z", "usd": 2.0, "basis": "metered", "passport": "patricia"},
-                          {"at": "2030-01-04T00:00:00Z", "usd": 4.0, "basis": "metered", "passport": "barry"})
-        s = self.rows(ledgers={"patricia": own})["patricia"]["spend"]
-        self.assertEqual((s["usd"], s["entries"], s["ledgers"]), (3.0, 2, [str(own)]))
+                          {"at": "2030-01-04T00:00:00Z", "usd": 4.0, "basis": "metered", "passport": "barry"},
+                          {"at": "2030-01-05T00:00:00Z", "usd": 8.0, "basis": "metered", "passport": "nobody"})
+        shared = self.ledger("shared.jsonl",
+                             {"at": "2030-01-06T00:00:00Z", "usd": 16.0, "basis": "metered", "passport": "barry"},
+                             {"at": "2030-01-07T00:00:00Z", "usd": 32.0, "basis": "metered"})
+        rows = self.rows(ledgers={"patricia": own}, shared=[shared])
+        s = rows["patricia"]["spend"]
+        self.assertEqual((s["usd"], s["entries"], s["ledgers"]), (3.0, 2, [str(own), str(shared)]))
+        self.assertEqual(rows["barry"]["spend"]["usd"], 20.0, "an entry that names barry is his, wherever it is")
+        rest = roster.unattributed({"patricia": own}, [shared], "2030-01")
+        self.assertEqual((rest["usd"], rest["entries"]), (40.0, 2), "an unlisted passport, and a shared unnamed entry")
+        everyone = sum(r["spend"]["usd"] or 0 for r in rows.values()) + rest["usd"]
+        self.assertEqual(everyone, 1 + 2 + 4 + 8 + 16 + 32, "every entry is counted once")
+        self.assertEqual(roster.remainder(dict(rest, entries=1)), "unattributed: $40.00 in 2030-01, 1 entry")
 
     def test_listing_as_json_names_the_unattributed_spend(self):
         shared = self.ledger("shared.jsonl", {"at": "2030-01-02T00:00:00Z", "usd": 0.5, "basis": "metered"})
@@ -192,10 +204,16 @@ class Roster(unittest.TestCase):
 
     def test_a_bad_option_is_refused(self):
         (self.tmp / "l.jsonl").write_text("")
+        (self.tmp / "m.jsonl").write_text("")
         for argv in (["list", "--ledger", "nobody=x.jsonl"], ["list", "--ceiling", "barry=-1"],
                      ["list", "--ledger", f"barry={self.tmp / 'missing.jsonl'}"], ["show", "nobody"],
                      ["list", "--month", "2030-1"],
-                     ["list", "--ledger", f"barry={self.tmp / 'l.jsonl'}", "--ledger", str(self.tmp / "l.jsonl")]):
+                     ["list", "--ledger", f"barry={self.tmp / 'l.jsonl'}", "--ledger", str(self.tmp / "l.jsonl")],
+                     ["list", "--ledger", str(self.tmp / "l.jsonl"), "--ledger", str(self.tmp / "l.jsonl")],
+                     ["list", "--ledger", f"barry={self.tmp / 'l.jsonl'}",
+                      "--ledger", f"patricia={self.tmp / 'l.jsonl'}"],
+                     ["list", "--ledger", f"barry={self.tmp / 'l.jsonl'}", "--ledger", f"barry={self.tmp / 'm.jsonl'}"],
+                     ["list", "--ceiling", "barry=5", "--ceiling", "barry=6"]):
             with self.subTest(argv=argv), self.assertRaises(SystemExit) as caught:
                 roster.main(argv + ["--queue-dir", str(self.queue)])
             self.assertIsInstance(caught.exception.code, str)

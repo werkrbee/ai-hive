@@ -11,13 +11,14 @@ expired, which only the engine does. It needs no credentials beyond reading thos
 Whether promotion would pass is trust_eval.py's own rule, read from the same files, so it
 answers as `trust_eval.py promotion` would. A hosted agent's spend is in the ledger on its
 deployment's file share, which this doesn't reach; give a copy with --ledger. A ledger
-entry names the passport it was spent under (#390), so a ledger several agents share,
-given as --ledger PATH, is split by it; what names no listed passport there is counted as
-unattributed, never given to an agent. --ledger PERSONA=PATH is one agent's own, as each
-hosted server keeps its own: it counts that agent's entries and older ones that name no
-passport, and skips those that name another. Spend with no ledger given reads unknown,
-never zero, and so does a ceiling not given: a monthly ceiling is a deployment's setting,
-not the passport's, whose budget is per run. Reading a product's pinned copy of its passports waits on #65.
+entry names the passport it was spent under (#390), and every entry given is counted
+once: for the listed passport it names; when it names none, for the agent whose own
+ledger it is in (--ledger PERSONA=PATH, as each hosted server keeps its own); otherwise
+as unattributed, never guessed. So a ledger several agents share, given as --ledger PATH,
+is split by passport. A file may be given once. An agent's spend is unknown, never zero,
+unless its own ledger is given or an entry names it; so is a ceiling not given, since a
+monthly ceiling is a deployment's setting, not the passport's, whose budget is per run.
+Reading a product's pinned copy of its passports waits on #65.
 
 Standard library only.
 
@@ -108,29 +109,40 @@ def named(entry):
     return entry.get("passport") if isinstance(entry.get("passport"), str) else None
 
 
+def given(own, shared):
+    """Every ledger given, with the agent it is the own ledger of, or None when shared."""
+    return [(path, persona) for persona, path in own.items()] + [(path, None) for path in shared]
+
+
 def ledgers_of(persona, own, shared):
-    """The (path, keep) sources of one agent's spend: its own ledger, where every entry that
-    doesn't name another passport is its, and each shared ledger's entries that name it."""
-    sources = [(own[persona], lambda e: named(e) in (None, persona))] if persona in own else []
-    return sources + [(path, lambda e: named(e) == persona) for path in shared]
+    """The (path, keep) sources of one agent's spend: in every ledger, the entries that
+    name it, and in its own, those that name no passport too."""
+    return [(path, lambda e, owner=owner: named(e) == persona or (named(e) is None and owner == persona))
+            for path, owner in given(own, shared)]
 
 
-def unattributed(shared, month):
-    """What the shared ledgers spent in month that names no listed passport, or None with none given."""
-    if not shared:
+def unattributed(own, shared, month):
+    """What the ledgers spent in month that is no listed agent's: entries in a shared ledger
+    that name no passport, and entries anywhere that name one not listed. None with no
+    ledger given."""
+    if not own and not shared:
         return None
     known = set(personas())
-    return {"month": month, **spend([(path, lambda e: named(e) not in known) for path in shared], month),
-            "ledgers": [str(path) for path in shared]}
+    return {"month": month, **spend([(path, lambda e, owner=owner: named(e) not in known
+                                      and not (named(e) is None and owner is not None))
+                                     for path, owner in given(own, shared)], month),
+            "ledgers": [str(path) for path, _ in given(own, shared)]}
 
 
 def pairs(values, what, convert):
-    """PERSONA=VALUE options as a dict, each naming a passport there is."""
+    """PERSONA=VALUE options as a dict, each naming a passport there is, once."""
     known, found = set(personas()), {}
     for value in values:
         persona, sep, rest = value.partition("=")
         if not sep or persona not in known:
             raise RosterError(f"--{what} {value!r}: give PERSONA={what.upper()} for one of {', '.join(sorted(known))}")
+        if persona in found:
+            raise RosterError(f"--{what} {value!r}: {persona} is given more than once")
         try:
             found[persona] = convert(rest)
         except ValueError:
@@ -199,7 +211,10 @@ def entry(persona, items, results, ledgers, shared, ceilings, month, now):
     row["spend"] = {"month": month, "usd": None, "ceiling": ceilings.get(persona)}
     sources = ledgers_of(persona, ledgers, shared)
     if sources:
-        row["spend"].update(spend(sources, month), ledgers=[str(path) for path, _ in sources])
+        found = spend(sources, month)
+        if persona not in ledgers and not found["entries"]:
+            found["usd"] = None  # no ledger of its own, and none names it: unknown, not zero
+        row["spend"].update(found, ledgers=[str(path) for path, _ in sources])
     row["open"] = [{"id": i["id"], "kind": i.get("kind"), "createdAt": i.get("createdAt"),
                     "expiresAt": i.get("expiresAt"), "finding": i["source"].get("finding"),
                     "runId": i["source"].get("runId"),
@@ -230,9 +245,10 @@ def money(s):
 
 
 def remainder(rest):
-    """The line for what shared ledgers spent that names no listed passport."""
+    """The line for what the ledgers spent that is no listed agent's."""
     usd = "unknown" if rest["usd"] is None else f"${rest['usd']:.2f}"
-    return f"unattributed in shared ledgers: {usd} in {rest['month']}, {rest['entries']} entries"
+    n = rest["entries"]
+    return f"unattributed: {usd} in {rest['month']}, {n} {'entry' if n == 1 else 'entries'}"
 
 
 def short(digest):
@@ -307,9 +323,10 @@ def main(argv=None):
         ledgers = pairs([v for v in args.ledger if "=" in v], "ledger", Path)
         shared = [Path(v) for v in args.ledger if "=" not in v]
         missing = [str(path) for path in [*ledgers.values(), *shared] if not path.is_file()]
-        twice = {path.resolve() for path in ledgers.values()} & {path.resolve() for path in shared}
+        paths = [path.resolve() for path in [*ledgers.values(), *shared]]
+        twice = sorted({path for path in paths if paths.count(path) > 1})
         if twice:
-            raise RosterError(f"{sorted(twice)[0]} is given as one agent's and as shared; give it once")
+            raise RosterError(f"--ledger {twice[0]} is given more than once; give each ledger once")
         if missing:
             raise RosterError(f"no ledger at {missing[0]}")
         ceilings = pairs(args.ceiling, "ceiling", usd)
@@ -322,7 +339,7 @@ def main(argv=None):
         [row] = [r for r in rows if r["passport"] == args.persona]
         print(json.dumps(row, indent=2) if args.json else "\n".join(detail(row)))
         return 0
-    rest = unattributed(shared, rows[0]["spend"]["month"])
+    rest = unattributed(ledgers, shared, rows[0]["spend"]["month"])
     if args.json:
         print(json.dumps({"agents": rows, "unattributed": rest}, indent=2))
     else:
