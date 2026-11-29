@@ -11,14 +11,14 @@ expired, which only the engine does. It needs no credentials beyond reading thos
 Whether promotion would pass is trust_eval.py's own rule, read from the same files, so it
 answers as `trust_eval.py promotion` would. A hosted agent's spend is in the ledger on its
 deployment's file share, which this doesn't reach; give a copy with --ledger. A ledger
-entry names the passport it was spent under (#390), and every entry given is counted
-once: for the listed passport it names; when it names none, for the agent whose own
-ledger it is in (--ledger PERSONA=PATH, as each hosted server keeps its own); otherwise
-as unattributed, never guessed. So a ledger several agents share, given as --ledger PATH,
-is split by passport. A file may be given once. An agent's spend is unknown, never zero,
-unless its own ledger is given or an entry names it; so is a ceiling not given, since a
-monthly ceiling is a deployment's setting, not the passport's, whose budget is per run.
-Reading a product's pinned copy of its passports waits on #65.
+entry names the passport it was spent under (#390), and every entry given is counted once:
+for the listed passport it names; when it names none, for the agent whose own ledger it is
+in (--ledger PERSONA=PATH, as each hosted server keeps its own); otherwise as
+unattributed, never guessed. So a ledger several agents share, given as --ledger PATH, is
+split by passport. A file may be given once. An agent's spend is unknown, never zero,
+unless its own ledger is given or an entry for that month names it; so is a ceiling not
+given, since a monthly ceiling is a deployment's setting, not the passport's, whose budget
+is per run. Reading a product's pinned copy of its passports waits on #65.
 
 Standard library only.
 
@@ -213,8 +213,10 @@ def entry(persona, items, results, ledgers, shared, ceilings, month, now):
     if sources:
         found = spend(sources, month)
         if persona not in ledgers and not found["entries"]:
-            found["usd"] = None  # no ledger of its own, and none names it: unknown, not zero
-        row["spend"].update(found, ledgers=[str(path) for path, _ in sources])
+            found["usd"] = None  # no ledger of its own, and no entry that month names it: unknown, not zero
+        # ledger is the agent's own; read is every ledger its entries were looked for in
+        row["spend"].update(found, ledger=str(ledgers[persona]) if persona in ledgers else None,
+                            read=[str(path) for path, _ in sources])
     row["open"] = [{"id": i["id"], "kind": i.get("kind"), "createdAt": i.get("createdAt"),
                     "expiresAt": i.get("expiresAt"), "finding": i["source"].get("finding"),
                     "runId": i["source"].get("runId"),

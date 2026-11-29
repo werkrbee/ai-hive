@@ -206,12 +206,12 @@ a copy as `--ledger PERSONA=PATH`. A ledger entry names the passport it was spen
 given is counted once: for the listed passport it names; when it names none, for the agent
 whose own ledger it is in; otherwise as unattributed, never guessed. A ledger given twice
 is refused. An agent's spend reads unknown, never zero, unless its own ledger is given or
-an entry names it, and so does a month whose entries name no dollars; unpriced and
-estimated entries are counted beside it. The monthly ceiling is a deployment's setting,
-given with `--ceiling`; a passport's budget is per run. `--json` prints the same as JSON:
-for `list`, the agents' rows and what is unattributed. It reads this hive's `passports/`;
-reading a product's pinned copy waits on the policy and contract checkers reading a
-product's files (#65).
+an entry for that month names it, and so does a month whose entries name no dollars;
+unpriced and estimated entries are counted beside it. The monthly ceiling is a
+deployment's setting, given with `--ceiling`; a passport's budget is per run. `--json`
+prints the same as JSON: for `list`, the agents' rows and what is unattributed. It reads
+this hive's `passports/`; reading a product's pinned copy waits on the policy and contract
+checkers reading a product's files (#65).
 
 ## Agent Cards (A2A)
 

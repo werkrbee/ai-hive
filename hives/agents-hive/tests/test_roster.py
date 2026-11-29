@@ -167,7 +167,8 @@ class Roster(unittest.TestCase):
                              {"at": "2030-01-07T00:00:00Z", "usd": 32.0, "basis": "metered"})
         rows = self.rows(ledgers={"patricia": own}, shared=[shared])
         s = rows["patricia"]["spend"]
-        self.assertEqual((s["usd"], s["entries"], s["ledgers"]), (3.0, 2, [str(own), str(shared)]))
+        self.assertEqual((s["usd"], s["entries"], s["ledger"], s["read"]), (3.0, 2, str(own), [str(own), str(shared)]))
+        self.assertIsNone(rows["barry"]["spend"]["ledger"], "his entries are found in ledgers that aren't his own")
         self.assertEqual(rows["barry"]["spend"]["usd"], 20.0, "an entry that names barry is his, wherever it is")
         rest = roster.unattributed({"patricia": own}, [shared], "2030-01")
         self.assertEqual((rest["usd"], rest["entries"]), (40.0, 2), "an unlisted passport, and a shared unnamed entry")
