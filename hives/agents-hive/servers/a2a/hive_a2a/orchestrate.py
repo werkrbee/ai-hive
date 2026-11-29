@@ -741,7 +741,7 @@ class Orchestrator:
         raise TurnCancelled("the run's cancel was requested while its turn waited out a rate limit")
 
     def who(self, run_id):
-        return {"runId": run_id, "capability": self.config.capability,
+        return {"runId": run_id, "passport": self.o.passport, "capability": self.config.capability,
                 "provider": self.config.model.publisher.lower(), "api": self.provider.name,
                 "model": self.provider.model}
 

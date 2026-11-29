@@ -137,6 +137,42 @@ class Roster(unittest.TestCase):
         self.assertEqual([i["id"] for i in patricia["open"]], [item["id"]])
         self.assertEqual(patricia["promotion"]["state"], "held")
 
+    def ledger(self, name, *entries):
+        path = self.tmp / name
+        path.write_text("".join(json.dumps(e) + "\n" for e in entries))
+        return path
+
+    def test_a_shared_ledger_is_split_by_the_passport_each_entry_names(self):
+        shared = self.ledger("shared.jsonl",
+                             {"at": "2030-01-02T00:00:00Z", "usd": 1.0, "basis": "metered", "passport": "patricia"},
+                             {"at": "2030-01-03T00:00:00Z", "usd": 2.0, "basis": "estimated", "passport": "barry"},
+                             {"at": "2030-01-04T00:00:00Z", "usd": 0.5, "basis": "metered"},
+                             {"at": "2030-01-05T00:00:00Z", "usd": 0.25, "basis": "metered", "passport": "nobody"})
+        rows = self.rows(shared=[shared])
+        self.assertEqual((rows["patricia"]["spend"]["usd"], rows["barry"]["spend"]["usd"]), (1.0, 2.0))
+        self.assertEqual(rows["explore"]["spend"]["entries"], 0, "a shared ledger is read for every agent")
+        rest = roster.unattributed([shared], "2030-01")
+        self.assertEqual((rest["usd"], rest["entries"]), (0.75, 2), "never given to one agent")
+        self.assertEqual(roster.remainder(rest), "unattributed in shared ledgers: $0.75 in 2030-01, 2 entries")
+
+    def test_an_agents_own_ledger_counts_older_entries_and_skips_another_agents(self):
+        own = self.ledger("own.jsonl",
+                          {"at": "2030-01-02T00:00:00Z", "usd": 1.0, "basis": "metered"},
+                          {"at": "2030-01-03T00:00:00Z", "usd": 2.0, "basis": "metered", "passport": "patricia"},
+                          {"at": "2030-01-04T00:00:00Z", "usd": 4.0, "basis": "metered", "passport": "barry"})
+        s = self.rows(ledgers={"patricia": own})["patricia"]["spend"]
+        self.assertEqual((s["usd"], s["entries"], s["ledgers"]), (3.0, 2, [str(own)]))
+
+    def test_listing_as_json_names_the_unattributed_spend(self):
+        shared = self.ledger("shared.jsonl", {"at": "2030-01-02T00:00:00Z", "usd": 0.5, "basis": "metered"})
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out):
+            roster.main(["list", "--queue-dir", str(self.queue), "--ledger", str(shared), "--month", "2030-01",
+                         "--json"])
+        listing = json.loads(out.getvalue())
+        self.assertEqual(sorted(r["passport"] for r in listing["agents"]), roster.personas())
+        self.assertEqual((listing["unattributed"]["usd"], listing["unattributed"]["entries"]), (0.5, 1))
+
     def test_spend_with_no_ledger_is_unknown_never_zero(self):
         s = self.rows(ceilings={"barry": 15})["barry"]["spend"]
         self.assertEqual((s["usd"], s["ceiling"]), (None, 15))
@@ -154,10 +190,12 @@ class Roster(unittest.TestCase):
         self.assertIn(f"  passport  sha256:{te.vp.digest(p)}", lines)
         self.assertIn(f"  pins      {te.pins_digest(p)}", lines)
 
-    def test_an_option_naming_no_passport_is_refused(self):
+    def test_a_bad_option_is_refused(self):
+        (self.tmp / "l.jsonl").write_text("")
         for argv in (["list", "--ledger", "nobody=x.jsonl"], ["list", "--ceiling", "barry=-1"],
                      ["list", "--ledger", f"barry={self.tmp / 'missing.jsonl'}"], ["show", "nobody"],
-                     ["list", "--month", "2030-1"]):
+                     ["list", "--month", "2030-1"],
+                     ["list", "--ledger", f"barry={self.tmp / 'l.jsonl'}", "--ledger", str(self.tmp / "l.jsonl")]):
             with self.subTest(argv=argv), self.assertRaises(SystemExit) as caught:
                 roster.main(argv + ["--queue-dir", str(self.queue)])
             self.assertIsInstance(caught.exception.code, str)

@@ -199,14 +199,18 @@ It is read-only and needs no credentials beyond reading the files it's given. Pr
 trust_eval.py's own rule over the same files, but the roster reads the review queue as it
 is on disk rather than through the engine, so it never settles an item: an approval past
 its expiry shows as overdue, not expired, and an item it can't read is skipped. An agent
-with no eval reads `no eval`, which promotion refuses, in trust_eval.py's words. A ledger
-entry doesn't name its agent, so each `--ledger` is one agent's, as each hosted server
-keeps its own on its file share, which the roster doesn't reach. Spend with no ledger
-reads unknown, never zero, and so does a month whose entries name no dollars; unpriced and
-estimated entries are counted beside it. The monthly ceiling is a deployment's setting,
-given with `--ceiling`; a passport's budget is per run. `--json` prints the same rows as
-JSON. It reads this hive's `passports/`; reading a product's pinned copy waits on the
-policy and contract checkers reading a product's files (#65).
+with no eval reads `no eval`, which promotion refuses, in trust_eval.py's words. Each
+hosted server keeps its own ledger on its file share, which the roster doesn't reach; give
+a copy as `--ledger PERSONA=PATH`, which counts that agent's entries and older ones that
+name no passport, and skips any that name another. A ledger entry names the passport it
+was spent under (#390), so a ledger several agents share, given as `--ledger PATH`, is
+split by it, and what names no listed passport there is counted as unattributed, never
+given to an agent. Spend with no ledger reads unknown, never zero, and so does a month
+whose entries name no dollars; unpriced and estimated entries are counted beside it. The
+monthly ceiling is a deployment's setting, given with `--ceiling`; a passport's budget is
+per run. `--json` prints the same as JSON: for `list`, the agents' rows and what is
+unattributed. It reads this hive's `passports/`; reading a product's pinned copy waits on
+the policy and contract checkers reading a product's files (#65).
 
 ## Agent Cards (A2A)
 

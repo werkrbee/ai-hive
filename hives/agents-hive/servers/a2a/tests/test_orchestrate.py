@@ -307,7 +307,8 @@ class OrchestrateTest(unittest.TestCase):
         self.assertEqual(json.loads(result.content)["verdict"], "allow")
         entries = self.ledger()
         self.assertEqual([e["runId"] for e in entries], [task["id"]] * 2, "each turn is metered with the run ID")
-        self.assertEqual({e["capability"] for e in entries}, {"orchestration"})
+        self.assertEqual({(e["passport"], e["capability"]) for e in entries}, {("barry", "orchestration")},
+                         "each turn names the passport it ran under")
         problems = []
         check_knowledge.check_ledger(self.root / "data/ledger.jsonl", problems.append)
         self.assertEqual(problems, [])

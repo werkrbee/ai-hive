@@ -11,16 +11,19 @@ expired, which only the engine does. It needs no credentials beyond reading thos
 Whether promotion would pass is trust_eval.py's own rule, read from the same files, so it
 answers as `trust_eval.py promotion` would. A hosted agent's spend is in the ledger on its
 deployment's file share, which this doesn't reach; give a copy with --ledger. A ledger
-entry doesn't name its agent, so each ledger given is one agent's, as each hosted server
-keeps its own. Spend with no ledger given reads unknown, never zero, and so does a ceiling
-not given: a monthly ceiling is a deployment's setting, not the passport's, whose budget
-is per run. Reading a product's pinned copy of its passports waits on #65.
+entry names the passport it was spent under (#390), so a ledger several agents share,
+given as --ledger PATH, is split by it; what names no listed passport there is counted as
+unattributed, never given to an agent. --ledger PERSONA=PATH is one agent's own, as each
+hosted server keeps its own: it counts that agent's entries and older ones that name no
+passport, and skips those that name another. Spend with no ledger given reads unknown,
+never zero, and so does a ceiling not given: a monthly ceiling is a deployment's setting,
+not the passport's, whose budget is per run. Reading a product's pinned copy of its passports waits on #65.
 
 Standard library only.
 
 Usage:
   python3 scripts/roster.py list [--queue-dir DIR] [--results PATH ...]
-                                 [--ledger PERSONA=PATH ...] [--ceiling PERSONA=USD ...]
+                                 [--ledger [PERSONA=]PATH ...] [--ceiling PERSONA=USD ...]
                                  [--month YYYY-MM] [--json]
   python3 scripts/roster.py show PERSONA [same options]
 """
@@ -72,27 +75,53 @@ def queue(path):
     return sorted(items, key=lambda i: str(i.get("createdAt")))
 
 
-def spend(path, month):
-    """What a ledger records for month (YYYY-MM): its dollars, and how many of its entries
-    had none or were estimated rather than metered. Its dollars are None when it has entries
-    for the month and none of them is priced: unknown, not zero."""
+def spend(sources, month):
+    """What the ledgers record for month (YYYY-MM): their dollars, and how many of their
+    entries had none or were estimated rather than metered. sources are (path, keep) pairs,
+    keep saying which entries count. Its dollars are None when there are entries for the
+    month and none of them is priced: unknown, not zero."""
     found = {"usd": 0.0, "entries": 0, "unpriced": 0, "estimated": 0}
-    for line in Path(path).read_text(encoding="utf-8").splitlines():
-        try:
-            entry = json.loads(line)
-        except ValueError:
-            continue
-        if not isinstance(entry, dict) or not str(entry.get("at", "")).startswith(month):
-            continue
-        found["entries"] += 1
-        usd = entry.get("usd")
-        if isinstance(usd, (int, float)) and not isinstance(usd, bool):
-            found["usd"] += usd
-        else:
-            found["unpriced"] += 1
-        found["estimated"] += entry.get("basis") == "estimated"
+    for path, keep in sources:
+        for line in Path(path).read_text(encoding="utf-8").splitlines():
+            try:
+                entry = json.loads(line)
+            except ValueError:
+                continue
+            if isinstance(entry, dict) and str(entry.get("at", "")).startswith(month) and keep(entry):
+                count(found, entry)
     found["usd"] = None if found["entries"] and found["unpriced"] == found["entries"] else round(found["usd"], 6)
     return found
+
+
+def count(found, entry):
+    found["entries"] += 1
+    usd = entry.get("usd")
+    if isinstance(usd, (int, float)) and not isinstance(usd, bool):
+        found["usd"] += usd
+    else:
+        found["unpriced"] += 1
+    found["estimated"] += entry.get("basis") == "estimated"
+
+
+def named(entry):
+    """The passport a ledger entry names, or None when it names none (older entries)."""
+    return entry.get("passport") if isinstance(entry.get("passport"), str) else None
+
+
+def ledgers_of(persona, own, shared):
+    """The (path, keep) sources of one agent's spend: its own ledger, where every entry that
+    doesn't name another passport is its, and each shared ledger's entries that name it."""
+    sources = [(own[persona], lambda e: named(e) in (None, persona))] if persona in own else []
+    return sources + [(path, lambda e: named(e) == persona) for path in shared]
+
+
+def unattributed(shared, month):
+    """What the shared ledgers spent in month that names no listed passport, or None with none given."""
+    if not shared:
+        return None
+    known = set(personas())
+    return {"month": month, **spend([(path, lambda e: named(e) not in known) for path in shared], month),
+            "ledgers": [str(path) for path in shared]}
 
 
 def pairs(values, what, convert):
@@ -136,7 +165,7 @@ def refused_by(persona):
     return []
 
 
-def entry(persona, items, results, ledgers, ceilings, month, now):
+def entry(persona, items, results, ledgers, shared, ceilings, month, now):
     """One agent's row: everything the listing shows, from its passport and the files given."""
     path = HIVE / "passports" / persona / "passport.json"
     problems = vp.check(path)
@@ -168,8 +197,9 @@ def entry(persona, items, results, ledgers, ceilings, month, now):
                                         if isinstance(r, dict)]}
                               for e in evaluations(persona, [te.results_file(p), *results])]
     row["spend"] = {"month": month, "usd": None, "ceiling": ceilings.get(persona)}
-    if persona in ledgers:
-        row["spend"].update(spend(ledgers[persona], month), ledger=str(ledgers[persona]))
+    sources = ledgers_of(persona, ledgers, shared)
+    if sources:
+        row["spend"].update(spend(sources, month), ledgers=[str(path) for path, _ in sources])
     row["open"] = [{"id": i["id"], "kind": i.get("kind"), "createdAt": i.get("createdAt"),
                     "expiresAt": i.get("expiresAt"), "finding": i["source"].get("finding"),
                     "runId": i["source"].get("runId"),
@@ -179,13 +209,16 @@ def entry(persona, items, results, ledgers, ceilings, month, now):
     return row
 
 
-def roster(queue_dir=DEFAULT_QUEUE, results=(), ledgers=None, ceilings=None, month=None, now=None):
-    """Every agent's row. now is a UTC datetime, by default the present; month defaults to its."""
+def roster(queue_dir=DEFAULT_QUEUE, results=(), ledgers=None, ceilings=None, month=None, now=None, shared=()):
+    """Every agent's row. ledgers are each agent's own, by persona, and shared the ledgers
+    several agents share. now is a UTC datetime, by default the present; month defaults to
+    its."""
     now = now or datetime.now(timezone.utc)
     month = month or now.strftime("%Y-%m")
     items = queue(queue_dir)
     stamp = now.strftime("%Y-%m-%dT%H:%M:%SZ")
-    return [entry(persona, items, list(results), ledgers or {}, ceilings or {}, month, stamp) for persona in personas()]
+    return [entry(persona, items, list(results), ledgers or {}, list(shared), ceilings or {}, month, stamp)
+            for persona in personas()]
 
 
 def money(s):
@@ -194,6 +227,12 @@ def money(s):
     if s["usd"] is not None:
         text += f" of ${s['ceiling']:.2f}" if s["ceiling"] is not None else ", no ceiling given"
     return text + (f" ({', '.join(notes)})" if notes else "")
+
+
+def remainder(rest):
+    """The line for what shared ledgers spent that names no listed passport."""
+    usd = "unknown" if rest["usd"] is None else f"${rest['usd']:.2f}"
+    return f"unattributed in shared ledgers: {usd} in {rest['month']}, {rest['entries']} entries"
 
 
 def short(digest):
@@ -252,8 +291,8 @@ def main(argv=None):
         c.add_argument("--queue-dir", default=str(DEFAULT_QUEUE), help="The workflows-hive review queue")
         c.add_argument("--results", action="append", default=[], metavar="PATH",
                        help="Another results.jsonl whose evaluations count after the repo's")
-        c.add_argument("--ledger", action="append", default=[], metavar="PERSONA=PATH",
-                       help="One agent's usage ledger")
+        c.add_argument("--ledger", action="append", default=[], metavar="[PERSONA=]PATH",
+                       help="One agent's usage ledger, or with no PERSONA one several agents share")
         c.add_argument("--ceiling", action="append", default=[], metavar="PERSONA=USD",
                        help="One agent's monthly ceiling, in USD")
         c.add_argument("--month", help="The month to sum spend for, YYYY-MM (default: this one, UTC)")
@@ -265,8 +304,12 @@ def main(argv=None):
     except ValueError:
         sys.exit(f"--month {args.month!r}: give YYYY-MM")
     try:
-        ledgers = pairs(args.ledger, "ledger", Path)
-        missing = [str(path) for path in ledgers.values() if not path.is_file()]
+        ledgers = pairs([v for v in args.ledger if "=" in v], "ledger", Path)
+        shared = [Path(v) for v in args.ledger if "=" not in v]
+        missing = [str(path) for path in [*ledgers.values(), *shared] if not path.is_file()]
+        twice = {path.resolve() for path in ledgers.values()} & {path.resolve() for path in shared}
+        if twice:
+            raise RosterError(f"{sorted(twice)[0]} is given as one agent's and as shared; give it once")
         if missing:
             raise RosterError(f"no ledger at {missing[0]}")
         ceilings = pairs(args.ceiling, "ceiling", usd)
@@ -274,13 +317,16 @@ def main(argv=None):
             raise RosterError(f"no passport at passports/{args.persona}/passport.json")
     except RosterError as err:
         sys.exit(str(err))
-    rows = roster(args.queue_dir, args.results, ledgers, ceilings, args.month)
+    rows = roster(args.queue_dir, args.results, ledgers, ceilings, args.month, shared=shared)
     if args.command == "show":
-        rows = [r for r in rows if r["passport"] == args.persona]
+        [row] = [r for r in rows if r["passport"] == args.persona]
+        print(json.dumps(row, indent=2) if args.json else "\n".join(detail(row)))
+        return 0
+    rest = unattributed(shared, rows[0]["spend"]["month"])
     if args.json:
-        print(json.dumps(rows if args.command == "list" else rows[0], indent=2))
+        print(json.dumps({"agents": rows, "unattributed": rest}, indent=2))
     else:
-        print("\n".join(table(rows) if args.command == "list" else detail(rows[0])))
+        print("\n".join(table(rows) + ([remainder(rest)] if rest else [])))
     return 0
 
 

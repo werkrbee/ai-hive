@@ -175,12 +175,14 @@ class Reviewer:
         return {**self._who(client, task), "usd": round(usd, 6), "basis": "estimated"}
 
     def _who(self, client=None, task=None):
-        """What the ledger says about the call: the capability, the model's publisher (lower
-        case, as the ledger recorded it before the API was its own field), the wire API, the
-        model, the client it was made for, which its allowance is counted from, and the A2A
-        task it was made for, so a caller's record of the task can be matched to its cost."""
-        return {"capability": self.config.capability, "provider": self.config.model.publisher.lower(),
-                "api": self.provider.name, "model": self.provider.model, **({"client": client} if client else {}),
+        """What the ledger says about the call: the passport it runs under (the server's
+        persona), the capability, the model's publisher (lower case, as the ledger recorded
+        it before the API was its own field), the wire API, the model, the client it was made
+        for, which its allowance is counted from, and the A2A task it was made for, so a
+        caller's record of the task can be matched to its cost."""
+        return {"passport": self.config.persona, "capability": self.config.capability,
+                "provider": self.config.model.publisher.lower(), "api": self.provider.name,
+                "model": self.provider.model, **({"client": client} if client else {}),
                 **({"taskId": task} if task else {})}
 
     def span(self, trace, key, began, completion=None, usd=None, error=None):
