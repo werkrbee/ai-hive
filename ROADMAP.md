@@ -173,7 +173,7 @@ shareholder letter against the repo (`docs/frontier-ecosystem.md`).
   them into this roadmap. (#141)
 - **Cost per accepted outcome (knowledge-hive).** Join the ledger with outcomes, per
   agent and capability. (#142)
-- **Agent inventory (agents-hive).** Every agent with its owner, version, spend, eval
+- **Agent inventory (agents-hive) (done).** Every agent with its owner, version, spend, eval
   status and open review items, in one view. (#143)
 - **Traces (workflows-hive, agents-hive) (done).** OpenTelemetry spans for runs, steps, tasks and
   model calls, off by default and vendor-neutral. (#144)
