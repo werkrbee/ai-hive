@@ -90,13 +90,14 @@ past the ceiling by what the other process reserved: one call's for the job.
 The ledger's `usd` is computed from the prices in the config, so its `basis` is
 `estimated`. Each entry names the model three ways: `provider` is its publisher,
 `model.publisher` in lower case (`openai`, `deepseek`); `api` is the wire API the call
-used; `model` is the deployment. A review's entry also names the `client` it was made for
-and, for an A2A task, its `taskId`, so a caller's record of the task can be matched to what
-it cost; an MCP review keeps no task, so its entry has none. Older entries have no `api`,
-and their `provider` is the vendor the server was set up for (`openai` or `anthropic`),
-which groups with newer ones. (Builds between PRs #84 and #90, 2026-10-15 to 2026-10-18,
-wrote the API into `provider`; none was deployed.) The Azure budget alert in #55 is the
-billed backstop.
+used; `model` is the deployment. Each entry names the `passport` it was spent under: a
+review's is the server's persona, an orchestration run's its passport. A review's entry
+also names the `client` it was made for and, for an A2A task, its `taskId`, so a caller's
+record of the task can be matched to what it cost; an MCP review keeps no task, so its
+entry has none. Older entries have no `api` or `passport`, and their `provider` is the
+vendor the server was set up for (`openai` or `anthropic`), which groups with newer ones.
+(Builds between PRs #84 and #90, 2026-10-15 to 2026-10-18, wrote the API into `provider`;
+none was deployed.) The Azure budget alert in #55 is the billed backstop.
 
 **Per-client limits.** A reviewer holds each client, by the client ID its token names, to
 two limits under the ceiling, over every binding (`limits.py`, #304). The MCP revision of

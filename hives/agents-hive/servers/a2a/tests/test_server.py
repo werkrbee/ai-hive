@@ -380,7 +380,8 @@ class ServerTest(unittest.TestCase):
         self.assertEqual(verdict["verdict"], "allow-with-conditions")
         self.assertTrue(verdict["reason"])
         [entry] = self.ledger()
-        self.assertEqual(entry["capability"], "governance-review")
+        self.assertEqual((entry["passport"], entry["capability"]), ("patricia", "governance-review"),
+                         "the entry names the passport it was spent under")
         self.assertEqual(entry["taskId"], task["id"], "a caller's record of the task can be matched to its cost")
         self.assertEqual((entry["provider"], entry["api"], entry["model"]), ("test labs", "stub", "test-model"))
         self.assertEqual(entry["tokens"], entry["tokenDetail"]["input"] + entry["tokenDetail"]["output"])
@@ -388,7 +389,7 @@ class ServerTest(unittest.TestCase):
         problems = []
         check_knowledge.check_ledger(self.root / "data/ledger.jsonl", problems.append)
         self.assertEqual(problems, [], "the ledger must be in knowledge-hive's format")
-        for field, value in (("api", ""), ("api", 7), ("taskId", "")):
+        for field, value in (("api", ""), ("api", 7), ("taskId", ""), ("passport", ""), ("passport", 6)):
             with self.subTest(field=field, value=value):
                 bad = self.root / "bad.jsonl"
                 bad.write_text(json.dumps({**entry, field: value}) + "\n")
