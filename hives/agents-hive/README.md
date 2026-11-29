@@ -172,6 +172,42 @@ before it promotes a change: drift it recorded holds her as local drift does.
 `deploy/azure/assurance.sh` answers its queue (`deploy/azure/README.md`, "Weekly
 evaluation").
 
+## Every agent in one view
+
+[`scripts/roster.py`](scripts/roster.py) lists every passport with its owner, its version,
+the digest of its pins, its baseline, whether `trust_eval.py promotion` would pass, what
+it spent this month against its ceiling and how many review items wait on a person. `show`
+gives one agent in full: its passport digest, per-run budget, baseline, what holds its
+promotion, its recent evaluations and each open item.
+
+```bash
+python3 hives/agents-hive/scripts/roster.py list --ledger patricia=ledger.jsonl --ceiling patricia=25
+# With a synthetic drift open for Patricia and a synthetic ledger of $3.10:
+# agent            version  owner      pins                  baseline  promotion  spend                       open
+# barry            v6       @werkrbee  sha256:6744a28b94bb…  15 of 15  passes     unknown in 2026-11          0
+# charter-review   v1       @werkrbee  sha256:61494737059e…  -         no eval    unknown in 2026-11          0
+# code-review      v1       @werkrbee  sha256:907a208ede6d…  -         no eval    unknown in 2026-11          0
+# explore          v1       @werkrbee  sha256:5b8159b6fb07…  -         no eval    unknown in 2026-11          0
+# patricia         v10      @werkrbee  sha256:889e6d9f1306…  17 of 17  held       $3.10 of $25.00 in 2026-11  1
+# security-review  v1       @werkrbee  sha256:7e67cd98c8cf…  -         no eval    unknown in 2026-11          0
+
+python3 hives/agents-hive/scripts/roster.py show patricia \
+  --ledger patricia=ledger.jsonl --ceiling patricia=25 --queue-dir ~/.local/state/workflows-hive/queue
+```
+
+It is read-only and needs no credentials beyond reading the files it's given. Promotion is
+trust_eval.py's own rule over the same files, but the roster reads the review queue as it
+is on disk rather than through the engine, so it never settles an item: an approval past
+its expiry shows as overdue, not expired, and an item it can't read is skipped. An agent
+with no eval reads `no eval`, which promotion refuses, in trust_eval.py's words. A ledger
+entry doesn't name its agent, so each `--ledger` is one agent's, as each hosted server
+keeps its own on its file share, which the roster doesn't reach. Spend with no ledger
+reads unknown, never zero, and so does a month whose entries name no dollars; unpriced and
+estimated entries are counted beside it. The monthly ceiling is a deployment's setting,
+given with `--ceiling`; a passport's budget is per run. `--json` prints the same rows as
+JSON. It reads this hive's `passports/`; reading a product's pinned copy waits on the
+policy and contract checkers reading a product's files (#65).
+
 ## Agent Cards (A2A)
 
 Barry and Patricia each have an [Agent2Agent](https://a2a-protocol.org) (A2A v1.0) Agent
@@ -332,7 +368,7 @@ agents-hive/
 │   ├── execution-contract.schema.json
 │   ├── passport.schema.json
 │   └── registration.schema.json
-├── tests/                        # passport, card-link, trust eval, rollback and registration tests
+├── tests/                        # passport, card-link, trust eval, roster, rollback and registration tests
 ├── adapters/                     # WHERE they run — harness taxonomy & overrides
 │   ├── claude-code/  cursor/  codex/  gemini-cli/  goose/  opencode/
 │   ├── devin-desktop/  kiro/  cline/
@@ -343,6 +379,7 @@ agents-hive/
 │   ├── validate_contracts.py     # check contracts against the schema
 │   ├── validate_passports.py     # check passports against the schema and their contracts
 │   ├── trust_eval.py             # judge drift, record evaluations, gate promotion
+│   ├── roster.py                 # list every agent: owner, version, pins, promotion, spend, open items
 │   ├── rollback.py               # find an earlier version's commit, record a rollback
 │   ├── registrations.py          # check caller registrations; resolve a tool call to a policy request
 │   ├── agent_card.py             # render and check A2A Agent Cards

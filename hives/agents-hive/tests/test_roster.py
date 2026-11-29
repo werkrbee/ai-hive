@@ -1,0 +1,167 @@
+"""Tests for the roster: every agent with its owner, version, pins, baseline, promotion,
+spend and open review items, read from the files it is given and changing none of them.
+
+Standard library only. Run from the repo root:
+  python3 -B -m unittest discover -s hives/agents-hive/tests
+"""
+import contextlib
+import importlib.util
+import io
+import json
+import shutil
+import tempfile
+import unittest
+from datetime import datetime, timezone
+from unittest import mock
+from pathlib import Path
+
+HIVE = Path(__file__).resolve().parent.parent
+
+
+def load(path, name):
+    spec = importlib.util.spec_from_file_location(name, path)
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
+roster = load(HIVE / "scripts" / "roster.py", "roster")
+te = roster.te
+NOW = datetime(2030, 1, 20, 12, 0, tzinfo=timezone.utc)  # a month with no real spend or evaluation
+
+
+def snapshot(folder):
+    return {p.relative_to(folder): p.read_bytes() for p in sorted(folder.rglob("*")) if p.is_file()}
+
+
+class Roster(unittest.TestCase):
+    def setUp(self):
+        self.tmp = Path(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, self.tmp, ignore_errors=True)
+        self.queue = self.tmp / "queue"
+        self.engine = te.engine.Engine(self.tmp / "runs", queue=self.queue, log=lambda *a: None, tracer=None,
+                                       clock=lambda: NOW)
+
+    def rows(self, **kw):
+        return {r["passport"]: r for r in roster.roster(self.queue, now=NOW, **kw)}
+
+    def test_every_passport_is_listed_with_its_owner_version_and_pins(self):
+        rows = self.rows()
+        self.assertEqual(sorted(rows), roster.personas())
+        patricia, p = rows["patricia"], te.passport("patricia")
+        self.assertEqual((patricia["owner"], patricia["version"], patricia["pins"], patricia["sha256"]),
+                         (p["owner"], p["version"], te.pins_digest(p), te.vp.digest(p)))
+        self.assertEqual(patricia["eval"]["baseline"]["result"], p["eval"]["baseline"]["result"].split("#")[1])
+        self.assertEqual(patricia["promotion"], {"state": "passes", "refusals": []})
+
+    def test_an_agent_with_no_eval_says_so_and_is_refused_as_promotion_refuses_it(self):
+        explore = self.rows()["explore"]
+        self.assertIsNone(explore["eval"])
+        self.assertEqual(explore["promotion"],
+                         {"state": "no eval", "refusals": te.promotion("explore", self.engine)})
+        self.assertNotIn("evaluations", explore)
+
+    def test_an_invalid_passport_is_refused_in_promotions_words(self):
+        check = te.vp.check
+
+        def broken(path):
+            return ["owner is missing"] if path.parent.name == "patricia" else check(path)
+        with mock.patch.object(te.vp, "check", broken):
+            patricia = self.rows()["patricia"]
+            promotion = te.promotion("patricia", self.engine)
+        self.assertEqual(promotion, ["passport patricia is invalid: owner is missing"])
+        self.assertEqual(patricia["promotion"], {"state": "invalid", "refusals": promotion})
+        self.assertEqual((patricia["valid"], patricia["problems"]), (False, ["owner is missing"]))
+        self.assertIn("  invalid   owner is missing", roster.detail(patricia))
+
+    def test_a_held_agent_shows_the_drift_that_holds_it_and_agrees_with_promotion(self):
+        p = te.passport("patricia")
+        item = self.engine.drift(te.agent(p), "2030-01-15-patricia-eval", {"summary": "synthetic"})
+        patricia = self.rows()["patricia"]
+        self.assertEqual(patricia["promotion"]["state"], "held")
+        self.assertEqual(patricia["promotion"]["refusals"], te.promotion("patricia", self.engine))
+        self.assertEqual([(i["id"], i["finding"]) for i in patricia["open"]], [(item["id"], "drift")])
+        self.assertEqual(self.rows()["barry"]["open"], [])
+        self.assertIn("held", "\n".join(roster.table([patricia])))
+        self.assertIn(f"open      {item['id'][:19]}  drift", "\n".join(roster.detail(patricia)))
+
+    def test_an_answered_drift_no_longer_waits_on_a_person(self):
+        item = self.engine.drift(te.agent(te.passport("patricia")), "2030-01-15-patricia-eval", {})
+        self.engine.close_item(item["id"], "answered", {"decision": "approved", "by": "usr_7f3a"})
+        patricia = self.rows()["patricia"]
+        self.assertEqual((patricia["promotion"]["state"], patricia["open"]), ("passes", []))
+
+    def test_it_changes_nothing_not_even_an_overdue_approval(self):
+        self.queue.mkdir(exist_ok=True)
+        (self.queue / ("ab" * 32 + ".json")).write_text(json.dumps({
+            "id": "sha256:" + "ab" * 32, "kind": "approval", "source": {"runId": "run_x", "step": "push"},
+            "agent": {"passport": "barry", "version": 6, "sha256": "x"}, "present": {},
+            "createdAt": "2030-01-01T00:00:00Z", "expiresAt": "2030-01-08T00:00:00Z", "status": "open",
+            "answer": None}))
+        ledger = self.tmp / "ledger.jsonl"
+        ledger.write_text('{"at": "2030-01-02T00:00:00Z", "usd": 0.25, "basis": "metered"}\n')
+        before = snapshot(self.tmp)
+        barry = self.rows(ledgers={"barry": ledger})["barry"]
+        self.assertEqual(snapshot(self.tmp), before)
+        self.assertEqual([(i["kind"], i["overdue"]) for i in barry["open"]], [("approval", True)])
+        self.assertIn("overdue since 2030-01-08T00:00:00Z", "\n".join(roster.detail(barry)))
+
+    def test_spend_is_the_months_ledger_against_its_ceiling(self):
+        ledger = self.tmp / "ledger.jsonl"
+        ledger.write_text("\n".join(json.dumps(e) for e in [
+            {"at": "2030-01-02T00:00:00Z", "usd": 1.25, "basis": "metered"},
+            {"at": "2030-01-09T00:00:00Z", "usd": 0.5, "basis": "estimated"},
+            {"at": "2030-01-10T00:00:00Z", "tokens": 900, "basis": "metered"},
+            {"at": "2029-12-31T23:59:59Z", "usd": 9, "basis": "metered"},
+        ]) + "\nnot json\n")
+        rows = self.rows(ledgers={"patricia": ledger}, ceilings={"patricia": 25})
+        s = rows["patricia"]["spend"]
+        self.assertEqual((s["month"], s["usd"], s["entries"], s["unpriced"], s["estimated"], s["ceiling"]),
+                         ("2030-01", 1.75, 3, 1, 1, 25))
+        self.assertEqual(roster.money(s), "$1.75 of $25.00 (1 unpriced, 1 estimated)")
+        self.assertEqual(self.rows(ledgers={"patricia": ledger}, month="2029-12")["patricia"]["spend"]["usd"], 9)
+
+    def test_a_month_of_only_unpriced_entries_is_unknown_and_an_empty_one_zero(self):
+        ledger = self.tmp / "ledger.jsonl"
+        ledger.write_text('{"at": "2030-01-02T00:00:00Z", "tokens": 900, "basis": "metered"}\n')
+        rows = self.rows(ledgers={"barry": ledger}, ceilings={"barry": 15})
+        self.assertEqual(roster.money(rows["barry"]["spend"]), "unknown (1 unpriced)")
+        rows = self.rows(ledgers={"barry": ledger}, ceilings={"barry": 15}, month="2029-12")
+        self.assertEqual(roster.money(rows["barry"]["spend"]), "$0.00 of $15.00")
+
+    def test_a_damaged_queue_item_is_skipped(self):
+        item = self.engine.drift(te.agent(te.passport("patricia")), "2030-01-15-patricia-eval", {})
+        (self.queue / ("cd" * 32 + ".json")).write_text(json.dumps({"id": "sha256:" + "cd" * 32, "source": {}}))
+        (self.queue / ("ef" * 32 + ".json")).write_text("{not json")
+        patricia = self.rows()["patricia"]
+        self.assertEqual([i["id"] for i in patricia["open"]], [item["id"]])
+        self.assertEqual(patricia["promotion"]["state"], "held")
+
+    def test_spend_with_no_ledger_is_unknown_never_zero(self):
+        s = self.rows(ceilings={"barry": 15})["barry"]["spend"]
+        self.assertEqual((s["usd"], s["ceiling"]), (None, 15))
+        self.assertEqual(roster.money(s), "unknown")
+
+    def test_one_agent_in_full_shows_its_evaluations(self):
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out):
+            roster.main(["show", "patricia", "--queue-dir", str(self.queue), "--json"])
+        patricia = json.loads(out.getvalue())
+        base = te.passport("patricia")["eval"]["baseline"]["result"].split("#")[1]
+        self.assertIn(base, [e["id"] for e in patricia["evaluations"]])
+        self.assertTrue(all(set(e) >= {"outcome", "pins", "findings", "runs"} for e in patricia["evaluations"]))
+        p, lines = te.passport("patricia"), roster.detail(self.rows()["patricia"])
+        self.assertIn(f"  passport  sha256:{te.vp.digest(p)}", lines)
+        self.assertIn(f"  pins      {te.pins_digest(p)}", lines)
+
+    def test_an_option_naming_no_passport_is_refused(self):
+        for argv in (["list", "--ledger", "nobody=x.jsonl"], ["list", "--ceiling", "barry=-1"],
+                     ["list", "--ledger", f"barry={self.tmp / 'missing.jsonl'}"], ["show", "nobody"],
+                     ["list", "--month", "2030-1"]):
+            with self.subTest(argv=argv), self.assertRaises(SystemExit) as caught:
+                roster.main(argv + ["--queue-dir", str(self.queue)])
+            self.assertIsInstance(caught.exception.code, str)
+
+
+if __name__ == "__main__":
+    unittest.main()

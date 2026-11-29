@@ -246,7 +246,13 @@ def promotion(persona, e, results=()):
         p = passport(persona)
     except EvalError as err:
         return [str(err)]
-    items = e.items(None)
+    return refusals(p, e.items(None), results)
+
+
+def refusals(p, items, results=()):
+    """What holds the checked passport p back from promotion, given the review queue's
+    items and more results files, as promotion decides. It reads only what it is given, so
+    a read-only view (roster.py) reaches the same answer without settling the queue."""
     history = list(vp.read_results(results_file(p)).values())
     for path in results:
         if Path(path).is_file():
