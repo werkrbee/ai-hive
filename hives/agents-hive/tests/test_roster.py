@@ -185,6 +185,8 @@ class Roster(unittest.TestCase):
         listing = json.loads(out.getvalue())
         self.assertEqual(sorted(r["passport"] for r in listing["agents"]), roster.personas())
         self.assertEqual((listing["unattributed"]["usd"], listing["unattributed"]["entries"]), (0.5, 1))
+        self.assertEqual(listing["unattributed"]["read"], listing["agents"][0]["spend"]["read"],
+                         "one name for the ledgers read")
 
     def test_spend_with_no_ledger_is_unknown_never_zero(self):
         s = self.rows(ceilings={"barry": 15})["barry"]["spend"]

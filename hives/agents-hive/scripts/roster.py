@@ -131,7 +131,7 @@ def unattributed(own, shared, month):
     return {"month": month, **spend([(path, lambda e, owner=owner: named(e) not in known
                                       and not (named(e) is None and owner is not None))
                                      for path, owner in given(own, shared)], month),
-            "ledgers": [str(path) for path, _ in given(own, shared)]}
+            "read": [str(path) for path, _ in given(own, shared)]}
 
 
 def pairs(values, what, convert):
