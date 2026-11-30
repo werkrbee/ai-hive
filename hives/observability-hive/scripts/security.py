@@ -26,9 +26,17 @@ heuristic when a registered detector suspects it, and unverified when its detect
 registered. A class with no detector registered reads not covered, never clear: nothing
 here detects every injection, exfiltration or authorization violation from metadata.
 
-Severity and routes come from the product's policy file. With none, a warning is unrated
-and goes to the agent's owner only; a role the policy doesn't name gets no destination,
-since this never invents one. A route is a proposal: nothing is sent.
+Severity and routes come from the product's policy file. A class the policy gives no route
+goes to a built-in role (DEFAULT_ROUTE: security-operations for manipulation and
+high-impact actions, identity-access for access, incident-response for exposure,
+governance for unmanaged agents), and only the policy gives a role its destination. With
+no policy, a warning is unrated and goes to the agent's owner only; a role the policy
+doesn't name gets no destination, since this never invents one. A route is a proposal:
+nothing is sent.
+
+The window bounds evidence of events: findings, the audit log's entries, refusals and an
+unlisted agent's last sighting. A passport's grants, a missing owner and an unapproved
+adapter's count are the current state, read whatever the window.
 
 Evidence is data, never instructions. A warning holds only the contract's checked labels
 and the references of its records, never a tool's output, a model's message or log text,
@@ -51,7 +59,7 @@ A policy file:
                                      "limits": "misses paraphrased or encoded instructions"}}}
 A role is security-operations, identity-access, incident-response, technical-owner or
 governance; technical-owner is always the agent's owner. A destination is an opaque
-reference such as a queue's name, never a person's address.
+reference such as a queue's name, never a person's address or number.
 """
 import argparse
 import hashlib
@@ -78,6 +86,7 @@ SEVERITIES = ("low", "medium", "high", "critical")
 BASES = ("rule", "heuristic")
 PLAIN = re.compile(r"[A-Za-z0-9@][A-Za-z0-9._:/+-]{0,127}")
 EMAIL = re.compile(r"[^@\s]+@[^@\s]+\.[A-Za-z]{2,}")
+PHONE = re.compile(r"\+?[0-9][0-9 ().-]{5,}")
 FLAGGED = "io.werkrbee.security.flagged"
 REFUSED = "io.werkrbee.request.refused"
 
@@ -119,8 +128,9 @@ def read_policy(path):
     for role, to in roles.items():
         if role not in ROLES or role == "technical-owner":
             raise ScopeError(f"roles: {role} isn't a role this can route to; technical-owner is the agent's owner")
-        if not isinstance(to, str) or not PLAIN.fullmatch(to) or EMAIL.fullmatch(to):
-            raise ScopeError(f"roles.{role}: a destination is an opaque reference, never a person's address")
+        if not isinstance(to, str) or not PLAIN.fullmatch(to) or EMAIL.fullmatch(to) or PHONE.fullmatch(to):
+            raise ScopeError(f"roles.{role}: a destination is an opaque reference, never a person's address "
+                             "or number")
     classes = policy.get("classes", {})
     if not isinstance(classes, dict):
         raise ScopeError("classes maps a warning class to its severity and route")
@@ -157,8 +167,15 @@ def ruleset(p):
         rules = json.loads((lifecycle.REPO / path).read_text(encoding="utf-8"))
     except (OSError, ValueError, TypeError):
         return None
-    open_ = {m["action"] for m in rules.get("mandates", []) if str(m.get("type", "")).startswith("mandate.action.open")}
-    forbidden = {r["action"] for r in rules.get("prohibitions", []) if not r.get("unless") and not r.get("constraints")}
+    if not isinstance(rules, dict):
+        return None
+
+    def entries(key):  # a malformed entry is skipped, never read as granting or forbidding
+        items = rules.get(key)
+        return [x for x in items if isinstance(x, dict) and isinstance(x.get("action"), str)] \
+            if isinstance(items, list) else []
+    open_ = {m["action"] for m in entries("mandates") if str(m.get("type", "")).startswith("mandate.action.open")}
+    forbidden = {r["action"] for r in entries("prohibitions") if not r.get("unless") and not r.get("constraints")}
     return {"id": rules.get("policy"), "version": rules.get("version"), "open": open_, "forbidden": forbidden}
 
 
@@ -258,7 +275,8 @@ def detected(signals, policy, add, start):
         conf = a.get("io.werkrbee.confidence")
         confidence = ({"value": round(conf, 6), "why": "the detector's own figure"}
                       if health.number(conf) and 0 <= conf <= 1 and basis != "unverified" else None)
-        subject = c.get("runId") or c.get("taskId") or c.get("call") or s["observedAt"]
+        # Each detector's findings are their own warning, so one source never decides how another's reads.
+        subject = f"{detector}:{c.get('runId') or c.get('taskId') or c.get('call') or s['observedAt']}"
         add(cls, c.get("agent"), subject, f"{plain(detector)} reported {CLASSES[cls]}", basis, signal_ref(s),
             at=s["observedAt"], confidence=confidence, coverage=coverage,
             unknowns=["whether it happened: a detector's finding is a suspicion, not proof"
@@ -268,6 +286,12 @@ def detected(signals, policy, add, start):
     return unreadable
 
 
+def no_passport(add, name, ref, at):
+    """An agent the evidence names that has no passport: one warning, whatever it did."""
+    add("unmanaged-agent", name, "unlisted", f"evidence names {plain(name)}, which has no passport, so no owner",
+        "rule", ref, at=at, rule="the scope's agents", unknowns=["who runs it", "what it can reach"])
+
+
 def audited(entries, repo, runs, add, start):
     """What the audit log shows each agent did with its access and connections."""
     for e in entries:
@@ -275,6 +299,11 @@ def audited(entries, repo, runs, add, start):
         if when(at) is None or when(at) < start:
             continue
         agent = lifecycle.agent_of(e, runs)
+        acted = e.get("kind") == "delegation" or (e.get("kind") == "step.decided" and e.get("decision") == "allowed")
+        if agent not in repo.rows and acted:
+            if agent is not None:  # with no passport there's nothing to hold each action against
+                no_passport(add, agent, audit_ref(e), at)
+            continue
         p = repo.passport(agent) if agent in repo.rows else {}
         perms = p.get("permissions") or {}
         action = e.get("action") if isinstance(e.get("action"), str) else None
@@ -334,11 +363,13 @@ def managed(project, coverage, add, start):
     for u in project["unlisted"]:
         if when(u["lastSeen"]) is None or when(u["lastSeen"]) < start:
             continue
-        listed = u["why"].startswith("listed")
-        add("unmanaged-agent", u["agent"], "unlisted", f"evidence names {plain(u['agent'])}, "
-            + ("which isn't declared for this tenant" if listed else "which has no passport, so no owner"), "rule",
-            (u["evidence"] or [{"source": "evidence"}])[0], at=u["lastSeen"], rule="the scope's agents",
-            unknowns=["who runs it", "what it can reach"])
+        first = (u["evidence"] or [{"source": "evidence"}])[0]
+        if u["why"].startswith("listed"):
+            add("unmanaged-agent", u["agent"], "unlisted", f"evidence names {plain(u['agent'])}, which isn't "
+                "declared for this tenant", "rule", first, at=u["lastSeen"], rule="the scope's agents",
+                unknowns=["why it acts for this tenant"])
+        else:
+            no_passport(add, u["agent"], first, u["lastSeen"])
     read = coverage.get("signals") if isinstance(coverage.get("signals"), dict) else {}
     for adapter, n in sorted(read.get("unapproved", {}).items()):
         add("unmanaged-agent", None, f"adapter:{adapter}", f"{n} signal{'' if n == 1 else 's'} came from "

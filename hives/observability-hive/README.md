@@ -331,14 +331,14 @@ changes a policy, and remediation stays in the gated control plane a person driv
 
 ```bash
 python3 hives/observability-hive/scripts/security.py list --scope scope.json --tenant tenant-a --policy policy.json
-python3 hives/observability-hive/scripts/security.py show w-59dfcdc3cf10 --scope scope.json --tenant tenant-a --policy policy.json
+python3 hives/observability-hive/scripts/security.py show w-ab856fd46327 --scope scope.json --tenant tenant-a --policy policy.json
 ```
 
 Over synthetic evidence, it prints:
 
 ```text
 warning         severity  class                basis      agent    count  last
-w-59dfcdc3cf10  high      prompt-manipulation  heuristic  barry    1      2026-11-30T09:00:00Z
+w-ab856fd46327  high      prompt-manipulation  heuristic  barry    1      2026-11-30T09:00:00Z
 w-35d11f0723fb  medium    excessive-access     rule       -        1      2026-11-30T08:00:00Z
 w-01f17d6c50ff  unrated   high-impact-action   rule       barry    1      2026-11-30T07:01:00Z
 w-ed2702c504e5  unrated   unmanaged-agent      rule       barry    1      2026-11-30T07:02:00Z
@@ -354,7 +354,7 @@ note  a warning is evidence for a person, not proof of compromise and not an act
 and the brief for one warning:
 
 ```text
-w-59dfcdc3cf10  suspected prompt manipulation  severity high
+w-ab856fd46327  suspected prompt manipulation  severity high
   fact        injection-guard reported suspected prompt manipulation
   basis       heuristic
   confidence  0.72 (the detector's own figure)
@@ -383,13 +383,21 @@ A warning is a rule violation when a rule's own record shows it, a heuristic whe
 registered detector suspects it, and unverified when its detector isn't registered. Each
 class says what covers it. A class with no detector reads not covered, never clear, since
 nothing here detects every injection, exfiltration or authorization violation from
-metadata. Repeated records of the same thing are one warning with a count.
+metadata. Repeated records of the same thing are one warning with a count. Each detector's
+findings are their own warnings, so an unregistered source never decides how a registered
+one reads, and an agent with no passport is one warning, whatever it did, since there is
+no passport to hold its actions against. The window bounds evidence of events; a
+passport's grants, a missing owner and an unapproved adapter are current state, read
+whatever the window.
 
 Severity, roles and detectors come from the product's policy file, and the values in this
-example are illustrations. With no policy, every warning is unrated and goes to the
-agent's owner only. A role the policy doesn't give a destination gets none, since this
-never invents a person, and a destination is an opaque reference, never an address. A
-route is a proposal, and nothing is sent.
+example are illustrations. A class the policy gives no route goes to a built-in role:
+security operations for manipulation and high-impact actions, identity and access for
+excessive access, incident response for exposure, and governance for unmanaged agents.
+With no policy, every warning is unrated and goes to the agent's owner only. A role the
+policy doesn't give a destination gets none, since this never invents a person, and a
+destination is an opaque reference, never an address or a phone number. A route is a
+proposal, and nothing is sent.
 
 ```json
 {"roles": {"security-operations": "secops-queue", "identity-access": "iam-queue"},

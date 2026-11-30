@@ -486,8 +486,11 @@ for the same reason.
 A denial and a refusal are rules that held: they are warnings of an attempt, not of access
 gained. The passport check reads the passport's ruleset: an action granted without a
 person must be one of the ruleset's open mandates, and one the ruleset or the passport's
-own never list forbids is excessive. Unused permissions aren't inferred, since an
-observation is never proof something is unused.
+own never list forbids is excessive. A ruleset entry that isn't well formed is skipped,
+never read as opening or forbidding anything. Unused permissions aren't inferred, since an
+observation is never proof something is unused. An agent with no passport is one warning,
+with each thing it did as evidence, since there is no passport to hold its actions
+against.
 
 **Detectors.** The House ships no detector of injection or exposure; a product registers
 its own in its policy file, with the classes it reports, whether it applies a rule or a
@@ -496,23 +499,31 @@ heuristic, what it covers and its limits. A finding is a new event,
 `io.werkrbee.warning.class` and `io.werkrbee.detector`, labels, and
 `io.werkrbee.confidence`, a measure between 0 and 1. A finding from a detector the policy
 doesn't register for its class is unverified, with low confidence, and its detector's
-coverage reads unknown. A finding with no known class is counted and not shown. A class no
-detector covers reads not covered rather than clear.
+coverage reads unknown. Each detector's findings are their own warnings, so an
+unregistered source neither hides a registered one's finding nor counts as backing it. A
+finding with no known class is counted and not shown. A class no detector covers reads not
+covered rather than clear.
 
 **Records.** A warning gives its class, the observed fact, its basis and the rule, the
 references of every record behind it, its confidence and why, what covers the class and
 its limits, the first and last time, its scope (the tenant and the runs, tasks and clients
 it names), the owner, a severity and its rationale, what isn't known, and a proposed route.
-Warnings with the same class, agent and subject are one, with a count, and its ID is a
-digest of those, so it is the same on every read.
+Warnings with the same class, agent and subject (for a finding, its detector and run) are
+one, with a count, and its ID is a digest of those, so it is the same on every read. The
+window bounds evidence of events: findings, audit entries, refusals and an unlisted
+agent's last sighting. A passport's grants, a missing owner and an unapproved adapter are
+current state, read whatever the window.
 
 **Routes.** A route goes to the owner as technical owner, then to the roles the policy
 gives the class: security operations, identity and access, incident response (with data
-protection and compliance), or governance. Severity and destinations are the product's.
+protection and compliance), or governance. A class the policy gives no route goes to a
+built-in role: security operations for manipulation and high-impact actions, identity and
+access for excessive access, incident response for exposure, and governance for
+unmanaged agents. Severity and destinations are the product's.
 With no policy a warning is unrated and goes to the owner only; a role with no destination
 gets none, and an agent with no owner gets nobody in its place. A destination must be an
-opaque reference and never an email address. Nothing is sent and no emergency response is
-implied.
+opaque reference, never an email address or a phone number. Nothing is sent and no
+emergency response is implied.
 
 **Untrusted evidence.** A tool's output, a model's message and log text are data. A
 warning's fact is built from fixed wording and the contract's checked labels, and a label
