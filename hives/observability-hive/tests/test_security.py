@@ -173,6 +173,14 @@ class Security(unittest.TestCase):
                          ("unmanaged-agent", "ghost", "evidence names ghost, which has no passport, so no owner"))
         self.assertEqual(w["count"], 4, "its sighting and its three actions, as evidence of the one warning")
 
+    def test_an_allowed_action_with_no_known_agent_is_still_a_warning(self):
+        self.audit("step.decided", runId="run_x", step="s1", action="deploy", decision="allowed", rules=["r"])
+        warnings, _ = self.warn(self.repo(row("barry")))
+        [w] = warnings
+        self.assertEqual((w["class"], w["agent"]), ("high-impact-action", None),
+                         "no agent can be named, but the action still shows")
+        self.assertIn("its passport doesn't declare it", w["fact"])
+
     def test_an_unauthorized_action_record(self):
         self.audit("run.started", agent=ref("barry"), runId="run_1")
         self.audit("step.decided", runId="run_1", step="s1", action="vcs.push", decision="allowed", rules=["r"])
@@ -218,6 +226,7 @@ class Security(unittest.TestCase):
     def test_a_policy_that_invents_a_person_or_a_role_is_refused_whole(self):
         for change in ({"roles": {"security-operations": "jane@example.org"}}, {"roles": {"ceo": "q"}},
                        {"roles": {"incident-response": "+1 (555) 123-4567"}}, {"roles": {"governance": "15551234567"}},
+                       {"roles": {"governance": "tel:+15551234567"}}, {"roles": {"governance": "sms:5551234567"}},
                        {"roles": {"technical-owner": "q"}},
                        {"classes": {"prompt-manipulation": {"severity": "urgent", "rationale": "x"}}},
                        {"classes": {"prompt-manipulation": {"severity": "high"}}},

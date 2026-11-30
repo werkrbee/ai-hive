@@ -86,7 +86,7 @@ SEVERITIES = ("low", "medium", "high", "critical")
 BASES = ("rule", "heuristic")
 PLAIN = re.compile(r"[A-Za-z0-9@][A-Za-z0-9._:/+-]{0,127}")
 EMAIL = re.compile(r"[^@\s]+@[^@\s]+\.[A-Za-z]{2,}")
-PHONE = re.compile(r"\+?[0-9][0-9 ().-]{5,}")
+PHONE = re.compile(r"(?:(?:tel|sms|callto):)?\+?[0-9][0-9 ().-]{5,}", re.I)
 FLAGGED = "io.werkrbee.security.flagged"
 REFUSED = "io.werkrbee.request.refused"
 
@@ -300,9 +300,8 @@ def audited(entries, repo, runs, add, start):
             continue
         agent = lifecycle.agent_of(e, runs)
         acted = e.get("kind") == "delegation" or (e.get("kind") == "step.decided" and e.get("decision") == "allowed")
-        if agent not in repo.rows and acted:
-            if agent is not None:  # with no passport there's nothing to hold each action against
-                no_passport(add, agent, audit_ref(e), at)
+        if agent is not None and agent not in repo.rows and acted:
+            no_passport(add, agent, audit_ref(e), at)  # with no passport there's nothing to hold each action against
             continue
         p = repo.passport(agent) if agent in repo.rows else {}
         perms = p.get("permissions") or {}
