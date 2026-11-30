@@ -417,7 +417,49 @@ stays in the audit log. An agent named in the evidence with no passport is shown
 unlisted, never added to the listing, and the coverage says that nothing here discovers
 agents beyond the listing and the evidence read.
 
+## Health, performance and quality
+
+`scripts/health.py` is the second projection (#378). It is computed when read, and scoped
+like the first. It reads the tenant's signals and results files, and its own input is a
+reviewed SLO file.
+
+**Units and rates.** A unit of work is an `io.werkrbee.run` or `io.werkrbee.task` span that
+ended in the window. Completion and error rates are shares of those units, and each one
+gives its numerator and denominator. Availability is the share of hours with a completed
+unit, of the hours with any unit. Throughput is units per hour of the window. A step's
+retries are its spans in one run beyond the first.
+
+**Where time went.** A unit's descendants in its trace, and the human waits in its run (a
+paused `step.decided` to the `approval.answered` with the same approval ID), split its
+time. Each moment goes to the first of: waiting on a person, a delegate's span, a model
+call, a tool or step span, the queue before its first child span, and the agent's runtime.
+So the parts add up to the unit's duration, and nothing is counted twice. Delegated overlap
+is the delegate's time during which the agent's own model or tool calls also ran. Latency
+is p50 and p95 by nearest rank, the value at rank ⌈p/100 × n⌉ of the sorted durations,
+with and without the time spent waiting on a person.
+
+**Whose failure.** A failed unit is a source's failure when a model or tool span beneath it
+failed, a delegate's when a delegate's span did, and otherwise the agent's. An hour with
+no evidence is a gap in telemetry and is counted apart from an outage. An agent with no
+evidence is unknown, and its rates have no denominator rather than reading zero.
+
+**Quality** comes from trust evaluations in `results.jsonl`, with their suite, pins, sample
+size and baseline. It doesn't wait on drift correlation (#380). Latency and completion
+never stand in for it, and a trend reports a rise or a fall in the scores without a cause.
+
+**Objectives.** An SLO names its agent, owner, indicator (completion, or latency under a
+threshold without human wait), objective, window, minimum evidence, burn-rate alert rule,
+runbook and maintenance windows. A file missing any of them is refused whole. An objective
+with too few units, or stale evidence, reads unknown. The burn rate is the bad share in the
+alert window over the error budget. At or above the rule, outside maintenance, an alert is
+proposed. Its key is the objective and the rate-limit slot it falls in, so every read in
+that slot proposes the same one. A proposal is printed, never sent.
+
+**Callers.** A scope file may give `clients`. The read then keeps only the traces of those
+callers' tasks, so no caller sees another's evidence. `lifecycle.py` refuses such a scope,
+since the audit log it reads names no caller.
+
 ## Out of scope here
 
-Projections and views (#378 to #381) and backend mappings (#382) come later. Each builds on this contract and moves no source of truth.
+Projections and views (#379 to #381) and backend mappings (#382) come later. Each builds on this contract and moves no source of truth.
 Nothing here is hosted, live or billable.

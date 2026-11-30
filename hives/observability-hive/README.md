@@ -216,14 +216,112 @@ first break in the chain aren't read, and are counted too. A person's ID in the 
 log is never shown. A product's own passports wait on #65, so only this repository's are
 read.
 
+## Health, performance and quality
+
+[`scripts/health.py`](scripts/health.py) shows, for one tenant, how often each agent's work
+completes, how long it takes and where that time goes, how it fails, what its evaluations
+say, and whether an objective's error budget is burning (#378). It reads the signals and
+results files the scope file declares (the same file `lifecycle.py` reads), is computed
+each time it is read, and writes nothing but the report a person asks for.
+
+```bash
+python3 hives/observability-hive/scripts/health.py list --scope scope.json --tenant tenant-a --slos slos.json
+python3 hives/observability-hive/scripts/health.py show barry --scope scope.json --tenant tenant-a --json
+python3 hives/observability-hive/scripts/health.py report --scope scope.json --tenant tenant-a --out health.html
+```
+
+Over a week of synthetic spans, and this repository's evaluations, it prints:
+
+```text
+agent            units  completion    errors      availability  p50      p95      quality       freshness
+barry            30     93.3% of 30   6.7% of 30  93.3% of 30   40.00s   70.00s   15/15 steady  fresh
+charter-review   0      unknown       unknown     unknown       unknown  unknown  unknown       unknown
+code-review      0      unknown       unknown     unknown       unknown  unknown  unknown       unknown
+explore          0      unknown       unknown     unknown       unknown  unknown  unknown       unknown
+patricia         30     100.0% of 30  0.0% of 30  100.0% of 30  13.00s   15.00s   17/17 steady  fresh
+security-review  0      unknown       unknown     unknown       unknown  unknown  unknown       unknown
+slo  barry-completion: missed, 93.33% against 95.00% over 7d; alert proposed (barry-completion:83148), burning 4.0x over 1d, runbook https://example.org/runbooks/barry
+slo  patricia-latency: met, 100.00% against 90.00% over 7d
+coverage  an hour with no evidence is a gap in telemetry, not an outage
+```
+
+and for one agent:
+
+```text
+barry  30 units over 7d  freshness fresh
+  completion   93.3% of 30
+  errors       6.7% of 30: 1 agent, 1 source, 0 delegate
+  availability 93.3% of 30 hours; 138 hours with no evidence
+  latency      p50 40.00s, p95 70.00s; without waiting on a person p50 40.00s, p95 70.00s
+  time         human 0.0s, delegated 0.0s, model 390.0s, tool 120.0s, queue 60.0s, runtime 780.0s; delegated overlap 0.0s
+  retries      0 of 0 steps
+  failed       run_r3  source timeout  trace e49d63b2a8a78f048bafc4b459002960
+  failed       run_r17  agent run.failed  trace db522a3881be3c489d30d24a43be11ed
+  slow         run_r0  70.00s  trace dd191696e15e2ee293410d02454c5f94
+  slow         run_r7  70.00s  trace dbb7b294e78f1c47d4a10d160442fb6a
+  slow         run_r14  70.00s  trace a7375701335e65d18be8152ad57d241f
+  quality      15 of 15 in 2026-11-21-barry-eval-2, steady; a trend is what the scores did, not why
+```
+
+A unit of work is an agent's run or A2A task. Every rate shows its denominator, and one
+with none reads unknown. Latency is p50 and p95 by nearest rank, with and without the time
+spent waiting on a person. A unit's time is split by what was happening, from the spans
+and events in its trace. Each moment goes to the first of these that applies:
+
+- waiting on a person;
+- a delegate's work;
+- a model call;
+- a tool or step;
+- the queue before its first child span;
+- the agent's own runtime.
+
+Delegated overlap is the delegate's time during which the agent's own model or tool calls
+also ran. A failure is a source's when a model or tool span failed beneath it, a delegate's
+when the delegate's span did, and otherwise the agent's own. Availability counts the hours
+in which some unit completed, out of the hours with any unit. An hour with no evidence is
+a gap in telemetry, not an outage, and an agent with no evidence reads unknown, never
+healthy.
+
+Quality is read from trust evaluations in `results.jsonl`: the evaluator, suite, pins,
+sample size, baseline and the last scores. A completed run or a fast reply is never
+quality, and an agent with no evaluation reads unknown. A trend says what the scores did,
+not why.
+
+An objective is in a reviewed SLO file. It gives:
+
+- an owner;
+- an indicator: completion, or latency under a threshold, not counting waiting on a person;
+- an objective and a window;
+- the minimum evidence it needs;
+- a burn-rate alert rule and a runbook;
+- any maintenance windows.
+
+The objective reads unknown with too little evidence or stale evidence, and units in
+maintenance aren't counted. When the budget burns faster than the rule allows, an alert is
+proposed with a key that stays the same for every read in its rate-limit window. Nothing
+is sent: sending a notification needs its own authorization. The values in this example
+are illustrations, not thresholds or targets.
+
+```json
+{"slos": [{"id": "barry-completion", "agent": "barry", "owner": "@werkrbee",
+           "indicator": "completion", "objective": 0.95, "window": "7d", "minimumEvidence": 20,
+           "runbook": "https://example.org/runbooks/barry",
+           "alert": {"window": "1d", "burnRate": 2.0, "every": "6h"}}]}
+```
+
+The report is the same numbers as an HTML page with no script. It uses tables with
+captions and header scopes, and text for every state rather than color. A scope file that
+gives `clients` limits the read to those callers' traces, so one caller never sees
+another's. `lifecycle.py`, which reads audit logs that name no caller, refuses such a
+scope.
+
 ## What comes next
 
-These issues come after the contract, the spans, export and the lifecycle projection, in
-the order set in
+These issues come after the contract, the spans, export and the lifecycle and health
+projections, in the order set in
 [`docs/sprints/p2.4.md`](../../docs/sprints/p2.4.md):
 
-- projections for health, performance and quality, security warnings, drift and
-  outcomes (#378 to #381);
+- projections for security warnings, drift and outcomes (#379 to #381);
 - backend capability maps (#382), in `backends/<backend>/`;
 - the operator's skill (#383) and adoption proof (#384).
 
@@ -236,7 +334,7 @@ new dependency.
 observability-hive/
 ├── DESIGN.md      # the signal contract, the trust boundary, privacy and threats
 ├── schema/        # signal.schema.json, conventions.json and export-policy.json
-├── scripts/       # check_signals.py: the checker; signals.py: the emit seam; export.py: the pipeline and reader; lifecycle.py: ownership and lifecycle (all stdlib)
+├── scripts/       # check_signals.py: the checker; signals.py: the emit seam; export.py: the pipeline and reader; lifecycle.py and health.py: projections (all stdlib)
 ├── examples/      # synthetic signals, valid, old and invalid
 ├── tests/
 └── assets/

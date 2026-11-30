@@ -259,6 +259,9 @@ class Lifecycle(unittest.TestCase):
         path = self.write(product="acme")
         with self.assertRaisesRegex(lifecycle.ScopeError, "#65"):
             lifecycle.build(path, "tenant-a", now=NOW, repo=Repo([row("barry")]))
+        path = self.write(clients=["c1"])
+        with self.assertRaisesRegex(lifecycle.ScopeError, "names no caller"):
+            lifecycle.build(path, "tenant-a", now=NOW, repo=Repo([row("barry")]))
         path = self.write(agents=["nobody"])
         with self.assertRaisesRegex(lifecycle.ScopeError, "no passport"):
             lifecycle.build(path, "tenant-a", now=NOW, repo=Repo([row("barry")]))

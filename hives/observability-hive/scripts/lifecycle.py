@@ -34,7 +34,9 @@ A scope file:
                "signals": "signals"},
    "adapters": ["other-harness"]}
 Paths are from the scope file's folder. agents defaults to every listed agent; a source not
-given is not read, and the coverage says so.
+given is not read, and the coverage says so. A scope may also give clients, the caller IDs
+whose evidence a caller may read; health.py honours it, and this refuses it, since the audit
+log names no caller.
 """
 import argparse
 import importlib.util
@@ -137,8 +139,12 @@ def read_scope(path, tenant, listed):
             missing = [v for v, p in zip(sources[key], paths[key]) if not p.is_file()]
             if missing:
                 raise ScopeError(f"sources.{key}: no file at {missing[0]}")
+    clients = scope.get("clients")
+    if clients is not None and not (isinstance(clients, list) and clients
+                                    and all(isinstance(c, str) and c for c in clients)):
+        raise ScopeError("clients, when given, is a list of the caller IDs whose evidence may be read")
     return {"tenant": tenant, "product": PRODUCT, "agents": sorted(agents), "adapters": sorted(adapters),
-            "sources": paths}
+            "sources": paths, "clients": clients}
 
 
 def read_audit(paths):
@@ -456,6 +462,9 @@ def build(scope_path, tenant, now=None, stale_days=STALE_DAYS, repo=None):
     stale_after = timedelta(days=stale_days)
     listed = sorted(repo.rows) if repo else roster().personas()
     scope = read_scope(scope_path, tenant, listed)
+    if scope["clients"] is not None:
+        raise ScopeError("a scope limited to callers reads health.py only: the audit log names no caller, so this "
+                         "view can't be limited to one")
     src = scope["sources"]
     repo = repo or Repo(src.get("queue"), src.get("results", []), now)
     coverage = {"passports": len(scope["agents"]), "productFiles": "pending #65: only this repository's passports",
