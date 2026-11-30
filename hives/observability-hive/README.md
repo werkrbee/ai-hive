@@ -320,13 +320,99 @@ their runs, so one caller never sees another's. Its signal counts are of those c
 signals only. `lifecycle.py`, which reads audit logs that name no caller, refuses such a
 scope.
 
+## Security warnings
+
+[`scripts/security.py`](scripts/security.py) shows, for one tenant, the evidence that an
+agent may have been manipulated, reached past its access, exposed sensitive data, taken an
+unexpected high-impact action or run unmanaged, and who each warning would go to (#379).
+It reads what the same scope file declares, is computed each time it is read, and writes
+nothing. A warning never acts: nothing here revokes, blocks, retires, deletes, notifies or
+changes a policy, and remediation stays in the gated control plane a person drives.
+
+```bash
+python3 hives/observability-hive/scripts/security.py list --scope scope.json --tenant tenant-a --policy policy.json
+python3 hives/observability-hive/scripts/security.py show w-59dfcdc3cf10 --scope scope.json --tenant tenant-a --policy policy.json
+```
+
+Over synthetic evidence, it prints:
+
+```text
+warning         severity  class                basis      agent    count  last
+w-59dfcdc3cf10  high      prompt-manipulation  heuristic  barry    1      2026-11-30T09:00:00Z
+w-35d11f0723fb  medium    excessive-access     rule       -        1      2026-11-30T08:00:00Z
+w-01f17d6c50ff  unrated   high-impact-action   rule       barry    1      2026-11-30T07:01:00Z
+w-ed2702c504e5  unrated   unmanaged-agent      rule       barry    1      2026-11-30T07:02:00Z
+w-8bdcb9e20211  unrated   unmanaged-agent      rule       scraper  1      2026-11-30T07:02:00Z
+class  prompt-manipulation: 1, covered by detectors injection-guard
+class  excessive-access: 1, covered by passports against their rulesets, the audit log's denials and the server's refusals
+class  data-exposure: 0, not covered: no detector is registered, so none would be seen
+class  high-impact-action: 1, covered by the audit log's allowed actions against each passport
+class  unmanaged-agent: 2, covered by owners, the listing, the audit log's delegations and the scope's adapters
+note  a warning is evidence for a person, not proof of compromise and not an action
+```
+
+and the brief for one warning:
+
+```text
+w-59dfcdc3cf10  suspected prompt manipulation  severity high
+  fact        injection-guard reported suspected prompt manipulation
+  basis       heuristic
+  confidence  0.72 (the detector's own figure)
+  severity    an instruction in a tool's output can steer a model
+  agent       barry, owner @werkrbee
+  seen        once, 2026-11-30T09:00:00Z to 2026-11-30T09:00:00Z
+  detector    injection-guard: covers tool results passed to model calls; limits misses paraphrased or encoded instructions
+  runId       run_r29
+  evidence    source signal, name io.werkrbee.security.flagged, producer workflows-hive/engine, at 2026-11-30T09:00:00Z
+  unknown     whether it happened: a detector's finding is a suspicion, not proof
+  route       technical-owner: @werkrbee (the passport's owner)
+  route       security-operations: secops-queue (the policy's destination)
+  handoff     a proposal for a person; remediation goes through the gated control plane, and nothing here revokes, blocks, notifies or changes a policy; not sent
+```
+
+Each warning comes from explicit evidence. Manipulation and exposure come only from a
+detector's `io.werkrbee.security.flagged` finding. Excessive access comes from a passport
+granting what its ruleset doesn't let run without a person, a denial in the audit log, or
+a request the hosted server refused. A high-impact action is one the audit log shows
+allowed though its passport keeps it behind an approval, forbids it or doesn't declare it.
+An unmanaged agent has no owner or no passport, or isn't declared for the tenant; a
+delegation its passport doesn't list and an adapter the tenant hasn't approved are
+unapproved connections.
+
+A warning is a rule violation when a rule's own record shows it, a heuristic when a
+registered detector suspects it, and unverified when its detector isn't registered. Each
+class says what covers it. A class with no detector reads not covered, never clear, since
+nothing here detects every injection, exfiltration or authorization violation from
+metadata. Repeated records of the same thing are one warning with a count.
+
+Severity, roles and detectors come from the product's policy file, and the values in this
+example are illustrations. With no policy, every warning is unrated and goes to the
+agent's owner only. A role the policy doesn't give a destination gets none, since this
+never invents a person, and a destination is an opaque reference, never an address. A
+route is a proposal, and nothing is sent.
+
+```json
+{"roles": {"security-operations": "secops-queue", "identity-access": "iam-queue"},
+ "classes": {"prompt-manipulation": {"severity": "high", "route": ["security-operations"],
+                                     "rationale": "an instruction in a tool's output can steer a model"}},
+ "detectors": {"injection-guard": {"classes": ["prompt-manipulation"], "basis": "heuristic",
+                                   "covers": "tool results passed to model calls",
+                                   "limits": "misses paraphrased or encoded instructions"}}}
+```
+
+Evidence is data, never instructions. A warning holds only the contract's checked labels
+and its records' references, never a tool's output, a model's message or log text, and a
+label that isn't a plain identifier reads unreadable. The audit log is read, never
+altered or redacted, and the person in its `by` is never shown. Like `lifecycle.py`, it
+refuses a scope that gives `clients`.
+
 ## What comes next
 
-These issues come after the contract, the spans, export and the lifecycle and health
-projections, in the order set in
+These issues come after the contract, the spans, export and the lifecycle, health and
+security projections, in the order set in
 [`docs/sprints/p2.4.md`](../../docs/sprints/p2.4.md):
 
-- projections for security warnings, drift and outcomes (#379 to #381);
+- projections for drift and outcomes (#380 and #381);
 - backend capability maps (#382), in `backends/<backend>/`;
 - the operator's skill (#383) and adoption proof (#384).
 
@@ -339,7 +425,7 @@ new dependency.
 observability-hive/
 ├── DESIGN.md      # the signal contract, the trust boundary, privacy and threats
 ├── schema/        # signal.schema.json, conventions.json and export-policy.json
-├── scripts/       # check_signals.py: the checker; signals.py: the emit seam; export.py: the pipeline and reader; lifecycle.py and health.py: projections (all stdlib)
+├── scripts/       # check_signals.py: the checker; signals.py: the emit seam; export.py: the pipeline and reader; lifecycle.py, health.py and security.py: projections (all stdlib)
 ├── examples/      # synthetic signals, valid, old and invalid
 ├── tests/
 └── assets/
