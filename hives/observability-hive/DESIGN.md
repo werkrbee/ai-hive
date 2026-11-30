@@ -439,9 +439,12 @@ is p50 and p95 by nearest rank, the value at rank ⌈p/100 × n⌉ of the sorted
 with and without the time spent waiting on a person.
 
 **Whose failure.** A failed unit is a source's failure when a model or tool span beneath it
-failed, a delegate's when a delegate's span did, and otherwise the agent's. An hour with
-no evidence is a gap in telemetry and is counted apart from an outage. An agent with no
-evidence is unknown, and its rates have no denominator rather than reading zero.
+failed, a delegate's when a delegate's span did, and otherwise the agent's. This is a
+heuristic read from the trace, not a root cause. Availability buckets are hours counted
+back from the end of the window, so a window of part hours never drops its last minutes.
+An hour with no units has no evidence, because telemetry was missing or nothing ran, and is
+counted apart from an outage. An agent with no evidence is unknown, and its rates have no
+denominator rather than reading zero.
 
 **Quality** comes from trust evaluations in `results.jsonl`, with their suite, pins, sample
 size and baseline. It doesn't wait on drift correlation (#380). Latency and completion
@@ -451,13 +454,17 @@ never stand in for it, and a trend reports a rise or a fall in the scores withou
 threshold without human wait), objective, window, minimum evidence, burn-rate alert rule,
 runbook and maintenance windows. A file missing any of them is refused whole. An objective
 with too few units, or stale evidence, reads unknown. The burn rate is the bad share in the
-alert window over the error budget. At or above the rule, outside maintenance, an alert is
-proposed. Its key is the objective and the rate-limit slot it falls in, so every read in
-that slot proposes the same one. A proposal is printed, never sent.
+alert window over the error budget, and it needs its own minimum evidence in that window,
+the alert's or else the objective's; with less it reads unknown and proposes nothing, so
+one failure in a short window can't propose an alert. At or above the rule, outside
+maintenance, an alert is proposed. Its key is the objective and the rate-limit slot it
+falls in, so every read in that slot proposes the same one. A proposal is printed, never
+sent.
 
 **Callers.** A scope file may give `clients`. The read then keeps only the traces of those
-callers' tasks, so no caller sees another's evidence. `lifecycle.py` refuses such a scope,
-since the audit log it reads names no caller.
+callers' tasks, and the waits on a person in their runs, which carry no trace. So no
+caller sees another's evidence, and the signal counts are of theirs only. `lifecycle.py`
+refuses such a scope, since the audit log it reads names no caller.
 
 ## Out of scope here
 

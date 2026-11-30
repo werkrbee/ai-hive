@@ -10,14 +10,19 @@ tenant's local signal folder and its results files. A unit of work is an agent's
 from the spans and events in its trace, each moment going to the first of: waiting on a
 person, a delegate's work, a model call, a tool or step, the queue before its first child
 span, and the agent's own runtime. A failure is a source's (a model or tool span that
-failed beneath it), a delegate's, or the agent's own. An hour with no evidence is a gap in
-telemetry, never an outage, and an agent with no evidence is unknown, never healthy.
+failed beneath it), a delegate's, or the agent's own; this attribution is a heuristic read
+from the trace, not a root cause. An hour with no units has no evidence, because telemetry
+was missing or nothing ran, and is never an outage; an agent with no evidence is unknown,
+never healthy. Hours are counted back from the end of the window, so a window that isn't
+whole hours starts with a shorter hour.
 
 Quality is read from trust evaluations in results.jsonl only: a fast reply or a 2xx is
 never quality, and an agent with no evaluation reads unknown. A trend is a fact about the
 scores, never a cause.
 
-An objective comes from a reviewed SLO file. An alert is a proposal printed with its key;
+An objective comes from a reviewed SLO file. Its burn rate needs as many units in the alert
+window as the alert's minimumEvidence, or the objective's when the alert gives none; with
+fewer it reads unknown and no alert is proposed. An alert is a proposal printed with its key;
 nothing is sent, since sending needs a notification's own authorization. A proposal's key
 is the same for every read in its rate-limit window, so reading again never makes another.
 
@@ -34,7 +39,7 @@ An SLO file:
   {"slos": [{"id": "barry-completion", "agent": "barry", "owner": "@team-a",
              "indicator": "completion", "objective": 0.99, "window": "7d",
              "minimumEvidence": 20, "runbook": "https://example.org/runbooks/barry",
-             "alert": {"window": "1h", "burnRate": 14.4, "every": "6h"},
+             "alert": {"window": "1h", "burnRate": 14.4, "every": "6h", "minimumEvidence": 5},
              "maintenance": [{"from": "2030-03-01T00:00:00Z", "to": "2030-03-01T02:00:00Z"}]}]}
 indicator is completion (a unit that completes) or latency (one that takes no more than
 "threshold" seconds, not counting time waiting on a person).
@@ -197,9 +202,10 @@ def measure(agent, signals, start, end, now, stale_after, exclude=()):
     durations = [(when(u["span"]["endAt"]) - when(u["span"]["startAt"])).total_seconds() for u in mine]
     parts = [breakdown(u) for u in mine]
     working = [d - p["human"] for d, (p, _) in zip(durations, parts)]
-    hours, up, down = int((end - start) / HOUR), 0, 0
-    for h in range(hours):
-        a, b = start + h * HOUR, start + (h + 1) * HOUR
+    hours, up, down = math.ceil((end - start) / HOUR), 0, 0
+    for h in range(hours):  # back from end, so a partial hour is the first, never dropped
+        b = end - h * HOUR
+        a = max(start, b - HOUR)
         ended = [u for u in mine if a <= when(u["span"]["endAt"]) < b]
         if ended:
             up, down = (up + 1, down) if any(u["span"]["status"] == "ok" for u in ended) else (up, down + 1)
@@ -296,6 +302,10 @@ def read_slos(path, agents):
         alert = o.get("alert")
         if not isinstance(alert, dict) or not (number(alert.get("burnRate")) and alert["burnRate"] > 0):
             raise ScopeError(f"{where}: alert gives a window, a burnRate above 0 and every")
+        if "minimumEvidence" in alert and not (number(alert["minimumEvidence"])
+                                               and isinstance(alert["minimumEvidence"], int)
+                                               and alert["minimumEvidence"] >= 1):
+            raise ScopeError(f"{where}: alert minimumEvidence is a whole number of units, at least 1")
         for value in (o.get("window"), alert.get("window"), alert.get("every")):
             span_of(value)
         windows = o.get("maintenance", [])
@@ -335,10 +345,14 @@ def objective(o, signals, now, stale_after):
         out.update(state="unknown", why=f"{whole['units']} units, fewer than the {o['minimumEvidence']} it needs")
         return out
     sli = good(o, whole) / whole["units"]
-    burn = ((1 - good(o, recent) / recent["units"]) / budget) if recent["units"] else None
+    floor = o["alert"].get("minimumEvidence", o["minimumEvidence"])
+    burn = ((1 - good(o, recent) / recent["units"]) / budget) if recent["units"] >= floor else None
     spent = (1 - sli) / budget
     out.update(sli=round(sli, 6), budgetSpent=round(spent, 6), burnRate=None if burn is None else round(burn, 6),
                state="met" if sli >= o["objective"] else "missed")
+    if burn is None:
+        out["burnWhy"] = (f"{recent['units']} units over {o['alert']['window']}, fewer than the {floor} "
+                          "a burn rate needs")
     if burn is not None and burn >= o["alert"]["burnRate"] and not out["maintenance"]:
         every = span_of(o["alert"]["every"])
         slot = int(now.timestamp() // every.total_seconds())
@@ -359,7 +373,8 @@ def build(scope_path, tenant, now=None, window="7d", slos=None, repo=None, stale
     src = scope["sources"]
     repo = repo or lifecycle.Repo(None, src.get("results", []), now)
     coverage = {"signals": "not given", "results": len(src.get("results", [])),
-                "note": "an hour with no evidence is a gap in telemetry, not an outage"}
+                "note": "an hour with no units has no evidence: telemetry was missing or nothing ran; "
+                        "never an outage"}
     signals = []
     if "signals" in src:
         signals, coverage["signals"] = lifecycle.read_signals(src["signals"], tenant, scope["adapters"], now,
@@ -367,8 +382,14 @@ def build(scope_path, tenant, now=None, window="7d", slos=None, repo=None, stale
     if scope.get("clients") is not None:  # a caller reads its own tasks' traces, never another's
         traces = {s["trace"]["traceId"] for s in signals if s["kind"] == "span"
                   and (s.get("correlation") or {}).get("client") in scope["clients"]}
-        signals = [s for s in signals if (s.get("trace") or {}).get("traceId") in traces]
+        runs = {(s.get("correlation") or {}).get("runId") for s in signals if s["kind"] == "span"
+                and s["trace"]["traceId"] in traces} - {None}
+        signals = [s for s in signals if (s.get("trace") or {}).get("traceId") in traces
+                   or (s["kind"] == "event" and not s.get("trace")  # a wait in one of their runs
+                       and (s.get("correlation") or {}).get("runId") in runs)]
         coverage["clients"] = scope["clients"]
+        if isinstance(coverage["signals"], dict):  # the folder's counts cover every caller
+            coverage["signals"] = {"read": len(signals), "note": "only these callers' signals are counted"}
     coverage["reported"] = {}
     for s in signals:
         if s["kind"] == "metric" and s["name"] == "io.werkrbee.coverage":
@@ -416,6 +437,8 @@ def slo_line(o):
     if o["state"] == "unknown":
         return f"slo  {o['id']}: unknown, {o['why']}"
     line = f"slo  {o['id']}: {o['state']}, {o['sli'] * 100:.2f}% against {o['objective'] * 100:.2f}% over {o['window']}"
+    if o.get("burnWhy"):
+        line += f"; burn rate unknown, {o['burnWhy']}"
     if o["proposal"]:
         p = o["proposal"]
         line += f"; alert proposed ({p['key']}), burning {p['burnRate']:.1f}x over {p['over']}, runbook {p['runbook']}"

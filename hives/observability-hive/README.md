@@ -242,7 +242,7 @@ patricia         30     100.0% of 30  0.0% of 30  100.0% of 30  13.00s   15.00s 
 security-review  0      unknown       unknown     unknown       unknown  unknown  unknown       unknown
 slo  barry-completion: missed, 93.33% against 95.00% over 7d; alert proposed (barry-completion:83148), burning 4.0x over 1d, runbook https://example.org/runbooks/barry
 slo  patricia-latency: met, 100.00% against 90.00% over 7d
-coverage  an hour with no evidence is a gap in telemetry, not an outage
+coverage  an hour with no units has no evidence: telemetry was missing or nothing ran; never an outage
 ```
 
 and for one agent:
@@ -277,10 +277,12 @@ and events in its trace. Each moment goes to the first of these that applies:
 
 Delegated overlap is the delegate's time during which the agent's own model or tool calls
 also ran. A failure is a source's when a model or tool span failed beneath it, a delegate's
-when the delegate's span did, and otherwise the agent's own. Availability counts the hours
-in which some unit completed, out of the hours with any unit. An hour with no evidence is
-a gap in telemetry, not an outage, and an agent with no evidence reads unknown, never
-healthy.
+when the delegate's span did, and otherwise the agent's own. That attribution is a
+heuristic read from the trace, not a root cause. Availability counts the hours in which
+some unit completed, out of the hours with any unit. Hours are counted back from the end
+of the window, so a window of part hours begins with a shorter hour. An hour with no units
+has no evidence, because telemetry was missing or nothing ran, and is never an outage. An
+agent with no evidence reads unknown, never healthy.
 
 Quality is read from trust evaluations in `results.jsonl`: the evaluator, suite, pins,
 sample size, baseline and the last scores. A completed run or a fast reply is never
@@ -297,7 +299,9 @@ An objective is in a reviewed SLO file. It gives:
 - any maintenance windows.
 
 The objective reads unknown with too little evidence or stale evidence, and units in
-maintenance aren't counted. When the budget burns faster than the rule allows, an alert is
+maintenance aren't counted. The burn rate needs as many units in the alert window as the
+alert's `minimumEvidence`, or the objective's when the alert gives none; with fewer it
+reads unknown. When the budget burns faster than the rule allows, an alert is
 proposed with a key that stays the same for every read in its rate-limit window. Nothing
 is sent: sending a notification needs its own authorization. The values in this example
 are illustrations, not thresholds or targets.
@@ -306,13 +310,14 @@ are illustrations, not thresholds or targets.
 {"slos": [{"id": "barry-completion", "agent": "barry", "owner": "@werkrbee",
            "indicator": "completion", "objective": 0.95, "window": "7d", "minimumEvidence": 20,
            "runbook": "https://example.org/runbooks/barry",
-           "alert": {"window": "1d", "burnRate": 2.0, "every": "6h"}}]}
+           "alert": {"window": "1d", "burnRate": 2.0, "every": "6h", "minimumEvidence": 3}}]}
 ```
 
 The report is the same numbers as an HTML page with no script. It uses tables with
 captions and header scopes, and text for every state rather than color. A scope file that
-gives `clients` limits the read to those callers' traces, so one caller never sees
-another's. `lifecycle.py`, which reads audit logs that name no caller, refuses such a
+gives `clients` limits the read to those callers' traces, and the waits on a person in
+their runs, so one caller never sees another's. Its signal counts are of those callers'
+signals only. `lifecycle.py`, which reads audit logs that name no caller, refuses such a
 scope.
 
 ## What comes next

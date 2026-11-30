@@ -186,13 +186,37 @@ class Health(unittest.TestCase):
     def test_an_objective_burning_its_budget_proposes_one_alert_per_window(self):
         signals = [run(f"ok{n}", 7200 + n * 60, 7200 + n * 60 - 5) for n in range(8)]
         signals += [run(f"bad{n}", 600 + n * 60, 600 + n * 60 - 5, error="run.failed") for n in range(2)]
-        _, out = self.build(signals, slos=self.slos())
+        alert = {"window": "1h", "burnRate": 2.0, "every": "6h", "minimumEvidence": 2}
+        _, out = self.build(signals, slos=self.slos(alert=alert))
         [o] = out["slos"]
         self.assertEqual((o["state"], o["sli"], o["burnRate"]), ("missed", 0.8, 10.0))
         self.assertFalse(o["proposal"]["sent"])
         again = health.build(self.tmp / "scope.json", "tenant-a", now=NOW + timedelta(minutes=5),
-                             repo=Repo(row("barry"), row("patricia")), slos=self.slos())
+                             repo=Repo(row("barry"), row("patricia")), slos=self.slos(alert=alert))
         self.assertEqual(again["slos"][0]["proposal"]["key"], o["proposal"]["key"], "read again, still one")
+
+    def test_a_burn_rate_needs_its_own_minimum_evidence(self):
+        signals = [run(f"ok{n}", 7200 + n * 60, 7200 + n * 60 - 5) for n in range(20)]
+        signals.append(run("bad", 300, 295, error="run.failed"))
+        _, out = self.build(signals, slos=self.slos(alert={"window": "5m", "burnRate": 2.0, "every": "6h"}))
+        [o] = out["slos"]
+        self.assertEqual((o["state"], o["burnRate"], o["proposal"]), ("met", None, None))
+        self.assertIn("1 units over 5m, fewer than the 4", o["burnWhy"])
+        self.assertIn("burn rate unknown", health.slo_line(o))
+        _, out = self.build(signals, slos=self.slos(alert={"window": "5m", "burnRate": 2.0, "every": "6h",
+                                                          "minimumEvidence": 1}))
+        self.assertEqual(out["slos"][0]["burnRate"], 10.0, "a floor of one, given, is honoured")
+        with self.assertRaises(health.ScopeError):
+            self.build([], slos=self.slos(alert={"window": "1h", "burnRate": 2.0, "every": "6h",
+                                                 "minimumEvidence": 0}))
+
+    def test_a_window_of_part_hours_counts_its_last_minutes(self):
+        signals = [run("late", 120, 90, error="run.failed"), run("early", 80 * 60, 79 * 60)]
+        barry = self.build(signals, window="90m")[0]["barry"]
+        self.assertEqual(barry["availability"], {"value": 0.5, "good": 1, "of": 2, "gaps": 0, "hours": 2},
+                         "the failure 90 seconds ago is in the newest hour; the success in the shorter first")
+        short = self.build(signals, window="30m")[0]["barry"]["availability"]
+        self.assertEqual((short["value"], short["of"], short["hours"]), (0.0, 1, 1), "a window under an hour")
 
     def test_an_objective_needs_its_minimum_evidence_and_rests_in_maintenance(self):
         signals = [run("only", 600, 595, error="run.failed")]
@@ -226,6 +250,20 @@ class Health(unittest.TestCase):
         agents, out = self.build(signals, scope={"clients": ["c1"]})
         self.assertEqual(agents["patricia"]["units"], 1)
         self.assertNotIn("t2", json.dumps(out))
+        self.assertEqual(out["coverage"]["signals"]["read"], 1, "another caller's signals aren't counted")
+
+    def test_a_caller_keeps_the_waits_in_its_own_runs(self):
+        approval = "sha256:" + "6" * 64
+        signals = [run("cr", 200, 100, client="c1"),
+                   event("io.werkrbee.step.decided", 190, "paused", runId="run_cr", step="s1", approval=approval),
+                   event("io.werkrbee.approval.answered", 130, "approved", runId="run_cr", step="s1",
+                         approval=approval),
+                   run("other", 90, 80, client="c2"),
+                   event("io.werkrbee.step.decided", 88, "paused", runId="run_other", step="s1",
+                         approval="sha256:" + "5" * 64)]
+        agents, out = self.build(signals, scope={"clients": ["c1"]})
+        self.assertEqual((agents["barry"]["units"], agents["barry"]["time"]["human"]), (1, 60.0))
+        self.assertEqual(agents["barry"]["waiting"], [], "the other caller's open wait isn't read")
 
     def test_another_tenants_signal_refuses_the_read(self):
         path = self.scope([run("z", 10, 5)])
