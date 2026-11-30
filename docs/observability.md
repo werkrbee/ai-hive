@@ -226,7 +226,8 @@ decision; Patricia reviews each PR.
 
 - **Which GenAI convention release to pin**, settled in #375 against the releases out then.
 - **Whether projections are written to disk or only computed when read.** Computing them
-  is simpler and can't go stale; writing them is faster on a large estate. Settled in #377.
+  is simpler and can't go stale; writing them is faster on a large estate. Settled in #377:
+  computed when read (observability-hive's `DESIGN.md`).
 - **Hosted traces.** Whether hosted Patricia's and Barry's traces go anywhere is a hosted
   change, owned by deployment and #144 within the $25 ceiling, and not authorized here.
 

@@ -150,13 +150,80 @@ and prices the volume only when the policy gives a price; otherwise its cost is 
 An imported signal names its adapter and its producer reads as imported, not instrumented;
 a capture exception it carries is dropped with the content it would let in.
 
+## Ownership and lifecycle
+
+[`scripts/lifecycle.py`](scripts/lifecycle.py) shows, for one tenant, each agent's owner,
+purpose, declared permissions and connections, what was observed of it, the lifecycle
+states its records show and what changed that needs a person's review (#377). Its agents
+are agents-hive's listing (#143); it never lists them itself. It is computed each time it
+is read and never written, every value names the record it came from, and no check or
+gate reads it.
+
+A tenant's scope file declares what is read: the tenant, the agents, the review queue,
+results files, audit logs and local signal folder, and the adapters whose imported signals
+it approves. A source not given isn't read, and the coverage lines say so.
+
+```json
+{"tenant": "tenant-a", "product": "ai-hive",
+ "sources": {"audit": ["audit.jsonl"], "signals": "signals"},
+ "adapters": ["other-harness"]}
+```
+
+```bash
+python3 hives/observability-hive/scripts/lifecycle.py list --scope scope.json --tenant tenant-a
+python3 hives/observability-hive/scripts/lifecycle.py show patricia --scope scope.json --tenant tenant-a --json
+```
+
+Read over this repository's passports with a synthetic audit log and signals, it prints:
+
+```text
+agent            version  owner      states                                   freshness  flags
+barry            v6       @werkrbee  proposed, onboarded, approved, deployed  fresh      unapproved-connection
+charter-review   v1       @werkrbee  proposed                                 unknown    missing-eval
+code-review      v1       @werkrbee  proposed                                 unknown    missing-eval
+explore          v1       @werkrbee  proposed                                 stale      missing-eval, stale, stale-import
+patricia         v10      @werkrbee  proposed, onboarded, approved, deployed  stale      version-differs, stale
+security-review  v1       @werkrbee  proposed                                 unknown    missing-eval
+unlisted  notes-bot: no passport in the listing, so no owner, last seen 2026-11-28T03:45:27Z
+coverage  queue not given
+coverage  import other-harness: 1 signal, stale
+coverage  no runtime evidence for charter-review, code-review, security-review: unknown, never healthy
+coverage  pending #65: only this repository's passports
+coverage  only agents in the listing or named in the evidence read are shown; nothing here discovers agents elsewhere
+```
+
+A state is shown only beside a record that shows it. A passport alone is proposed, never
+deployed, and deployed needs a deployment record, an `io.werkrbee.change.deployed` signal
+or an audit log rollback. Retired needs an `io.werkrbee.agent.retired` signal; an agent
+gone quiet reads stale or unknown, never retired. Approved needs a passed trust
+evaluation that promotion accepts, never a trace. When sources disagree, both are shown
+as a conflict and neither is picked.
+
+Declared permissions, observed actions and effective access are kept apart. An action
+the audit log shows allowed that the passport doesn't declare is flagged, and so is a
+delegation to an agent it doesn't name. Effective access reads not verified, since
+nothing here verifies it. A change to the purpose, delegates, model, policy or permissions
+since the passport's last passed evaluation is flagged for review, read from the passport
+at the commit that evaluation names, and only when that passport pins what was evaluated;
+otherwise the change reads unknown. A flag points at the agent's open review items; the
+projection creates, assigns and answers none. An agent named in the evidence with no
+passport is shown as unlisted, with no owner, and is never added to the listing.
+
+The read is for the tenant its scope declares, and any other is denied. A signal of
+another tenant refuses the read rather than being filtered out. An adapter the scope
+doesn't approve isn't read, and its signals are counted. Audit log entries after the
+first break in the chain aren't read, and are counted too. A person's ID in the audit
+log is never shown. A product's own passports wait on #65, so only this repository's are
+read.
+
 ## What comes next
 
-These issues come after the contract, the spans and export, in the order set in
+These issues come after the contract, the spans, export and the lifecycle projection, in
+the order set in
 [`docs/sprints/p2.4.md`](../../docs/sprints/p2.4.md):
 
-- projections for ownership and lifecycle, health, performance and quality, security
-  warnings, drift and outcomes (#377 to #381);
+- projections for health, performance and quality, security warnings, drift and
+  outcomes (#378 to #381);
 - backend capability maps (#382), in `backends/<backend>/`;
 - the operator's skill (#383) and adoption proof (#384).
 
@@ -169,7 +236,7 @@ new dependency.
 observability-hive/
 ├── DESIGN.md      # the signal contract, the trust boundary, privacy and threats
 ├── schema/        # signal.schema.json, conventions.json and export-policy.json
-├── scripts/       # check_signals.py: the checker; signals.py: the emit seam; export.py: the pipeline and reader (all stdlib)
+├── scripts/       # check_signals.py: the checker; signals.py: the emit seam; export.py: the pipeline and reader; lifecycle.py: ownership and lifecycle (all stdlib)
 ├── examples/      # synthetic signals, valid, old and invalid
 ├── tests/
 └── assets/

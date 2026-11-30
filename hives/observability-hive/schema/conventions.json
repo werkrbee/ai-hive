@@ -62,7 +62,8 @@
       "io.werkrbee.freshness":                            { "source": "house", "unit": "s" }
     },
     "event": ["io.werkrbee.run.started", "io.werkrbee.run.ended", "io.werkrbee.step.decided", "io.werkrbee.approval.answered",
-              "io.werkrbee.budget.refused", "io.werkrbee.request.refused", "io.werkrbee.change.deployed"],
+              "io.werkrbee.budget.refused", "io.werkrbee.request.refused", "io.werkrbee.change.deployed",
+              "io.werkrbee.agent.retired"],
     "evaluation": ["io.werkrbee.trust-eval", "io.werkrbee.review"]
   },
   "migrations": [
