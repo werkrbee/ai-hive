@@ -46,7 +46,10 @@
     "io.werkrbee.decision":                   { "source": "house", "stability": "development", "type": "string", "class": "label" },
     "io.werkrbee.signal.kind":                { "source": "house", "stability": "development", "type": "string", "class": "label" },
     "io.werkrbee.cost.usd":                   { "source": "house", "stability": "development", "type": "double", "class": "measure" },
-    "io.werkrbee.usage.tokens":               { "source": "house", "stability": "development", "type": "int", "class": "measure" }
+    "io.werkrbee.usage.tokens":               { "source": "house", "stability": "development", "type": "int", "class": "measure" },
+    "io.werkrbee.warning.class":              { "source": "house", "stability": "development", "type": "string", "class": "label" },
+    "io.werkrbee.detector":                   { "source": "house", "stability": "development", "type": "string", "class": "label" },
+    "io.werkrbee.confidence":                 { "source": "house", "stability": "development", "type": "double", "class": "measure" }
   },
   "names": {
     "span": ["invoke_agent", "chat", "execute_tool", "io.werkrbee.run", "io.werkrbee.step", "io.werkrbee.turn", "io.werkrbee.task"],
@@ -63,7 +66,7 @@
     },
     "event": ["io.werkrbee.run.started", "io.werkrbee.run.ended", "io.werkrbee.step.decided", "io.werkrbee.approval.answered",
               "io.werkrbee.budget.refused", "io.werkrbee.request.refused", "io.werkrbee.change.deployed",
-              "io.werkrbee.agent.retired"],
+              "io.werkrbee.agent.retired", "io.werkrbee.security.flagged"],
     "evaluation": ["io.werkrbee.trust-eval", "io.werkrbee.review"]
   },
   "migrations": [

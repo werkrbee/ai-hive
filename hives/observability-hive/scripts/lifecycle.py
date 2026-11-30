@@ -460,6 +460,14 @@ def build(scope_path, tenant, now=None, stale_days=STALE_DAYS, repo=None):
     """Read the scope and its sources, and project them."""
     now = now or datetime.now(timezone.utc)
     stale_after = timedelta(days=stale_days)
+    scope, repo, entries, signals, coverage = gather(scope_path, tenant, now, stale_after, repo)
+    out = project(scope, repo, entries, signals, now, stale_after, coverage)
+    coverage["noRuntimeEvidence"] = [a["agent"] for a in out["agents"] if a["freshness"] == "unknown"]
+    return out
+
+
+def gather(scope_path, tenant, now, stale_after, repo=None):
+    """The scope, the repository's records and the evidence it declares, with what was read."""
     listed = sorted(repo.rows) if repo else roster().personas()
     scope = read_scope(scope_path, tenant, listed)
     if scope["clients"] is not None:
@@ -482,9 +490,7 @@ def build(scope_path, tenant, now=None, stale_days=STALE_DAYS, repo=None):
         signals, coverage["signals"] = read_signals(src["signals"], tenant, scope["adapters"], now, stale_after)
     else:
         coverage["signals"] = "not given"
-    out = project(scope, repo, entries, signals, now, stale_after, coverage)
-    coverage["noRuntimeEvidence"] = [a["agent"] for a in out["agents"] if a["freshness"] == "unknown"]
-    return out
+    return scope, repo, entries, signals, coverage
 
 
 # ---- Text ---------------------------------------------------------------------------------
