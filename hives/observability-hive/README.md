@@ -193,8 +193,8 @@ coverage  only agents in the listing or named in the evidence read are shown; no
 ```
 
 A state is shown only beside a record that shows it. A passport alone is proposed, never
-deployed, and deployed needs a deployment record, an `io.werkrbee.change.deployed` signal
-or an audit log rollback. Retired needs an `io.werkrbee.agent.retired` signal; an agent
+deployed, and deployed needs a deployment record: either an `io.werkrbee.change.deployed`
+signal or an audit log rollback. Retired needs an `io.werkrbee.agent.retired` signal; an agent
 gone quiet reads stale or unknown, never retired. Approved needs a passed trust
 evaluation that promotion accepts, never a trace. When sources disagree, both are shown
 as a conflict and neither is picked.
