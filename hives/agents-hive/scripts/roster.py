@@ -204,7 +204,8 @@ def entry(persona, items, results, ledgers, shared, ceilings, month, now):
         refused = te.refusals(p, items, results)
         row["promotion"] = {"state": "held" if refused else "passes", "refusals": refused}
         row["evaluations"] = [{"id": e["id"], "at": e.get("at"), "outcome": e.get("outcome"),
-                               "pins": e["eval"].get("pins"), "findings": e["eval"].get("findings") or [],
+                               "pins": e["eval"].get("pins"), "commit": e["eval"].get("commit"),
+                               "findings": e["eval"].get("findings") or [],
                                "runs": [{"met": r.get("met"), "of": r.get("of")} for r in e["eval"].get("runs") or []
                                         if isinstance(r, dict)]}
                               for e in evaluations(persona, [te.results_file(p), *results])]

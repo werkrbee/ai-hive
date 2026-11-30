@@ -357,7 +357,67 @@ directory. The reader is scoped to one tenant and refuses a file, or a health re
 holding another's. Health reports go beside the signals and name no endpoint, header or
 path.
 
+## Ownership and lifecycle
+
+`scripts/lifecycle.py` is the first projection (#377). It is computed each time it is read
+and never written, which settles the question `docs/observability.md` left open. A
+projection built when it is read can't go stale or disagree with the records it came from.
+Writing one down is worth it only on an estate too large to read each time, and the House
+isn't one.
+
+**What it reads.** The agents are agents-hive's listing (`roster.py`, #143): their owner,
+version, pins, promotion and open review items, with each passport, its execution
+contract and its trust evaluations. The evidence is what one tenant's scope file
+declares: that tenant's review queue, results files, audit logs and local signal folder,
+and the adapters whose imported signals it approves. Nothing else is read. An audit log's
+entries are read up to the first break in its chain, and the rest are counted. Signals
+come through `export.read`, so another tenant's signal refuses the read.
+
+**States.** Each state is shown beside the record that shows it, with that record's time:
+
+| State | Shown by | Never from |
+|---|---|---|
+| proposed | The passport in the listing, with when git first committed it | |
+| onboarded | The baseline result its passport records | |
+| approved | A passed trust evaluation on its current pins, when promotion passes | A trace |
+| deployed | An `io.werkrbee.change.deployed` signal, or an audit log rollback to a version | The passport alone |
+| review-due | An open review queue item | |
+| blocked | Promotion's refusal, computed when read | |
+| retired | An `io.werkrbee.agent.retired` signal | Missing telemetry |
+
+`io.werkrbee.agent.retired` is a new event name in `conventions.json`; it names the agent and
+its version and carries nothing else. A state with no record reads unknown, and freshness
+reads unknown or stale, never healthy. When records disagree, such as a retirement with
+activity after it or a version newer than the listing's, both are shown as a conflict and
+neither is picked.
+
+**Declared, observed and effective.** What the passport declares (permissions, delegates,
+policy, model) is kept apart from what the audit log and signals show it did (actions by
+decision, delegations, clients, deployments). Effective access reads not verified, since
+nothing here verifies it. An observation is evidence, never a grant, a proof of compromise
+or a proof that something is unused.
+
+**Changes that need review.** The purpose, delegates, model, policy and permissions are
+compared with the passport at the commit its last passed evaluation names. The comparison
+is made only when that passport pins what the evaluation recorded. An evaluation can run on
+a working tree that differs from its commit, and then the change reads unknown, not
+unchanged. Other flags are an ownerless agent, a missing eval, an allowed action the
+passport doesn't declare, a delegation it doesn't name, a deployed version that differs
+from the listing's, stale evidence and a stale import. A flag points at the agent's open
+review items, so a person can see one is already open before raising another. Raising or
+assigning one stays with the workflows-hive review queue and its authorization. The
+projection mutates no permission, owner, deployment or review.
+
+**Scope and identifiers.** Access is the files': it reads only what whoever runs it can
+read. On top of that it is scoped. The tenant asked for must be the one the scope file
+declares, an agent it names must have a passport, and a product's own passports wait on
+#65. Identifiers are the owners' opaque ones: passport names, result and review item IDs,
+audit log sequence numbers and hashes, deployment and client IDs. The audit log's `by`
+stays in the audit log. An agent named in the evidence with no passport is shown as
+unlisted, never added to the listing, and the coverage says that nothing here discovers
+agents beyond the listing and the evidence read.
+
 ## Out of scope here
 
-Projections and views (#377 to #381) and backend mappings (#382) come later. Each builds on this contract and moves no source of truth.
+Projections and views (#378 to #381) and backend mappings (#382) come later. Each builds on this contract and moves no source of truth.
 Nothing here is hosted, live or billable.
