@@ -296,8 +296,10 @@ item carries its ID as `item`: a paused `step.decided`, `approval.answered`,
 `run.expired`, `escalation.raised`, `escalation.answered`, `drift`, `eval.flagged` and
 `drift.answered`, which also carries `decision`. A person's answer carries `via`, how it
 came (`cli`, `mcp` or `a2a`); `escalation.answered` and `drift.answered` require it, and
-`approval.answered` has it from the review queue on. `agent` names the passport the run is
-under, its version and its digest, and is left out for a run under none. `call` is the
+`approval.answered` has it from the review queue on. When a person steered the run,
+`approval.answered` also carries `direction`, the digest of the direction they gave
+(workflows-hive's steering). `agent` names the passport the run is under, its version
+and its digest, and is left out for a run under none. `call` is the
 digest of the exact call a step makes: its run, step, worker, resolved input and action.
 So an entry can be matched to its run record, which keeps the call's arguments, the
 model's output, message text and a denial's reason, none of which the log holds, nor an

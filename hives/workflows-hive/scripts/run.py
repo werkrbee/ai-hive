@@ -20,7 +20,10 @@ its run's last entry. A human's answer or cancel is recorded under an opaque act
 Every pause is also an item in the review queue (review_queue.py), named by an approval ID
 that digests exactly what the human is asked to approve. An answer must come from an
 interactive terminal and from outside any engine run, and a pause unanswered for seven days
-expires, which fails its run.
+expires, which fails its run. In an open run, an answer to an approval can carry direction,
+which the run's loop gives its model with the call's result; a denial with direction
+declines the call and the run carries on. A planned run takes no model turn, so it refuses
+direction.
 
 A person can roll a completed or failed run back to an earlier step (rollback). Each later
 step with an effect outside the system is compensated first, newest first, by the
@@ -80,6 +83,7 @@ REQUEST_KEYS = {"action": str, "scope": dict, "trigger": str, "facts": dict}
 DEFAULT_STATE_DIR = Path("~/.local/state/workflows-hive/runs")
 TERMINAL = ("completed", "failed", "cancelled")
 EXPIRY = timedelta(days=7)  # how long an approval or escalation waits for a human
+DIRECTION_MAX = 4000  # characters of direction an answer may carry
 RUN_ENV = "WORKFLOWS_HIVE_RUN"  # set in a step's or turn's environment while it runs
 FINDINGS = ("drift", "unconfirmed-miss", "cost", "not-run")  # what a trust evaluation sends the queue
 REF = re.compile(r"\$\{([^}]+)\}")
@@ -761,8 +765,8 @@ class Engine:
         ids = [s["id"] for s in plan["steps"]]
         for i, step in enumerate(plan["steps"]):
             sid = step["id"]
-            if run["steps"][sid]["status"] == "completed":
-                self.log(f"skip  {sid} (completed)")
+            if run["steps"][sid]["status"] in ("completed", "declined"):
+                self.log(f"skip  {sid} ({run['steps'][sid]['status']})")
                 continue
             if self.cancel_requested(run):
                 return run
@@ -884,7 +888,7 @@ class Engine:
         by = actor_id(by or self.actor)
         steps = {s["id"]: s for s in plan["steps"]}
         later = [sid for sid in ids[ids.index(to) + 1:]
-                 if run["steps"][sid]["status"] not in ("not_started", "rolledBack")]
+                 if run["steps"][sid]["status"] not in ("not_started", "rolledBack", "declined")]
         # A step that failed before its worker started had no effect to compensate.
         effects = [sid for sid in later if has_effect(steps[sid]) and run["steps"][sid]["startedAt"]]
         bare = [sid for sid in effects if "compensate" not in steps[sid]]
@@ -1071,7 +1075,7 @@ class Engine:
         if self.cancel_requested(run):
             return run
         self.working_open_run(run, "finish")
-        unfinished = [sid for sid, s in run["steps"].items() if s["status"] != "completed"]
+        unfinished = [sid for sid, s in run["steps"].items() if s["status"] not in ("completed", "declined")]
         if unfinished:
             raise EngineError(f"run {run['runId']} has steps that haven't completed: {', '.join(unfinished)}")
         return self.end(run, "completed", next=None, result=result)
@@ -1115,8 +1119,9 @@ class Engine:
 
         Returns the delegate's run: an open run under the delegate's passport, narrowed by
         this run's grant, with a budget carved out of what this run has left. Returns None
-        while the delegation waits for a person, and the run once it is completed when
-        called again with the same step_id. Raises Stopped when the run has failed or been
+        while the delegation waits for a person, or once a person declined it (the step's
+        approval holds their direction), and the run once it is completed when called again
+        with the same step_id. Raises Stopped when the run has failed or been
         cancelled, a denied delegation among them."""
         if step_id not in run["steps"]:
             self.working_open_run(run, "delegate")
@@ -1323,17 +1328,20 @@ class Engine:
             raise EngineError(f"no item {ref} in the queue" if not paths else f"{ref} names more than one item")
         return self.settle(json.loads(paths[0].read_text()))
 
-    def answer_item(self, ref, decision, by=None, reason=None, text=None, via="cli"):
+    def answer_item(self, ref, decision, by=None, reason=None, text=None, via="cli", direction=None):
         """Answer the queue item ref. decision is approved or denied for an approval or
-        drift, and answered (with text) for an escalation."""
+        drift, and answered (with text) for an escalation. An approval in an open run can
+        carry direction (see answer)."""
         outside_runs()
         item = self.item(ref)
         if item["status"] != "open":
             raise EngineError(f"item {item['id']} is {item['status']}; only an open item can be answered")
         if item["kind"] != "drift":
-            return self.answer(item["source"]["runId"], decision, by, reason, item["id"], via, text)
+            return self.answer(item["source"]["runId"], decision, by, reason, item["id"], via, text, direction)
         if decision not in ("approved", "denied"):
             raise EngineError("drift is answered with approve or deny")
+        if direction is not None:
+            raise EngineError("drift has no run to steer, so it takes no direction")
         by, reason = actor_id(by or self.actor), self.reason_for(decision, reason)
         answer = {"decision": decision, "by": by, "at": now(), "via": via, **({"reason": reason} if reason else {})}
         self.append_audit({"kind": "drift.answered", "agent": item["agent"], "item": item["id"],
@@ -1365,11 +1373,18 @@ class Engine:
         self.log(f"resume {run['runId']} at {run['next']}")
         return self.execute(run)
 
-    def answer(self, run_id, decision, by=None, reason=None, item_id=None, via="cli", text=None):
+    def answer(self, run_id, decision, by=None, reason=None, item_id=None, via="cli", text=None, direction=None):
         """Record a person's answer to what a run is waiting on. An approval is approved (the
         step runs) or denied (the run fails); an escalation is answered with text, which its
         open run's loop reads back from escalate. item_id, when given, must be the pending
-        approval ID, so an answer only answers what was shown. Refused from inside a run."""
+        approval ID, so an answer only answers what was shown. Refused from inside a run.
+
+        An approval in an open run can carry direction: what the person wants done, kept on
+        the step's approval for the run's loop to give its model with the call's result. A
+        denial with direction declines the step, which never runs, and the run carries on
+        rather than failing. Direction approves nothing: each step the model asks for next
+        is decided by the policy like any other. A planned run takes no model turn, so it
+        refuses direction rather than ignore it."""
         outside_runs()
         run = self.load(run_id)
         if self.expire_if_due(run):
@@ -1386,8 +1401,16 @@ class Engine:
         if kind == "escalation":
             if decision != "answered" or not isinstance(text, str) or not text.strip():
                 raise EngineError("an escalation is answered with text (review_queue.py answer ID --text ...)")
+            if direction is not None:
+                raise EngineError("an escalation's answer is its text; it takes no direction besides")
         elif decision not in ("approved", "denied"):
             raise EngineError(f"run {run['runId']} is waiting for an approval: approve or deny it")
+        if direction is not None:
+            if not isinstance(direction, str) or not direction.strip() or len(direction) > DIRECTION_MAX:
+                raise EngineError(f"direction is text of 1 to {DIRECTION_MAX} characters")
+            if not run.get("open"):
+                raise EngineError(f"run {run['runId']} follows the {run['workflow']} plan, which takes no model "
+                                  "turn to give direction to; approve or deny it without direction")
         reason = self.reason_for(decision, reason)
         by = actor_id(by or self.actor)
         record = {"decision": decision, "by": by, "at": now(), "via": via}
@@ -1395,6 +1418,8 @@ class Engine:
             record["id"] = pending["id"]
         if reason:
             record["reason"] = reason
+        if direction is not None:
+            record["direction"] = direction
         run["pending"] = None
         if kind == "escalation":
             record["text"] = text
@@ -1407,7 +1432,15 @@ class Engine:
             return run
         sid = pending["step"]
         run["steps"][sid]["approval"] = record
-        self.audit(run, "approval.answered", step=sid, decision=decision, by=by, item=pending.get("id"), via=via)
+        self.audit(run, "approval.answered", step=sid, decision=decision, by=by, item=pending.get("id"), via=via,
+                   direction=check_audit.digest(direction) if direction is not None else None)
+        if decision == "denied" and direction is not None:  # declined: the run carries on without the step
+            run["steps"][sid].update(status="declined", endedAt=now())
+            run["status"] = "working"
+            self.save(run)
+            self.close_item(pending["id"], "answered", record)
+            self.log(f"decline {sid} (with direction)")
+            return self.execute(run)
         if decision == "denied":
             self.log(f"deny  {sid}")
             run = self.end(run, "failed", error={"step": sid, "message": f"approval denied by {by}: {reason}"})
@@ -1421,11 +1454,11 @@ class Engine:
         self.log(f"approve {sid}")
         return self.execute(run)
 
-    def approve(self, run_id, by=None, item_id=None, via="cli"):
-        return self.answer(run_id, "approved", by, None, item_id, via)
+    def approve(self, run_id, by=None, item_id=None, via="cli", direction=None):
+        return self.answer(run_id, "approved", by, None, item_id, via, direction=direction)
 
-    def deny(self, run_id, reason, by=None, item_id=None, via="cli"):
-        return self.answer(run_id, "denied", by, reason, item_id, via)
+    def deny(self, run_id, reason, by=None, item_id=None, via="cli", direction=None):
+        return self.answer(run_id, "denied", by, reason, item_id, via, direction=direction)
 
     def cancel(self, run_id, by=None):
         """Cancel a run. A paused run is cancelled at once. A working one stops before its

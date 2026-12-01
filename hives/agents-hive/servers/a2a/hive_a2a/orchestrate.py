@@ -39,11 +39,18 @@ id digests the run, the step, the exact call, its action, the mandates that gate
 the values shown, so it answers nothing else. review is the reviewer's verdict, or
 "unreviewed" when it couldn't be asked; a block still goes to the person, flagged. The
 caller that started the task answers it with a message on the same task carrying one data
-part, {"approval": {"id", "decision": "approve" or "deny", "by", "reason"}}, where by is
-an opaque ID for the person and a denial needs a reason. An answer whose id isn't the
-pending one is refused. Before an approved call runs, its facts and presented values are
-looked up again and the policy decides it again; if anything the id covers changed, the
-approval is void and the task pauses again with a new request. A denial fails the run.
+part, {"approval": {"id", "decision": "approve" or "deny", "by", "reason", "direction"}},
+where by is an opaque ID for the person and a denial needs a reason. An answer whose id
+isn't the pending one is refused. Before an approved call runs, its facts and presented
+values are looked up again and the policy decides it again; if anything the id covers
+changed, the approval is void and the task pauses again with a new request. A denial fails
+the run.
+
+Steering. An answer can carry direction, what the person wants done instead or next. It
+goes to the model in the call's result on the next turn, as untrusted text like any other
+input. A denial with direction declines the call, which never runs, and the run carries on
+with the direction rather than failing. Direction approves nothing: every call the model
+makes next is decided by the policy, and a gated one pauses the task again.
 Starting or cancelling a task needs the Orchestration.Request app role, and answering one
 Orchestration.Approve (orchestration.request_roles and approve_roles).
 
@@ -51,7 +58,7 @@ Task states:
   rejected        the ceiling can't hold the run's budget; nothing runs
   working         the loop is running
   input-required  a step waits for a person's approval; it expires after seven days,
-                  which fails the task
+                  which fails the task, and an answer with direction steers the run
   completed       the result, a JSON data part, is the task's artifact
   failed          a denial, a budget stop, an error, or an expired approval
   canceled        CancelTask: a paused task at once, a working one before its next step
@@ -422,6 +429,20 @@ def _recorded(reply):
             "toolCalls": [{"id": c.id, "name": c.name, "arguments": c.arguments} for c in reply.tool_calls]}
 
 
+def steered(call, state):
+    """A step's result for the model, with the direction a person gave in answering its
+    approval: after what the call returned, or, if they declined it, instead."""
+    approval = state.get("approval") or {}
+    direction = approval.get("direction")
+    if state["status"] == "declined":
+        return Result(call.id, f"A person declined this call, so it didn't run. Their reason: {approval.get('reason')}"
+                               f"\nTheir direction: {direction}", error=True)
+    content = state["output"]["content"]
+    if direction:
+        content += f"\n\nThe person who approved this call gave this direction: {direction}"
+    return Result(call.id, content, state["output"]["error"])
+
+
 def _chars(history):
     n = 0
     for turn in history:
@@ -753,7 +774,8 @@ class Orchestrator:
 
     def act(self, run, n, calls, reg, offered):
         """Append a step for each tool call that names an offered tool and run them. Returns
-        their results, or None when the run ended or waits for a person."""
+        their results, each with the direction a person gave in answering its approval, or
+        None when the run ended or waits for a person."""
         e = self.engine
         planned = []
         for i, call in enumerate(calls, 1):
@@ -773,8 +795,7 @@ class Orchestrator:
             run = e.execute(run)
         if run["status"] != "working":
             return None
-        return [Result(call.id, problem, error=True) if sid is None else
-                Result(call.id, run["steps"][sid]["output"]["content"], run["steps"][sid]["output"]["error"])
+        return [Result(call.id, problem, error=True) if sid is None else steered(call, run["steps"][sid])
                 for call, sid, problem in planned]
 
     def step_for(self, sid, what, arguments, reg, request):
@@ -807,9 +828,10 @@ class Orchestrator:
         try:
             if answer["decision"] == "approve":
                 self.refresh(run, pending["step"])
-                e.approve(run_id, answer["by"], answer["id"], via="a2a")
+                e.approve(run_id, answer["by"], answer["id"], via="a2a", direction=answer.get("direction"))
             else:
-                e.deny(run_id, answer["reason"], answer["by"], answer["id"], via="a2a")
+                e.deny(run_id, answer["reason"], answer["by"], answer["id"], via="a2a",
+                       direction=answer.get("direction"))
         except engine.EngineError as x:  # it ended or was answered meanwhile; the record says how
             log.warning("run %s: the answer couldn't be applied: %s", run_id, x)
 
@@ -1071,10 +1093,13 @@ class Orchestrator:
         if not isinstance(answer, dict) or not isinstance(answer.get("id"), str) \
                 or answer.get("decision") not in ("approve", "deny") or not isinstance(answer.get("by"), str):
             raise InvalidParamsError(message='an answer is {"approval": {"id", "decision": "approve" or "deny", '
-                                             '"by", "reason"}}')
+                                             '"by", "reason", "direction"}}')
         if answer["decision"] == "deny" and not (isinstance(answer.get("reason"), str) and answer["reason"].strip()):
             raise InvalidParamsError(message="a denial needs a reason")
-        extra = sorted(set(answer) - {"id", "decision", "by", "reason"})
+        if "direction" in answer and not (isinstance(answer["direction"], str) and answer["direction"].strip()
+                                          and len(answer["direction"]) <= engine.DIRECTION_MAX):
+            raise InvalidParamsError(message=f"direction is text of 1 to {engine.DIRECTION_MAX} characters")
+        extra = sorted(set(answer) - {"id", "decision", "by", "reason", "direction"})
         if extra:
             raise InvalidParamsError(message=f"an answer has no field {extra[0]}")
         return answer
@@ -1144,8 +1169,9 @@ class Executor(AgentExecutor):
         updater = TaskUpdater(event_queue, context.task_id, context.context_id)
         if context.current_task is not None:  # an answer, which the handler checked and claimed the run for
             answer = o.read_answer(context.message)
-            said = "Approved" if answer["decision"] == "approve" else "Denied"
-            await updater.start_work(_message(updater, f"{said} by {answer['by']}."))
+            said = "Approved" if answer["decision"] == "approve" else "Declined" if "direction" in answer else "Denied"
+            steer = ", with direction" if "direction" in answer else ""
+            await updater.start_work(_message(updater, f"{said} by {answer['by']}{steer}."))
             o.spawn(context.task_id, answer=answer)
             return
         await event_queue.enqueue_event(new_task_from_user_message(context.message))

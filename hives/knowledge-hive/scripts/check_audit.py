@@ -66,7 +66,7 @@ DECISIONS = {"step.decided": {"allowed", "paused", "denied"}, "approval.answered
              "drift.answered": {"approved", "denied"}}
 FIELDS = {"seq", "at", "prev", "hash", "kind", "agent", "runId", "step", "turn", "action",
           "decision", "rules", "call", "by", "item", "via", "result", "record", "delegate", "grant",
-          "context"}
+          "context", "direction"}
 VIA = ("cli", "mcp", "a2a")  # how a human's answer came
 
 
@@ -119,7 +119,7 @@ def entry_problems(e):
         bad("seq must be an integer of at least 1")
     if "at" in e and not utc(e["at"]):
         bad("at must be an ISO 8601 date-time in UTC")
-    for key in ("prev", "hash", "call", "item", "record", "grant"):
+    for key in ("prev", "hash", "call", "item", "record", "grant", "direction"):
         if key in e and not (isinstance(e[key], str) and DIGEST.fullmatch(e[key])):
             bad(f"{key} must be sha256: followed by 64 lowercase hex digits")
     for key in ("runId", "step", "turn", "action", "result"):
@@ -141,6 +141,8 @@ def entry_problems(e):
     for key in ("agent", "delegate"):
         if key in e and not passport_ref(e[key]):
             bad(f"{key} must be {{passport, version, sha256}}: a passport's name, version and digest")
+    if "direction" in e and kind != "approval.answered":
+        bad("only an approval.answered carries direction")
     if "context" in e and (not isinstance(e["context"], list)
                            or not all(isinstance(c, str) and DIGEST.fullmatch(c) for c in e["context"])):
         bad("context must be a list of digests, one for each item passed to the delegate")

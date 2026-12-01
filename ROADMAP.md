@@ -177,7 +177,7 @@ shareholder letter against the repo (`docs/frontier-ecosystem.md`).
   status and open review items, in one view. (#143)
 - **Traces (workflows-hive, agents-hive) (done).** OpenTelemetry spans for runs, steps, tasks and
   model calls, off by default and vendor-neutral. (#144)
-- **Steering (workflows-hive).** A person's answer to a paused run can carry direction
+- **Steering (workflows-hive) (done).** A person's answer to a paused run can carry direction
   that narrows what it does next, never widens it. (#145)
 - **Review decisions become eval cases (agents-hive, workflows-hive).** Answered items and
   drift are proposed as cases, added through a reviewed change. (#146)

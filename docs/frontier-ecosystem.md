@@ -45,9 +45,10 @@ adversarial cases, marked critical, before he deploys (#139).
 
 ## Steering a run
 
-A run paused for approval can be approved or denied, nothing else. Delegating a goal
-needs a person to be able to say what to do instead, and the run to carry on with it,
-without that direction widening what the policy allows (#145).
+Delegating a goal needs a person to be able to say what to do instead, and the run to
+carry on with it, without that direction widening what the policy allows. An answer to
+an agent's paused call can now carry direction, which reaches the model with the call's
+result; a denial with direction declines the call and the run carries on (#145).
 
 ## Cost per outcome
 

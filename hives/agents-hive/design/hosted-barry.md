@@ -162,6 +162,9 @@ decides the policy again, as the engine already does for an approved step. If an
 the digest covers changed while the task waited, the approval is void, and the task
 pauses again with a new request. `approve` runs the step and continues the loop; `deny`
 fails the run, as `run.py deny` does. The engine records `by` and the time on the step.
+Either answer can carry `direction`, which the model gets with the call's result on its
+next turn; a `deny` with direction declines the call and the loop carries on instead of
+failing (workflows-hive's steering, #145).
 
 Before pausing, the executor, not the model, sends the gated action to Patricia for a
 governance review and puts her verdict in the request as `review`. Her verdict informs the
