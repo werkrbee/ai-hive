@@ -52,8 +52,8 @@ without that direction widening what the policy allows (#145).
 ## Cost per outcome
 
 `interface-independence.md` says to track cost per accepted outcome alongside raw token
-consumption, but nothing does: the ledger records spend and `results.jsonl` records
-outcomes, and nothing joins them (#142).
+consumption. The ledger records spend and `results.jsonl` records outcomes, and
+knowledge-hive's `scripts/outcomes.py` joins them per agent and capability (#142).
 
 ## Following a run
 
@@ -82,7 +82,7 @@ Three of the letter's themes wait, with no issue yet. Grounding agents in a busi
 systems of record (the letter's context engine) belongs to mcp-hive's connectors and the
 sub-agent boundary on cached context (#130) first. Running models on the device needs a
 product that asks for it. Routing each job to the model with the best cost per outcome
-needs that cost measured first (#142).
+can start from that cost, now measured (#142).
 
 The learning loop is tracked on the `P2.2 — learning loop` milestone (epic #140), after
 hosted Barry; the adversarial cases join the assurance loop (#122).

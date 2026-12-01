@@ -456,7 +456,7 @@ out=$(python3 -B scripts/harnesses.py conformance "$sandbox/conformance" 2>&1); 
 if [ "$code" -eq 0 ]; then pass "harness conformance"; else flunk "harness conformance"; fi
 printf '%s\n' "$out" | sed 's/^/      /'
 # knowledge-hive: the audit log's hash rules, and the verifier's reports and anchors.
-run "knowledge-hive audit log tests" python3 -B -m unittest discover -s hives/knowledge-hive/tests
+run "knowledge-hive audit log and outcome report tests" python3 -B -m unittest discover -s hives/knowledge-hive/tests
 # observability-hive: the signal contract's rules, migrations and trust-boundary helpers.
 run "observability-hive signal contract tests" python3 -B -m unittest discover -s hives/observability-hive/tests
 
