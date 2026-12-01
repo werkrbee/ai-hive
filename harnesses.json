@@ -62,13 +62,11 @@
     },
     "gemini-4-argon": {
       "name": "Gemini 4 Argon",
-      "input": 2,
-      "cached": 0.1,
-      "output": 10,
-      "until": "2026-11-30",
-      "then": {"input": 4, "cached": 0.2, "output": 20},
+      "input": 4,
+      "cached": 0.2,
+      "output": 20,
       "source": "https://aistudio.google.com/docs/pricing",
-      "checked": "2026-11-11"
+      "checked": "2026-12-01"
     },
     "gemini-3-8-flash": {
       "name": "Gemini 3.8 Flash",
