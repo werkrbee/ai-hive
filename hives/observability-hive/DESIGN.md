@@ -537,7 +537,57 @@ gated control plane, which a person drives. `io.werkrbee.request.refused` is in 
 contract, but no producer emits it yet, so refusals at the hosted server are read only
 once one does.
 
+## Evaluation drift
+
+`scripts/drift.py` sets agents-hive's trust evaluations beside the runtime and change
+evidence around them (#380). It is a projection like the three before it and reads
+through `lifecycle.gather`, so it reads the same scope, sources and tenant check, and
+refuses a scope that gives `clients`, since results files and the review queue name no
+caller. It reads only the results files the scope gives; an agent with none reads no
+evaluation, never a pass.
+
+**Statuses and dimensions.** An evaluation's status comes from its own findings in
+`results.jsonl`: drift, not-run, flagged (unconfirmed-miss or cost, which don't hold
+promotion) or pass, and error when its runs, ID or time can't be read. A not-run says
+whether the provider errored on cases or the run stopped before the end. Quality is the
+last run's cases met of those it answered, with a 95% Wilson interval; task completion is
+the cases answered of the suite; safety is the critical cases missed in any run, read from
+the suite as it was at the evaluated commit, and unknown when that can't be read. Cost is
+the runner's recorded figure, not reconciled with the ledger. Latency and run completion
+stay in `health.py`.
+
+**Rubrics.** No evaluator version is recorded, so the rubric is the evaluator
+(`trust_eval.py`), the suite path, the suite digest in the passport at the evaluated
+commit, and the case count. Evaluations are one series only when all of these match. An
+evaluation that names no commit, or whose passport can't be read at it, can't be verified
+and is a series of its own. A trend compares a series' last two scores, and says within
+uncertainty when their intervals overlap.
+
+**Comparison.** The baseline the passport names is compared with the latest readable
+evaluation. If the latest wasn't run, the comparison says so and names the last scored
+evaluation on the same rubric. If the rubrics differ, it isn't compared. When the score
+changed or the latest drifted, it lists:
+- the passport parts that differ between the two commits (model, prompt, policy, suite,
+  tools, permissions, purpose; connections aren't recorded in a passport);
+- `io.werkrbee.change.deployed` signals and audit log rollbacks between the two times;
+- the agent's runs and tasks in the period before each, by deployment and client, with
+  failures and trace IDs;
+- spans that carry either evaluation's ID.
+
+These are linked by agent and time; none is asserted to be the cause.
+
+**Decisions.** Drift items in the review queue are read as they are on disk, never
+settled. Open drift holds promotion; an approved drift is an override and a denied one
+confirmed it, and neither changes how the evaluation reads. Promotion is shown by its
+state and refusal count, because trust_eval's refusal text quotes a denial's reason. An
+answer's `by` and reason are never shown.
+
+**What it never does.** It runs, scores and reruns no evaluation, writes no result,
+changes no suite, pin or baseline, answers no review item and waives no hold. A decided
+item is named as a candidate for #146, which owns turning decisions into proposed eval
+cases; this proposes none.
+
 ## Out of scope here
 
-Projections for drift and outcomes (#380 and #381) and backend mappings (#382) come later. Each builds on this contract and moves no source of truth.
+A projection for outcomes (#381) and backend mappings (#382) come later. Each builds on this contract and moves no source of truth.
 Nothing here is hosted, live or billable.

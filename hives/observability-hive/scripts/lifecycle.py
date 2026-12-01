@@ -251,6 +251,9 @@ class Repo:
     def passport_at(self, name, commit):
         return at_commit(commit, f"hives/agents-hive/passports/{name}/passport.json")
 
+    def suite_at(self, relpath, commit):
+        return at_commit(commit, relpath)
+
 
 # ---- The projection -----------------------------------------------------------------------
 
