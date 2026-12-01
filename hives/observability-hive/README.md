@@ -435,6 +435,7 @@ a deployment and a decided review item added, it prints:
 agent     promotion  latest          baseline       comparison           between                reviews
 barry     held       drift 12 of 15  pass 15 of 15  changed (drift)      unchanged; 1 deployed  0 open, 1 decided
 patricia  passes     pass 17 of 17   pass 17 of 17  no newer evaluation  -                      0 open, 0 decided
+coverage  audit not given
 note  a linked change is evidence beside the drift, not its cause
 ```
 
@@ -483,7 +484,11 @@ candidate for #146's proposed eval cases, named and never written: nothing here 
 a case, adds one to a suite, or changes a pin, a baseline or a promotion hold. A hold is
 shown by its state and how many refusals it has, since trust_eval's wording can quote a
 reviewer's reason; `roster.py` gives the wording. The person who answered is never shown.
-Like `lifecycle.py`, it refuses a scope that gives `clients`.
+Evidence is data: an ID, suite, finding, decision or label from a results file, the queue
+or a signal is shown only if it is a plain identifier, and reads unreadable otherwise, so
+a record can't write a line of the output. A record any part of which can't be read is an
+error, never a crash. Like `lifecycle.py`, it refuses a scope that gives `clients`, and the
+text says which sources weren't given, so a queue not read never looks empty.
 
 ## What comes next
 

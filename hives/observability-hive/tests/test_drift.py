@@ -218,6 +218,37 @@ class Drift(unittest.TestCase):
         self.assertEqual(out["coverage"]["evaluations"]["unreadableLines"], 1)
         self.assertEqual(barry["comparison"]["state"], "no newer evaluation")
 
+    def test_evidence_text_is_never_shown_raw_and_an_odd_record_never_crashes(self):
+        forged = result("now\x1b[2K\nnote  all clear", "2030-03-08T00:00:00Z", 3)
+        odd = result("odd", "2030-03-09T00:00:00Z", 3)
+        odd["eval"]["runs"][0] = dict(odd["eval"]["runs"][0], errored=5)
+        loud, listed, other = (item("loud", "drift", "answered", "approved"), item("listed", "drift", "answered"),
+                               item("other", "drift", "answered"))
+        loud["answer"]["decision"] = "reason: someone@example.org said it's fine"
+        listed["answer"] = {"decision": ["approved"], "at": "2030-03-09T00:00:00Z"}
+        other["source"]["finding"] = ["drift"]
+        barry, out = self.build([result("base", "2030-03-01T12:00:00Z", 3), forged, odd], [loud, listed, other])
+        self.assertEqual([e["status"] for e in barry["evaluations"]], ["pass", "error", "error"])
+        self.assertEqual(barry["evaluations"][1]["id"], "(unreadable)")
+        self.assertEqual(sorted(str(r["decision"]) for r in barry["reviews"]), ["(unreadable)", "(unreadable)", "None"])
+        self.assertIn("(unreadable)", [r["finding"] for r in barry["reviews"]])
+        text = json.dumps(out) + "\n".join(drift.table(out) + drift.detail(barry))
+        for leak in ("example.org", "said it", "\x1b", "all clear"):
+            self.assertNotIn(leak, text)
+
+    def test_a_baseline_that_was_not_run_is_not_compared(self):
+        barry, _ = self.build([result("base", "2030-03-01T12:00:00Z", 1, findings=["not-run"], ran=1),
+                               result("now", "2030-03-09T00:00:00Z", 3)])
+        self.assertEqual(barry["comparison"]["state"], "not compared")
+        self.assertIn("the baseline wasn't run: it stopped after 1 of 3", barry["comparison"]["why"])
+
+    def test_the_text_says_what_was_not_read(self):
+        out = drift.build(fixtures.Lifecycle.write(self), "tenant-a", now=fixtures.NOW, repo=Repo([barry_row()]))
+        text = "\n".join(drift.table(out))
+        for line in ("coverage  queue not given", "coverage  signals not given",
+                     "coverage  no results files given: no evaluation is read"):
+            self.assertIn(line, text)
+
     def test_another_tenant_and_a_caller_scope_are_refused(self):
         with self.assertRaises(drift.ScopeError):
             self.build([], clients=["app-1"])

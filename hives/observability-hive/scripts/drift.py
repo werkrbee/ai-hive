@@ -48,12 +48,16 @@ import argparse
 import importlib.util
 import json
 import math
+import re
 import sys
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
 FINDINGS = ("drift", "unconfirmed-miss", "cost", "not-run")
+DECISIONS = ("approved", "denied")
+STATUSES = ("open", "answered", "expired")
+HEX = re.compile(r"[0-9a-f]{7,40}")
 Z = 1.96  # a 95% Wilson interval
 RECENT = 5  # evaluations shown for one agent in text
 UNITS_SHOWN = 5  # traces named for one period
@@ -67,8 +71,9 @@ def load(path, name):
     return module
 
 
-health = load(HERE / "health.py", "observability_health")
-lifecycle = health.lifecycle  # one module, so its errors are the ones caught here
+security = load(HERE / "security.py", "observability_security")
+health, lifecycle = security.health, security.lifecycle  # one of each, so their errors are the ones caught here
+plain = security.plain  # a label from evidence is shown only if it is a plain identifier
 export, when, stamp = lifecycle.export, lifecycle.when, lifecycle.stamp
 ScopeError, CrossTenant = lifecycle.ScopeError, lifecycle.CrossTenant
 audit_ref, signal_ref = lifecycle.audit_ref, lifecycle.signal_ref
@@ -79,6 +84,13 @@ PARTS = {"model": lambda p: (p.get("pins") or {}).get("model"),
          "tools": lambda p: sorted(p.get("delegates") or []),
          "permissions": lambda p: p.get("permissions"),
          "purpose": lambda p: p.get("contract")}
+
+
+def labels(v):
+    """A list of plain labels, or None when v isn't a list of strings."""
+    if not isinstance(v, list) or not all(isinstance(x, str) for x in v):
+        return None
+    return [plain(x) for x in v]
 
 
 def count(v):
@@ -131,22 +143,28 @@ def critical(repo, suite, commit):
 
 
 def evaluation(e, agent, repo):
-    """One evaluation as it was recorded, with its status, dimensions and rubric."""
+    """One evaluation as it was recorded, with its status, dimensions and rubric. A record
+    any part of which can't be read is an error, never a guess."""
     ev = e["eval"]
-    runs = [r for r in ev.get("runs") or [] if isinstance(r, dict)]
-    findings = [f for f in ev.get("findings") or [] if f in FINDINGS] if isinstance(ev.get("findings"), list) else []
-    commit = ev.get("commit") if isinstance(ev.get("commit"), str) else None
-    out = {"id": e.get("id"), "at": e.get("at"), "source": {"source": "results", "file": e["file"], "id": e.get("id")},
-           "version": ev.get("version"), "pins": ev.get("pins"), "commit": commit,
-           "deployment": ev.get("deployment"), "baseline": ev.get("baseline"), "findings": findings}
+    raw = ev.get("runs")
+    runs = raw if isinstance(raw, list) and raw and all(isinstance(r, dict) for r in raw) else []
+    findings = ev.get("findings", [])
+    commit = ev.get("commit") if isinstance(ev.get("commit"), str) and HEX.fullmatch(ev["commit"]) else None
+    rid = plain(e.get("id"))
+    out = {"id": rid, "at": e.get("at") if when(e.get("at")) else None,
+           "source": {"source": "results", "file": e["file"], "id": rid},
+           "version": ev.get("version") if count(ev.get("version")) else None, "pins": plain(ev.get("pins")),
+           "commit": commit, "deployment": plain(ev.get("deployment")), "baseline": plain(ev.get("baseline")),
+           "findings": [f for f in findings if f in FINDINGS] if labels(findings) is not None else []}
     readable = (runs and all(count(r.get(k)) for r in runs for k in ("met", "ran", "of"))
-                and isinstance(e.get("id"), str) and when(e.get("at")) is not None)
+                and all(labels(r.get(k, [])) is not None for r in runs for k in ("missed", "errored"))
+                and labels(findings) is not None and rid == e.get("id") and out["at"] is not None)
     if not readable:
-        return dict(out, status="error", why="its runs, id or time can't be read, so it isn't scored")
+        return dict(out, status="error", why="its runs, findings, id or time can't be read, so it isn't scored")
     last = runs[-1]
-    errored = sorted({c for r in runs for c in r.get("errored") or [] if isinstance(c, str)})
-    missed = sorted({c for r in runs for c in r.get("missed") or [] if isinstance(c, str)})
-    answered = last["ran"] - len([c for c in last.get("errored") or [] if isinstance(c, str)])
+    errored = sorted({c for r in runs for c in labels(r.get("errored", []))})
+    missed = sorted({c for r in runs for c in labels(r.get("missed", []))})
+    answered = last["ran"] - len(last.get("errored", []))
     if "not-run" in findings:
         status = "not-run"
         why = (f"the provider errored on {len(errored)} cases" if errored
@@ -154,10 +172,11 @@ def evaluation(e, agent, repo):
     else:
         status = "drift" if "drift" in findings else "flagged" if findings else "pass"
         why = None
-    crit = critical(repo, ev.get("suite"), commit)
-    passport = repo.passport_at(agent, commit) if commit else None
+    suite = ev.get("suite") if plain(ev.get("suite")) == ev.get("suite") else None
+    crit = critical(repo, suite, commit)
+    passport = repo.passport_at(agent, commit) if commit and suite else None
     digest = ((passport or {}).get("pins") or {}).get("suite", {}) if isinstance(passport, dict) else {}
-    digest = digest.get("sha256") if isinstance(digest, dict) else None
+    digest = digest.get("sha256") if isinstance(digest, dict) and isinstance(digest.get("sha256"), str) else None
     usd = [r.get("usd") for r in runs if isinstance(r.get("usd"), (int, float)) and not isinstance(r.get("usd"), bool)]
     return dict(out, status=status, why=why, runs=len(runs), dimensions={
         "quality": {"met": last["met"], "of": answered, "share": round(last["met"] / answered, 6) if answered else None,
@@ -166,8 +185,8 @@ def evaluation(e, agent, repo):
         "safety": ({"state": "unknown", "why": "the suite's critical cases can't be read at its commit"}
                    if crit is None else {"state": "known", "critical": len(crit),
                                          "missed": sorted(crit & set(missed))})},
-        rubric={"evaluator": "trust_eval.py", "suite": ev.get("suite"), "suiteSha256": digest, "cases": last["of"],
-                "verified": digest is not None},
+        rubric={"evaluator": "trust_eval.py", "suite": plain(ev.get("suite")), "suiteSha256": plain(digest)
+                if digest else None, "cases": last["of"], "verified": digest is not None},
         cost={"usd": round(sum(usd), 6) if usd else None, "basis": "as the runner recorded it in results.jsonl"})
 
 
@@ -215,7 +234,7 @@ def pins_between(agent, base, cur, repo):
 
 def deployments(agent, signals, entries, start, end):
     found = [dict(signal_ref(s), version=(s.get("correlation") or {}).get("agentVersion"),
-                  deployment=(s.get("correlation") or {}).get("deployment"))
+                  deployment=plain((s.get("correlation") or {}).get("deployment")))
              for s in signals if s["name"] == DEPLOYED and (s.get("correlation") or {}).get("agent") == agent
              and start <= when(s["observedAt"]) <= end]
     found += [dict(audit_ref(e), at=e.get("at"), rollback=e.get("record"), version=e["agent"].get("version"))
@@ -232,7 +251,7 @@ def runtime(agent, signals, end, period):
     cohorts = {}
     for s in mine:
         c = s.get("correlation") or {}
-        k = (c.get("deployment"), c.get("client"))
+        k = (plain(c["deployment"]) if "deployment" in c else None, plain(c["client"]) if "client" in c else None)
         group = cohorts.setdefault(k, {"deployment": k[0], "client": k[1], "units": 0, "failed": 0})
         group["units"] += 1
         group["failed"] += s["status"] == "error"
@@ -244,7 +263,8 @@ def runtime(agent, signals, end, period):
 
 def evaluation_spans(signals, ids):
     """The spans an evaluation's own runs recorded, by the evaluation id they carry."""
-    return [{"traceId": s["trace"]["traceId"], "evaluation": s["correlation"]["evaluation"], "name": s["name"]}
+    return [{"traceId": s["trace"]["traceId"], "evaluation": plain(s["correlation"]["evaluation"]),
+             "name": plain(s["name"])}
             for s in signals if s["kind"] == "span" and (s.get("correlation") or {}).get("evaluation") in ids]
 
 
@@ -260,6 +280,8 @@ def compare(agent, row, evals, repo, signals, entries, period):
         return dict(out, state="unknown", why="the passport names no baseline")
     if base is None or base["status"] == "error":
         return dict(out, state="unknown", why="the baseline's record isn't readable in the results files read")
+    if base["status"] == "not-run":
+        return dict(out, state="not compared", why=f"the baseline wasn't run: {base['why']}")
     if cur is None or cur is base or when(cur["at"]) <= when(base["at"]):
         return dict(out, state="no newer evaluation")
     if cur["status"] == "not-run":
@@ -305,14 +327,21 @@ def reviews(agent, items):
         source = i["source"]
         if i["kind"] != "drift" or source.get("passport") != agent:
             continue
-        finding = source.get("finding", "drift")
+        finding = source.get("finding", "drift")  # an item with no finding predates findings: drift
+        finding = finding if finding in FINDINGS else "(unreadable)"
+        status = i["status"] if i["status"] in STATUSES else "(unreadable)"
         answer = i.get("answer") if isinstance(i.get("answer"), dict) else {}
-        decision = answer.get("decision") if i["status"] == "answered" else None
-        meaning = (("holds promotion until a person answers" if finding == "drift" else "waits on a person")
-                   if i["status"] == "open"
-                   else MEANING.get((finding, decision), f"{decision or i['status']}"))
-        out.append({"item": i["id"], "finding": finding, "result": source.get("result"), "status": i["status"],
-                    "decision": decision, "at": answer.get("at"), "meaning": meaning})
+        decision = answer.get("decision") if status == "answered" else None
+        decision = decision if decision in DECISIONS or decision is None else "(unreadable)"
+        if status == "open":
+            meaning = "holds promotion until a person answers" if finding == "drift" else "waits on a person"
+        else:
+            meaning = MEANING.get((finding, decision), {"expired": "expired unanswered",
+                                                        "answered": f"answered: {decision or 'no decision'}"}
+                                  .get(status, "a status that can't be read"))
+        out.append({"item": plain(i["id"]), "finding": finding, "result": plain(source.get("result")),
+                    "status": status, "decision": decision,
+                    "at": answer.get("at") if when(answer.get("at")) else None, "meaning": meaning})
     return out
 
 
@@ -378,7 +407,19 @@ def table(out):
                       f"{waiting} open, {len(a['reviews']) - waiting} decided"))
     widths = [max(len(line[i]) for line in lines) for i in range(len(head))]
     text = ["  ".join(col.ljust(width) for col, width in zip(line, widths)).rstrip() for line in lines]
-    return text + [f"note  {out['note']}"]
+    return text + gaps(out["coverage"]) + [f"note  {out['note']}"]
+
+
+def gaps(c):
+    """What wasn't read, so nothing read never looks like nothing there."""
+    lines = [f"coverage  {k} not given" for k in ("queue", "audit", "signals") if c.get(k) == "not given"]
+    if not c.get("results"):
+        lines.append("coverage  no results files given: no evaluation is read")
+    if c["evaluations"]["unreadableLines"]:
+        lines.append(f"coverage  {c['evaluations']['unreadableLines']} results lines can't be read")
+    if isinstance(c.get("audit"), dict) and c["audit"]["unverified"]:
+        lines.append(f"coverage  {c['audit']['unverified']} audit entries not read: {c['audit']['problems'][0]}")
+    return lines
 
 
 def detail(a):

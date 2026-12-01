@@ -565,7 +565,7 @@ uncertainty when their intervals overlap.
 
 **Comparison.** The baseline the passport names is compared with the latest readable
 evaluation. If the latest wasn't run, the comparison says so and names the last scored
-evaluation on the same rubric. If the rubrics differ, it isn't compared. When the score
+evaluation on the same rubric; if the baseline wasn't run, there is nothing to compare. If the rubrics differ, it isn't compared. When the score
 changed or the latest drifted, it lists:
 - the passport parts that differ between the two commits (model, prompt, policy, suite,
   tools, permissions, purpose; connections aren't recorded in a passport);
@@ -580,7 +580,14 @@ These are linked by agent and time; none is asserted to be the cause.
 settled. Open drift holds promotion; an approved drift is an override and a denied one
 confirmed it, and neither changes how the evaluation reads. Promotion is shown by its
 state and refusal count, because trust_eval's refusal text quotes a denial's reason. An
-answer's `by` and reason are never shown.
+answer's `by` and reason are never shown, and a decision other than approved or denied
+reads unreadable.
+
+**Untrusted evidence.** Results files, queue items and signals are data. Every ID, suite,
+finding, result, deployment and client shown passes the same plain-identifier check as
+`security.py`'s labels, so control characters, free text and addresses read unreadable
+and can't write a line of the output. An evaluation with an ID that fails it, or with
+runs, findings or case lists of the wrong type, is an error, not a crash.
 
 **What it never does.** It runs, scores and reruns no evaluation, writes no result,
 changes no suite, pin or baseline, answers no review item and waives no hold. A decided
