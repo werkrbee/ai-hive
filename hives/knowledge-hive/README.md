@@ -30,7 +30,7 @@ each. [`templates/knowledge/`](templates/knowledge) is a starting point to copy,
 | Persistent state | `knowledge/STATE.md` | Summary, components, references, the one list of open work, how to resume |
 | Persistent state | `knowledge/memory/<slug>.md` | One durable fact each: a decision, constraint, preference or reference |
 | Results | `knowledge/results.jsonl` | Append-only records of what was done and checked, with evidence |
-| Usage ledger | `knowledge/ledger.jsonl` | Append-only cost and token entries, tied to workflows-hive runs |
+| Usage ledger | `knowledge/ledger.jsonl` | Append-only cost and token entries, tied to the runs, tasks and evaluations they paid for |
 | Audit log | `knowledge/audit.jsonl` | Append-only, hash-chained entries for every decision an agent's run makes |
 
 Nothing in `knowledge/` holds a secret: references say where a value lives, never the
@@ -88,6 +88,48 @@ of tampering by anyone who didn't rewrite it whole, not a lock. A hosted deploym
 the agent has no file system or shell and each entry also goes to storage nobody can
 rewrite, is the strong case.
 
+## Cost per accepted outcome
+
+Spend alone doesn't say whether an agent is worth it. `scripts/outcomes.py` joins the
+ledger with the outcomes recorded in results files and the review queue, and reports, per
+agent and capability over a period, what was spent, how much of the work was accepted and
+what one accepted outcome cost. It reads its files and writes nothing.
+
+```bash
+python3 scripts/outcomes.py --ledger knowledge/ledger.jsonl --results knowledge/results.jsonl \
+  --queue ~/.local/state/workflows-hive/queue --month 2026-11
+```
+
+Over a synthetic month of reviews, runs, a delegate and a weekly evaluation, it prints:
+
+```text
+agent     capability         work  units         accepted        spend    per accepted  awaiting
+barry     orchestration      run   3 runs        1 of 2 runs     $0.7900  $0.7900       1, $0.5200
+explore   code-discovery     run   1 run         1 of 1 run      $0.0700  $0.0700       -
+patricia  governance-review  eval  1 evaluation  17 of 17 cases  $0.4386  $0.0258       -
+patricia  governance-review  task  4 tasks       2 of 3 tasks    $0.0373  $0.0186       1, $0.0142
+shared  barry: 1 piece of work other agents also spent on, counted for each
+shared  explore: 1 piece of work other agents also spent on, counted for each
+unattributed  patricia/governance-review: $0.0900 in 1 entry naming no work
+total  eval: 1 evaluation, 17 of 17 cases accepted, $0.4386 on those with an outcome, $0.0258 per accepted case
+total  run: 3 runs, 1 of 2 runs accepted, $0.8600 on those with an outcome, $0.8600 per accepted run; 1 awaiting an outcome, $0.5200
+total  task: 4 tasks, 2 of 3 tasks accepted, $0.0373 on those with an outcome, $0.0186 per accepted task; 1 awaiting an outcome, $0.0142
+total  unattributed: $0.0900
+note  spend is the ledger's; an outcome is read only from the results and queue given
+```
+
+What counts as accepted depends on the work. An evaluation's outcomes are its cases, and
+each case its last run met is accepted. A run is accepted when a result that passed names
+it and no approval of it was denied or expired. A task with no run, such as a hosted
+review, is accepted when the caller records a result that passed naming it, meaning the
+verdict stood; a failed one means a person overturned it. Work no record has judged yet is
+awaiting an outcome, and its spend is shown apart. A ledger entry that names no work is
+unattributed, and an entry with no price is counted as unpriced, never as free: with some
+spend unpriced, the figure reads "at least". Work
+several agents spent on, like `run_a1` above with its `explore` delegate, counts for each
+agent, and the totals count it once. The rules and the fields that make the join are in
+[`DESIGN.md`](DESIGN.md#accepted-outcomes-and-their-cost).
+
 ## Rolling knowledge back
 
 Rollback never erases history, and each part goes back its own way. A result is never
@@ -124,8 +166,9 @@ knowledge-hive/
 │   └── lineup/knowledge/         # lineup's state files, converted
 ├── scripts/
 │   ├── check_knowledge.py        # check a knowledge/ directory against the format
-│   └── check_audit.py            # check an audit log's chain and end; the engine's writer
-├── tests/                        # the audit log's hash rules and the verifier's reports
+│   ├── check_audit.py            # check an audit log's chain and end; the engine's writer
+│   └── outcomes.py               # cost per accepted outcome, from a ledger, results and the queue
+├── tests/                        # the audit log's rules, the verifier and the outcome report
 ├── DESIGN.md                     # the format of each part
 ├── LICENSE
 └── README.md

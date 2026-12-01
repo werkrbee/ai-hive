@@ -171,7 +171,7 @@ shareholder letter against the repo (`docs/frontier-ecosystem.md`).
 
 - **The frontier ecosystem's gaps (docs).** Record them, with what's deferred, and fold
   them into this roadmap. (#141)
-- **Cost per accepted outcome (knowledge-hive).** Join the ledger with outcomes, per
+- **Cost per accepted outcome (knowledge-hive) (done).** Join the ledger with outcomes, per
   agent and capability. (#142)
 - **Agent inventory (agents-hive) (done).** Every agent with its owner, version, spend, eval
   status and open review items, in one view. (#143)

@@ -249,6 +249,14 @@ class Recorded(unittest.TestCase):
         second, _ = self.record([run()])
         self.assertEqual((first["id"], second["id"]), ("2030-01-15-patricia-eval", "2030-01-15-patricia-eval-2"))
 
+    def test_the_id_a_runner_chose_first_is_kept_unless_it_was_taken_since(self):
+        chosen = te.next_id(self.results, "2030-01-15", "patricia")
+        entry = te.result(PATRICIA, SUITE, [run()], AT, "review-a", path=self.results, rid=chosen)
+        self.assertEqual(entry["id"], chosen, "so the ledger entries that name it join it")
+        te.record(self.engine, PATRICIA, entry, self.results)
+        again = te.result(PATRICIA, SUITE, [run()], AT, "review-a", path=self.results, rid=chosen)
+        self.assertEqual(again["id"], chosen + "-2", "a taken id is never reused")
+
 
 class Promotion(Recorded):
     def current(self):

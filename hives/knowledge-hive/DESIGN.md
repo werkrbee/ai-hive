@@ -170,9 +170,10 @@ correction is a new result that names the one it supersedes.
 `delivery` or `eval`. `outcome` is `passed`, `failed` or `partial`. `evidence` is a
 non-empty list of what backs the claim, each item an object with a `kind` and one field
 that depends on it: `link` has `url`, `command` has `command` (what was run), `file` has
-`path` (from the product root), `run` has `runId` (a workflows-hive run) and `note` has
-`text`. `supersedes` names an earlier result's `id` when this one corrects it. A claim in
-`STATE.md` that something works should be traceable to a result.
+`path` (from the product root), `run` has `runId` (a workflows-hive run), `task` has
+`taskId` (an A2A task, such as a hosted review) and `note` has `text`. `supersedes`
+names an earlier result's `id` when this one corrects it. A claim in `STATE.md` that
+something works should be traceable to a result.
 
 An `eval` result is an agent's trust evaluation (agents-hive's `scripts/trust_eval.py`),
 and only it has an `eval` object: the `passport` evaluated and its `version`, the digest
@@ -202,7 +203,8 @@ integer, the same units and types as agents-hive contract budgets. `tokenDetail`
 optionally splits `tokens` into `input` and `output` integers that add up to it. `basis`
 is `metered` when the figures came from the provider and `estimated` when they were
 computed, as the workflows-hive reference engine does today. `runId`, `step`, `passport`,
-`capability`, `provider`, `api`, `model`, `client` and `taskId` are optional strings.
+`capability`, `provider`, `api`, `model`, `client`, `taskId` and `evaluation` are optional
+strings.
 `runId` and `step` tie an entry to a workflows-hive run record, whose per-step `cost`
 (`usd` and an integer `tokens`) carries over to this entry's `usd` and `tokens` unchanged,
 so the engine will be able to append one entry per step as it checkpoints. `passport` is
@@ -213,7 +215,10 @@ made the model, in lower case (`openai`, `deepseek`), `api` the wire API the cal
 (`chat-completions`, `messages`), and `model` the model or deployment called. `client` is
 the caller the work was done for, by its client ID, which a server that holds each caller
 to an allowance sums its entries by. `taskId` is the A2A task the work was done for, so a
-caller's record of the task can be matched to what it cost.
+caller's record of the task can be matched to what it cost. `evaluation` is the
+`results.jsonl` id of the trust evaluation the call was part of, which the evaluation's
+runner sets on each of its calls, so the evaluation's cost is the ledger's; older entries
+have none.
 Older entries from the hosted Patricia server
 have no `api`, and their `provider` is the vendor it was set up for, `openai` or
 `anthropic`, which groups with the publisher. (Builds from 2026-10-15 to 2026-10-18,
@@ -224,6 +229,48 @@ That is how the hosted Patricia server enforces its monthly ceiling: it sums the
 entries, reserves each review's worst-case cost before the review runs, and refuses new
 reviews once spending and reservations reach the ceiling
 ([`servers/a2a/README.md`](../agents-hive/servers/a2a/README.md)).
+
+## Accepted outcomes and their cost
+
+Spend says what work cost; it doesn't say whether the work was any good. Cost per
+accepted outcome joins the two, so a product can see whether an agent is worth its spend
+and which model gives the best outcome for the money. `scripts/outcomes.py` reports it per
+agent and capability over a period, from a ledger, results files and the review queue.
+
+**The join.** A ledger entry names the work it paid for. An entry with `evaluation` paid
+for a trust evaluation, one with `runId` for a workflows-hive run, and one with only
+`taskId` for an A2A task with no run, such as a hosted review. An entry that names none
+of these is unattributed, and is shown, never dropped.
+
+**What counts as accepted**, by kind of work:
+
+| Work | One outcome | Accepted when |
+|---|---|---|
+| Evaluation | A case in its suite | Its last run met the case |
+| Run | The run | A result that passed names the run as `run` evidence, and no approval of the run in the queue was denied or expired |
+| Task | The task | A result that passed names the task as `task` evidence: for a review, the verdict stood. One that failed means a person overturned it |
+
+A run's result is recorded when its steps all completed and were checked, so a passed run
+completed with its gated actions approved. A review's verdict goes back to the caller,
+and only the caller knows whether a person overturned it, so the caller records that as
+a result with `task` evidence. Work whose outcome no record gives yet, a run with an open
+approval included, is awaiting one. Its spend is shown apart and counts neither for nor
+against the agent.
+
+**The figure.** Cost per accepted outcome is the spend on work with a known outcome,
+accepted or not, divided by the accepted outcomes, so work that failed raises it. With
+nothing accepted it has no value. An entry with no `usd` is unpriced, so a bucket of only
+unpriced entries reads unknown rather than free, and with some entries unpriced the figure
+is a lower bound and reads "at least". Spend is in US dollars, as each entry
+recorded it, metered or estimated, and the count of estimated entries is shown. An
+evaluation's own recorded `usd` isn't added, since its calls are already in the ledger.
+Work several agents spent on, such as a run and its delegate, counts for each agent, and
+the totals count it once. The period bounds spend; an outcome is read whenever it was
+recorded, and a result that another supersedes is ignored. When two results name the
+same run or task and neither supersedes the other, the later one in the file stands.
+
+The report reads its files and writes nothing. It doesn't compute budgets or enforce
+them, and the FinOps taxonomy and observability links build on it (#346, #381).
 
 ## Audit log: `audit.jsonl`
 

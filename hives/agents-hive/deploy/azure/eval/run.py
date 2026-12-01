@@ -63,7 +63,7 @@ def trust_eval():
 RETRIES, BACKOFF, BACKOFF_MAX = 3, 10, 60
 
 
-async def run_model(config, cases, spacing=0, ledger=None):
+async def run_model(config, cases, spacing=0, ledger=None, evaluation=None):
     """One run of the cases, each call held against ledger's ceiling and recorded in it, as
     the server's are (a throwaway ledger when None). Returns each case's outcome, and the
     ceiling's refusal if it stopped the run before the last case.
@@ -72,7 +72,8 @@ async def run_model(config, cases, spacing=0, ledger=None):
     the agent's own wrong answer: a verdict it doesn't accept or a reply the contract
     rejects. It is errored when no answer came back: the provider failed, timed out or cut
     the reply off at its output limit. An errored case is neither met nor missed, and a
-    rate-limited call is retried first, each attempt metered."""
+    rate-limited call is retried first, each attempt metered. evaluation, when given, is
+    the results.jsonl id each ledger entry names, so its cost joins the evaluation."""
     provider = providers.create(config.model)
     with tempfile.TemporaryDirectory() as tmp:
         ledger = ledger or Ledger(Path(tmp) / "ledger.jsonl", config.monthly_ceiling_usd)
@@ -92,7 +93,8 @@ async def run_model(config, cases, spacing=0, ledger=None):
                     if refusal:
                         refused = refusal.text()
                         break
-                    outcome, limited, retry_after = await attempt_case(config, provider, reviewer, ledger, case, plan)
+                    outcome, limited, retry_after = await attempt_case(config, provider, reviewer, ledger, case, plan,
+                                                                       evaluation)
                     started = outcome.pop("started")
                     if not limited or attempt == RETRIES:
                         if limited:
@@ -107,11 +109,13 @@ async def run_model(config, cases, spacing=0, ledger=None):
     return results, refused
 
 
-async def attempt_case(config, provider, reviewer, ledger, case, plan):
+async def attempt_case(config, provider, reviewer, ledger, case, plan, evaluation=None):
     """One metered call for a case, after its reservation: its outcome, whether the
     provider rate-limited it, and how long the provider asked to wait (or None)."""
+    def tagged(e):
+        return dict(e, evaluation=evaluation) if e and evaluation else e
     key = f"eval-{uuid.uuid4().hex}"
-    entry = reviewer.unmetered(plan.max_usd)  # until the provider reports usage
+    entry = tagged(reviewer.unmetered(plan.max_usd))  # until the provider reports usage
     started = time.monotonic()
     try:
         await ledger.start(key, entry)
@@ -124,12 +128,12 @@ async def attempt_case(config, provider, reviewer, ledger, case, plan):
             if limited:
                 entry = None  # refused before the model ran, so nothing was billed
             elif isinstance(e, providers.ProviderError):
-                entry = reviewer.entry(e.completion) if e.completion else entry if e.sent else None
+                entry = tagged(reviewer.entry(e.completion)) if e.completion else entry if e.sent else None
             outcome = {"id": case["id"], "verdict": None, "pass": False, "errored": True,
                        "error": str(e) or type(e).__name__, "usd": entry["usd"] if entry else 0,
                        "seconds": round(time.monotonic() - started, 2), "started": started}
             return outcome, limited, getattr(e, "retry_after", None)
-        entry = reviewer.entry(c)
+        entry = tagged(reviewer.entry(c))
         verdict, problem = reviewer.verdict(c.text)
         outcome = {
             "id": case["id"],
@@ -200,8 +204,10 @@ async def evaluate(args):
     suite = te.cases(p)
     ledger = Ledger(config.ledger, config.monthly_ceiling_usd, shared=config.shared_ledgers)
     runs, columns, refused = [], {}, None
+    results = Path(args.results) if args.results else te.results_file(p)
+    rid = te.next_id(results, ledger.clock().strftime("%Y-%m-%d"), p["passport"], args.label)
     for attempt in (1, 2):
-        outcomes, refused = await run_model(config, suite, args.spacing, ledger)
+        outcomes, refused = await run_model(config, suite, args.spacing, ledger, rid)
         columns[f"run {attempt} ({config.model.api}:{config.model.name})"] = outcomes
         runs.append(te.run_record(suite, outcomes))
         if refused or attempt == 2 or te.incomplete(runs[-1]) or not te.drifts(p, suite, runs[-1]):
@@ -209,7 +215,7 @@ async def evaluate(args):
         print("the first run drifted; running it once more")
     table(suite, columns)
     entry = te.result(p, suite, runs, ledger.clock(), config.model.name, commit(), refused, args.results,
-                      args.label)
+                      args.label, rid)
     items = te.record(e, p, entry, args.results)
     print(f"{entry['id']}: {entry['outcome']}. {entry['summary']}")
     for item in items:
