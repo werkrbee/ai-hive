@@ -171,8 +171,9 @@ correction is a new result that names the one it supersedes.
 non-empty list of what backs the claim, each item an object with a `kind` and one field
 that depends on it: `link` has `url`, `command` has `command` (what was run), `file` has
 `path` (from the product root), `run` has `runId` (a workflows-hive run), `task` has
-`taskId` (an A2A task, such as a hosted review) and `note` has `text`. `supersedes` names an earlier result's `id` when this one corrects it. A claim in
-`STATE.md` that something works should be traceable to a result.
+`taskId` (an A2A task, such as a hosted review) and `note` has `text`. `supersedes`
+names an earlier result's `id` when this one corrects it. A claim in `STATE.md` that
+something works should be traceable to a result.
 
 An `eval` result is an agent's trust evaluation (agents-hive's `scripts/trust_eval.py`),
 and only it has an `eval` object: the `passport` evaluated and its `version`, the digest
@@ -258,13 +259,15 @@ against the agent.
 
 **The figure.** Cost per accepted outcome is the spend on work with a known outcome,
 accepted or not, divided by the accepted outcomes, so work that failed raises it. With
-nothing accepted it has no value, and an entry with no `usd` is unpriced, so a bucket of
-only unpriced entries reads unknown rather than free. Spend is in US dollars, as each entry
+nothing accepted it has no value. An entry with no `usd` is unpriced, so a bucket of only
+unpriced entries reads unknown rather than free, and with some entries unpriced the figure
+is a lower bound and reads "at least". Spend is in US dollars, as each entry
 recorded it, metered or estimated, and the count of estimated entries is shown. An
 evaluation's own recorded `usd` isn't added, since its calls are already in the ledger.
 Work several agents spent on, such as a run and its delegate, counts for each agent, and
 the totals count it once. The period bounds spend; an outcome is read whenever it was
-recorded, and a result that another supersedes is ignored.
+recorded, and a result that another supersedes is ignored. When two results name the
+same run or task and neither supersedes the other, the later one in the file stands.
 
 The report reads its files and writes nothing. It doesn't compute budgets or enforce
 them, and the FinOps taxonomy and observability links build on it (#346, #381).

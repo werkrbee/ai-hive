@@ -211,7 +211,8 @@ def result(p, suite, runs, at, deployment, commit=None, refused=None, path=None,
     the file the passport's baseline is in). at is a UTC datetime; deployment is what the
     runner called, since the model it serves isn't checked here. rid is the id the runner
     chose before the runs, so its ledger entries could name it; a new one is chosen if it
-    has been taken since."""
+    has been taken since, and those entries then still name the old id. That takes two
+    runners with the same label writing one results file at once."""
     base_entry = baseline(p)
     found = findings(p, suite, runs, base_entry)
     path = Path(path) if path else results_file(p)

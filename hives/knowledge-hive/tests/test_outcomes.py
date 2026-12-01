@@ -124,6 +124,20 @@ class Outcomes(unittest.TestCase):
                          "an unpriced entry is unknown, never free")
         self.assertEqual(out["coverage"]["unreadLines"], 1)
 
+    def test_partly_unpriced_spend_gives_a_lower_bound_not_a_figure(self):
+        self.run_report([spent(0.5, runId="run_a"), spent(None, runId="run_a")],
+                        [result("r-a", evidence=[{"kind": "run", "runId": "run_a"}])])
+        with contextlib.redirect_stdout(io.StringIO()) as text:
+            outcomes.main(["--ledger", str(self.tmp / "ledger.jsonl"), "--results", str(self.tmp / "results.jsonl"),
+                           "--month", "2030-03", "--json"])
+        s = json.loads(text.getvalue())["totals"]["run"]
+        self.assertEqual((s["spend"]["usd"], s["spend"]["unpriced"], s["perAccepted"], s["perAcceptedAtLeast"]),
+                         (0.5, 1, 0.5, True))
+        with contextlib.redirect_stdout(io.StringIO()) as text:
+            outcomes.main(["--ledger", str(self.tmp / "ledger.jsonl"), "--results", str(self.tmp / "results.jsonl"),
+                           "--month", "2030-03"])
+        self.assertIn("at least $0.5000 per accepted run", text.getvalue())
+
     def test_work_several_agents_spent_on_is_counted_once_in_the_totals(self):
         out = self.run_report([spent(0.3, runId="run_a"), spent(0.2, runId="run_a", passport="helper")],
                               [result("r-a", evidence=[{"kind": "run", "runId": "run_a"}])])

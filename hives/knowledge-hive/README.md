@@ -124,7 +124,8 @@ it and no approval of it was denied or expired. A task with no run, such as a ho
 review, is accepted when the caller records a result that passed naming it, meaning the
 verdict stood; a failed one means a person overturned it. Work no record has judged yet is
 awaiting an outcome, and its spend is shown apart. A ledger entry that names no work is
-unattributed, and an entry with no price is counted as unpriced, never as free. Work
+unattributed, and an entry with no price is counted as unpriced, never as free: with some
+spend unpriced, the figure reads "at least". Work
 several agents spent on, like `run_a1` above with its `explore` delegate, counts for each
 agent, and the totals count it once. The rules and the fields that make the join are in
 [`DESIGN.md`](DESIGN.md#accepted-outcomes-and-their-cost).

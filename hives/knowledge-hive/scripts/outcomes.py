@@ -22,7 +22,8 @@ and shown. Cost per accepted outcome is the spend on work whose outcome is known
 either kind, divided by the accepted outcomes; with none accepted it has no value.
 
 Spend is the ledger's, in US dollars, as each entry recorded it (metered or estimated),
-and an entry with no usd is unpriced and counted, never read as free. An evaluation's own
+and an entry with no usd is unpriced and counted, never read as free: with some entries
+unpriced, cost per accepted outcome is a lower bound and says so. An evaluation's own
 recorded usd isn't added, so nothing is counted twice. Work that several agents spent on,
 such as a run with a delegate, is counted for each, and the totals count it once. The
 period bounds the spend; an outcome is read whenever it was recorded.
@@ -111,7 +112,8 @@ def key(e):
 # ---- Outcomes ------------------------------------------------------------------------------
 
 def outcomes(results, items):
-    """What the results and the queue say each piece of work came to."""
+    """What the results and the queue say each piece of work came to. When two results
+    name the same run or task and neither supersedes the other, the later one stands."""
     superseded = {r.get("supersedes") for r in results if isinstance(r.get("supersedes"), str)}
     named = {"run": {}, "task": {}}
     evals = {}
@@ -195,7 +197,7 @@ def summary(units, judged):
     per = round(k["usd"] / accepted, 6) if accepted and k["usd"] is not None else None
     return {"units": len(units), "awaiting": sum(1 for ref in units if not judged[ref][0]),
             "outcomes": outcomes_known, "accepted": accepted, "spend": k, "awaitingSpend": done(waiting),
-            "perAccepted": per}
+            "perAccepted": per, "perAcceptedAtLeast": per is not None and k["unpriced"] > 0}
 
 
 def report(ledgers, results, queue_dir=None, start=None, end=None):
@@ -262,6 +264,13 @@ def money(b):
     return f"${b['usd']:.4f}" + (f" ({', '.join(notes)})" if notes else "")
 
 
+def per_accepted(s):
+    """The figure, or None; with some spend unpriced it is a lower bound and says so."""
+    if s["perAccepted"] is None:
+        return None
+    return ("at least " if s["perAcceptedAtLeast"] else "") + f"${s['perAccepted']:.4f}"
+
+
 def table(out):
     head = ("agent", "capability", "work", "units", "accepted", "spend", "per accepted", "awaiting")
     lines_ = [head]
@@ -269,7 +278,7 @@ def table(out):
         for kind, s in r["work"].items():
             lines_.append((r["agent"] or "-", r["capability"] or "-", kind, plural(s["units"], UNIT[kind]),
                            f"{s['accepted']} of {plural(s['outcomes'], OUTCOME[kind])}", money(s["spend"]),
-                           "-" if s["perAccepted"] is None else f"${s['perAccepted']:.4f}",
+                           per_accepted(s) or "-",
                            f"{s['awaiting']}, {money(s['awaitingSpend'])}" if s["awaiting"] else "-"))
     widths = [max(len(line[i]) for line in lines_) for i in range(len(head))]
     text = ["  ".join(c.ljust(w) for c, w in zip(line, widths)).rstrip() for line in lines_]
@@ -283,7 +292,7 @@ def table(out):
                         "also spent on, counted for each")
     for kind, s in out["totals"].items():
         per = ("no accepted outcome" if s["perAccepted"] is None
-               else f"${s['perAccepted']:.4f} per accepted {OUTCOME[kind]}")
+               else f"{per_accepted(s)} per accepted {OUTCOME[kind]}")
         waiting = f"; {s['awaiting']} awaiting an outcome, {money(s['awaitingSpend'])}" if s["awaiting"] else ""
         text.append(f"total  {kind}: {plural(s['units'], UNIT[kind])}, {s['accepted']} of "
                     f"{plural(s['outcomes'], OUTCOME[kind])} accepted, {money(s['spend'])} on those with an outcome, "
