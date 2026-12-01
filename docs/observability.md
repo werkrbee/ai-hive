@@ -38,7 +38,7 @@ What the House records today, and what is missing:
 |---|---|---|
 | Management: health | Run and step status in run records; A2A task states; `run.failed` and `turn.failed` in the audit log | A view of what is running now; freshness, so an agent with no recent evidence reads unknown, not healthy |
 | Management: performance | Step `startedAt` and `endedAt`; eval run `seconds` | Model and tool call latency; traces (#144); a baseline and window to compare against |
-| Management: quality | Eval results in `results.jsonl` with drift findings; Patricia's verdicts; review queue answers | Quality drift tied to what changed before it (#380) |
+| Management: quality | Eval results in `results.jsonl` with drift findings; Patricia's verdicts; review queue answers; drift beside the pins, deployments and runs between it and its baseline (#380) | An evaluator version recorded with each result; proposed eval cases from decisions (#146) |
 | Governance | Passports (owner, version, pins, policy); the audit log's decisions; the review queue | One inventory (#143); lifecycle and change evidence per agent (#377) |
 | Security | Denied and paused steps and `budget.refused` in the audit log; per-client allowances; warning classes and who a warning goes to (#379) | Refused requests at the hosted server, an event nothing emits yet; detectors for manipulation and exposure, which a product registers |
 | Business value | Ledger spend and tokens per run, step, client and task; results with outcomes | Cost per accepted outcome (#142); an agreed outcome, baseline and window (#381) |

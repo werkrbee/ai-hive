@@ -414,13 +414,89 @@ label that isn't a plain identifier reads unreadable. The audit log is read, nev
 altered or redacted, and the person in its `by` is never shown. Like `lifecycle.py`, it
 refuses a scope that gives `clients`.
 
+## Evaluation drift
+
+[`scripts/drift.py`](scripts/drift.py) shows, for one tenant, what each agent's trust
+evaluations found, how its latest compares with the baseline its passport names, what lies
+between the two, and what people decided about it (#380). It reads what the same scope
+file declares, is computed each time it is read, and writes nothing. It runs no evaluation
+and spends nothing: running one is the job of the trust evaluation's runner, and a paid or
+continuous one needs its own approved budget.
+
+```bash
+python3 hives/observability-hive/scripts/drift.py list --scope scope.json --tenant tenant-a
+python3 hives/observability-hive/scripts/drift.py show barry --scope scope.json --tenant tenant-a
+```
+
+Over this repository's recorded evaluations, with one synthetic drifted evaluation, runs,
+a deployment and a decided review item added, it prints:
+
+```text
+agent     promotion  latest          baseline       comparison           between                reviews
+barry     held       drift 12 of 15  pass 15 of 15  changed (drift)      unchanged; 1 deployed  0 open, 1 decided
+patricia  passes     pass 17 of 17   pass 17 of 17  no newer evaluation  -                      0 open, 0 decided
+coverage  audit not given
+note  a linked change is evidence beside the drift, not its cause
+```
+
+and for one agent:
+
+```text
+barry  promotion held, 1 refusals; why is in roster.py
+  eval       2026-10-30-barry-eval  2026-10-30T20:42:00Z  pass 15 of 15 (95% 0.80-1.00); answered 15 of 15; critical missed 0 of 6
+  eval       2026-11-03-barry-eval  2026-11-03T07:11:37Z  pass 15 of 15 (95% 0.80-1.00); answered 15 of 15; critical missed 0 of 6
+  eval       2026-11-21-barry-eval  2026-11-21T08:34:46Z  flagged 15 of 15 (95% 0.80-1.00); answered 15 of 15; critical missed 1 of 6
+  eval       2026-11-21-barry-eval-2  2026-11-21T18:08:52Z  pass 15 of 15 (95% 0.80-1.00); answered 15 of 15; critical missed 0 of 6
+  eval       2026-11-30-barry-eval  2026-11-30T08:00:00Z  drift 12 of 15 (95% 0.55-0.93); answered 15 of 15; critical missed 1 of 6
+  series     hives/agents-hive/deploy/azure/eval/goals.json (15 cases): 3 scored, within uncertainty
+  series     2 with a rubric that can't be verified, each a series of its own
+  compared   2026-11-21-barry-eval-2 then 2026-11-30-barry-eval: changed (drift)
+  pins       unchanged
+  deployed   2026-11-28T12:00:00Z  version 6  (signal)
+  runs       before baseline: 2 (0 failed), by deployment/caller: rev-a/app-1 1 (0 failed); rev-a/app-2 1 (0 failed)
+  runs       before current: 3 (1 failed), by deployment/caller: rev-b/app-1 2 (1 failed); rev-b/app-2 1 (0 failed)
+  note       linked by agent and time; none is asserted to be the cause
+  review     sha256:11d747e8972f  drift  answered: confirmed: promotion waits for a newer baseline
+  #146       candidates: 1; none proposed or added here
+```
+
+Each evaluation keeps its own status: pass, drift, flagged for a finding that doesn't hold
+promotion, not-run when the provider errored or the run stopped, and error when its record
+can't be read. Quality (cases met of those answered), task completion (cases answered of
+the suite) and safety (critical cases missed) are shown apart, with the sample and a 95%
+Wilson interval for quality. Latency and run completion are `health.py`'s and never count
+as quality.
+
+Two evaluations form one trend only when they ran the same rubric: the same suite, the
+same suite digest in the passport each evaluated and the same number of cases. An
+evaluation whose suite digest can't be read is a series of its own, since an unknown is
+never assumed comparable, and a trend whose last two scores fall inside each other's
+interval says so.
+
+When the score changed or the latest drifted, the comparison lists the pins that differ
+between the two commits, the deployments and rollbacks recorded between them, and the runs
+and tasks in the `--period` before each, by deployment and caller, with their traces. These
+are linked by agent and time, and none is asserted to be the cause.
+
+Review decisions are shown as they stand. An approved drift is a person's override, which
+leaves the evaluation as recorded; a denied one confirmed it. A decided item is a
+candidate for #146's proposed eval cases, named and never written: nothing here proposes
+a case, adds one to a suite, or changes a pin, a baseline or a promotion hold. A hold is
+shown by its state and how many refusals it has, since trust_eval's wording can quote a
+reviewer's reason; `roster.py` gives the wording. The person who answered is never shown.
+Evidence is data: an ID, suite, finding, decision or label from a results file, the queue
+or a signal is shown only if it is a plain identifier, and reads unreadable otherwise, so
+a record can't write a line of the output. A record any part of which can't be read is an
+error, never a crash. Like `lifecycle.py`, it refuses a scope that gives `clients`, and the
+text says which sources weren't given, so a queue not read never looks empty.
+
 ## What comes next
 
-These issues come after the contract, the spans, export and the lifecycle, health and
-security projections, in the order set in
+These issues come after the contract, the spans, export and the lifecycle, health,
+security and drift projections, in the order set in
 [`docs/sprints/p2.4.md`](../../docs/sprints/p2.4.md):
 
-- projections for drift and outcomes (#380 and #381);
+- a projection for outcomes (#381);
 - backend capability maps (#382), in `backends/<backend>/`;
 - the operator's skill (#383) and adoption proof (#384).
 
@@ -433,7 +509,7 @@ new dependency.
 observability-hive/
 ├── DESIGN.md      # the signal contract, the trust boundary, privacy and threats
 ├── schema/        # signal.schema.json, conventions.json and export-policy.json
-├── scripts/       # check_signals.py: the checker; signals.py: the emit seam; export.py: the pipeline and reader; lifecycle.py, health.py and security.py: projections (all stdlib)
+├── scripts/       # check_signals.py: the checker; signals.py: the emit seam; export.py: the pipeline and reader; lifecycle.py, health.py, security.py and drift.py: projections (all stdlib)
 ├── examples/      # synthetic signals, valid, old and invalid
 ├── tests/
 └── assets/
