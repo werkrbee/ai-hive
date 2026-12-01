@@ -1,5 +1,32 @@
 # Changelog
 
+## [0.17.0](https://github.com/werkrbee/ai-hive/compare/v0.16.0...v0.17.0) (2026-12-01)
+
+
+### Features
+
+* **agents-hive:** list every agent with its owner, version, spend and eval status ([#389](https://github.com/werkrbee/ai-hive/issues/389)) ([e4db84d](https://github.com/werkrbee/ai-hive/commit/e4db84d9b1ceef404604f88d2a74cf9465976955))
+* **knowledge-hive:** report cost per accepted outcome ([#397](https://github.com/werkrbee/ai-hive/issues/397)) ([5713dd4](https://github.com/werkrbee/ai-hive/commit/5713dd42079dd50361e90b73574607905fda4bc3))
+* name the passport a ledger entry was spent under ([#391](https://github.com/werkrbee/ai-hive/issues/391)) ([6b27eec](https://github.com/werkrbee/ai-hive/commit/6b27eec721da9d603b8e10ab8baa29578c22fe63))
+* **observability-hive:** add bounded local and OTLP signal export ([#388](https://github.com/werkrbee/ai-hive/issues/388)) ([9eeb257](https://github.com/werkrbee/ai-hive/commit/9eeb257daeb319e55c11c978c1e873d11c432993)), closes [#376](https://github.com/werkrbee/ai-hive/issues/376) [#371](https://github.com/werkrbee/ai-hive/issues/371) [#369](https://github.com/werkrbee/ai-hive/issues/369)
+* **observability-hive:** correlate evaluation drift with runtime and change evidence ([#395](https://github.com/werkrbee/ai-hive/issues/395)) ([0d7e810](https://github.com/werkrbee/ai-hive/commit/0d7e810b3926215805351eb4cb5b3f8e18f87468))
+* **observability-hive:** define correlated signal and privacy contracts ([#386](https://github.com/werkrbee/ai-hive/issues/386)) ([05c6ffa](https://github.com/werkrbee/ai-hive/commit/05c6ffa7fc8c1eaab8e7fffbd3762bfb3249cce4))
+* **observability-hive:** project agent ownership and lifecycle evidence ([#392](https://github.com/werkrbee/ai-hive/issues/392)) ([1303888](https://github.com/werkrbee/ai-hive/commit/13038888bfb5fc55cd0b1e3953b86e3ad52d3d93))
+* **observability-hive:** report health, performance and quality with SLO evidence ([#393](https://github.com/werkrbee/ai-hive/issues/393)) ([6b5fb18](https://github.com/werkrbee/ai-hive/commit/6b5fb186caf8fb75776a001a61829265393fa609))
+* **observability-hive:** surface security warning evidence and escalation routes ([#394](https://github.com/werkrbee/ai-hive/issues/394)) ([76d5b19](https://github.com/werkrbee/ai-hive/commit/76d5b19cd9ff540cd28e0ebd3c1cc1db36c8eac9))
+* trace runs and model calls with OpenTelemetry ([#387](https://github.com/werkrbee/ai-hive/issues/387)) ([ca291db](https://github.com/werkrbee/ai-hive/commit/ca291db0ebac5a5741bdd8030b9eb1e888e55ed3)), closes [#144](https://github.com/werkrbee/ai-hive/issues/144) [#140](https://github.com/werkrbee/ai-hive/issues/140) [#371](https://github.com/werkrbee/ai-hive/issues/371) [#369](https://github.com/werkrbee/ai-hive/issues/369)
+
+
+### Bug fixes
+
+* record Gemini 4 Argon's price now its launch price has ended ([#396](https://github.com/werkrbee/ai-hive/issues/396)) ([6f0e6c9](https://github.com/werkrbee/ai-hive/commit/6f0e6c97262efd633cb651cc2449aa20eca39e3f)), closes [#368](https://github.com/werkrbee/ai-hive/issues/368)
+
+
+### Documentation
+
+* **claude:** list only the files a release changes in /release ([#366](https://github.com/werkrbee/ai-hive/issues/366)) ([7c8e2cf](https://github.com/werkrbee/ai-hive/commit/7c8e2cf576d25be2de2f5439691a9713e394fcb0))
+* decide the observability-hive boundary and delivery architecture ([#385](https://github.com/werkrbee/ai-hive/issues/385)) ([bc71c0e](https://github.com/werkrbee/ai-hive/commit/bc71c0e33e3346d820527c663608bda58bf22862)), closes [#374](https://github.com/werkrbee/ai-hive/issues/374) [#370](https://github.com/werkrbee/ai-hive/issues/370) [#369](https://github.com/werkrbee/ai-hive/issues/369)
+
 ## [0.16.0](https://github.com/werkrbee/ai-hive/compare/v0.15.1...v0.16.0) (2026-11-24)
 
 
