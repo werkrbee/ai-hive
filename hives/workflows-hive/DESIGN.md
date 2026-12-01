@@ -168,7 +168,7 @@ Each run persists one record, keyed by its run ID:
 ```
 
 `next` is the step to run on resume. A step's `status` is `not_started`, `working`,
-`completed`, `failed` or `rolledBack`. Its `idempotencyKey` is the run ID and step ID, and
+`completed`, `failed`, `rolledBack` or, in an open run, `declined`. Its `idempotencyKey` is the run ID and step ID, and
 resuming after a crash doesn't change it; `attempt` counts deliberate retries, and a step
 run again after a rollback is attempt 2 onward, with the attempt appended to its key.
 `pending` is set only while the run waits on input, and it becomes one entry in
@@ -178,7 +178,7 @@ its gated `actions`, the mandates that gate them (`rules`) and the `values` of t
 they must present. The same pause is an item in the review queue, below, and it expires
 seven days after `createdAt`, at `expiresAt`. The answer is kept on the step as
 `approval`: `decision` (`approved` or `denied`), `by`, `at`, `via` (`cli`, `mcp` or
-`a2a`), the `id` it answered, and for a denial its `reason`. `by` is an actor ID, which
+`a2a`), the `id` it answered, for a denial its `reason`, and any `direction`, below. `by` is an actor ID, which
 should be opaque. A step that needs approval runs only once its `approval.decision` is
 `approved` and its `approval.id` is the approval ID the step would pause on now, so
 resuming a paused run never runs it, and an approval of anything else is void. A denied
@@ -298,6 +298,19 @@ spent, counted down the tree. The delegator's record lists its delegates' runs u
 `delegations`. A delegate's run that spends past its `budget`'s `usd` or `tokens` fails
 with `budget.refused`. Its `seconds` is the lower of the two passports' limits, recorded
 but not yet enforced.
+
+A person answering an open run's approval can steer it. The answer carries `direction`,
+text of up to 4,000 characters saying what to do next or instead, kept on the step's
+`approval` and in the queue item's answer; the audit entry keeps its digest, never the
+text. The run's loop gives the direction to its model with the call's result on the next
+turn. A denial with direction declines the step: it never runs, its status is
+`declined`, and the run goes back to `working` rather than failing, so the loop carries
+on. An open run finishes with declined steps, and a rollback passes over them, since
+they did nothing. Direction only narrows. It approves nothing: every step the model asks
+for next is decided by the policy, and a gated one pauses again. It is untrusted text to
+the model, like the run's other input. A planned run takes no model turn, so it refuses
+an answer with direction rather than drop it, as do an escalation, whose answer is its
+text already, and drift, which has no run.
 
 ## The review queue
 

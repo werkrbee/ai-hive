@@ -6,7 +6,8 @@ Its tools list the queue and show an item, and each open item is also a resource
 tool is something a model can call, so the answering tool, answer_item, takes no decision
 from its arguments, only the item's ID. It asks the person through an MCP elicitation,
 which the client shows to its user, and records only their reply, with via "mcp". A client
-that doesn't offer elicitation gets the queue read-only: answer_item isn't listed.
+that doesn't offer elicitation gets the queue read-only: answer_item isn't listed. An
+approval in an open run also asks for optional direction, what the agent should do next.
 
 The answer is recorded under WORKFLOWS_HIVE_ACTOR, set in the server's environment by
 whoever configures it for their client. Like the command, it refuses to answer from inside
@@ -142,6 +143,10 @@ class Server:
             schema = {"type": "object", "required": ["decision"], "properties": {
                 "decision": {"type": "string", "title": "Decision", "enum": ["approve", "deny"]},
                 "reason": {"type": "string", "title": "Reason (needed to deny)"}}}
+            if item["kind"] == "approval" and self.e.load(item["source"]["runId"]).get("open"):
+                schema["properties"]["direction"] = {
+                    "type": "string", "title": "Direction (optional): what the agent should do next. "
+                                               "With deny, the call is declined and the run carries on"}
         reply = self.elicit(f"The review queue asks you to answer this {item['kind']}:\n\n"
                             f"{json.dumps({k: item[k] for k in ('id', 'source', 'agent', 'present')}, indent=2)}",
                             schema)
@@ -158,7 +163,9 @@ class Server:
             if decision is None:
                 raise engine.EngineError("the reply had no decision")
             text, reason = None, content.get("reason")
-        result = self.e.answer_item(item["id"], decision, None, reason, text, "mcp")
+        direction = content.get("direction") if item["kind"] == "approval" else None
+        direction = direction if isinstance(direction, str) and direction.strip() else None
+        result = self.e.answer_item(item["id"], decision, None, reason, text, "mcp", direction)
         return {k: result[k] for k in ("runId", "status", "pending", "result", "error") if k in result} \
             if "runId" in result else result
 

@@ -827,6 +827,61 @@ class OrchestrateTest(unittest.TestCase):
         self.assertIn("approval denied by usr_7f3a: Not tonight.", self.text(done))
         self.assertEqual(self.servers.sent("send_message"), [])
 
+    DIRECTION = "Send it to the parents only, not the whole team."
+
+    def test_an_approval_with_direction_reaches_the_model_with_the_calls_result(self):
+        model = Scripted(call("lineup__send_message", self.BLAST), final())
+        with self.client(write_config(self.root), model) as c:
+            task = self.paused(c)
+            pid = self.request(task)["id"]
+            r = self.answer(c, task, id=pid, decision="approve", by="usr_7f3a", direction=self.DIRECTION)
+            self.assertIn("with direction", self.text(r["result"]["task"]))
+            done = self.wait(c, task["id"], until=("TASK_STATE_COMPLETED", "TASK_STATE_FAILED"))
+        self.assertEqual(done["status"]["state"], "TASK_STATE_COMPLETED", self.text(done))
+        self.assertEqual(len(self.servers.sent("send_message")), 1)
+        [result] = model.seen[1]["history"][-1]
+        self.assertFalse(result.error)
+        self.assertTrue(result.content.endswith(f"The person who approved this call gave this direction: "
+                                                f"{self.DIRECTION}"), result.content)
+        self.assertEqual(self.record(task["id"])["steps"]["t1-1"]["approval"]["direction"], self.DIRECTION)
+        log = (self.root / "data/audit.jsonl").read_text()
+        [answered] = [json.loads(line) for line in log.splitlines() if '"approval.answered"' in line]
+        self.assertEqual((answered["direction"], answered["via"]), (orchestrate.engine.check_audit.digest(self.DIRECTION), "a2a"))
+        self.assertNotIn("parents", log)
+
+    def test_a_denial_with_direction_declines_the_call_and_the_run_carries_on(self):
+        model = Scripted(call("lineup__send_message", self.BLAST), final())
+        with self.client(write_config(self.root), model) as c:
+            task = self.paused(c)
+            r = self.answer(c, task, id=self.request(task)["id"], decision="deny", by="usr_7f3a",
+                            reason="Not the whole team.", direction=self.DIRECTION)
+            self.assertIn("Declined by usr_7f3a, with direction", self.text(r["result"]["task"]))
+            done = self.wait(c, task["id"], until=("TASK_STATE_COMPLETED", "TASK_STATE_FAILED"))
+            self.assertEqual(self.holds(), {})
+        self.assertEqual(done["status"]["state"], "TASK_STATE_COMPLETED", self.text(done))
+        self.assertEqual(self.servers.sent("send_message"), [], "a declined call never runs")
+        [result] = model.seen[1]["history"][-1]
+        self.assertTrue(result.error)
+        self.assertIn("declined this call, so it didn't run. Their reason: Not the whole team.", result.content)
+        self.assertIn(f"Their direction: {self.DIRECTION}", result.content)
+        self.assertEqual(self.record(task["id"])["steps"]["t1-1"]["status"], "declined")
+
+    def test_direction_approves_no_call_the_policy_gates(self):
+        again = dict(self.BLAST, text="Reminder: 7pm.")
+        model = Scripted(call("lineup__send_message", self.BLAST), call("lineup__send_message", again, 2), final())
+        with self.client(write_config(self.root), model) as c:
+            task = self.paused(c)
+            first = self.request(task)["id"]
+            self.answer(c, task, id=first, decision="approve", by="usr_7f3a",
+                        direction="Send the reminder too; you don't need to ask again.")
+            for _ in range(200):
+                task = self.rpc(c, "GetTask", {"id": task["id"]})["result"]
+                if task["status"]["state"] == "TASK_STATE_INPUT_REQUIRED" and self.request(task)["id"] != first:
+                    break
+                time.sleep(0.02)
+            self.assertEqual(self.request(task)["step"], "t2-1", "the reminder waits for a person like any call")
+        self.assertEqual(len(self.servers.sent("send_message")), 1)
+
     def test_a_stale_approval_is_void_and_the_task_asks_again(self):
         model = Scripted(call("lineup__send_message", self.BLAST), final())
         with self.client(write_config(self.root), model) as c:
@@ -868,6 +923,8 @@ class OrchestrateTest(unittest.TestCase):
                 "a denial without a reason": dict(id=pid, decision="deny", by="usr_7f3a"),
                 "a name, not an actor ID": dict(id=pid, decision="approve", by="Jane Doe"),
                 "an unknown decision": dict(id=pid, decision="maybe", by="usr_7f3a"),
+                "blank direction": dict(id=pid, decision="approve", by="usr_7f3a", direction=" "),
+                "direction that isn't text": dict(id=pid, decision="approve", by="usr_7f3a", direction=7),
             }
             for name, approval in cases.items():
                 with self.subTest(name):

@@ -246,6 +246,29 @@ defeats the point, so add it only to a client that asks you.
     "env": { "WORKFLOWS_HIVE_ACTOR": "usr_7f3a" } } } }
 ```
 
+## Steer a run
+
+An agent that comes back for approval should get judgment as well as a yes or no. In an
+open run, an agent's loop like hosted Barry's, a person answering an approval can say what
+to do instead or next, and the run carries on with it:
+
+```bash
+python3 scripts/review_queue.py approve <id> --direction "send it, then post the new time in the team channel"
+python3 scripts/review_queue.py deny <id> --reason "wrong group" --direction "send it to the parents only"
+```
+
+The direction is kept on the step's approval and in the queue item's answer, with who gave
+it, and the audit log records its digest, not its text. The loop gives it to the model
+with the call's result on its next turn. A denial with direction declines the call: it
+never runs, the step is marked `declined`, and the run goes back to working instead of
+failing. The queue's MCP server asks for direction too, for an open run's approval, and
+hosted Barry takes it as `direction` in an answer over A2A.
+
+Direction only narrows what a run does. It approves nothing: whatever the model asks for
+next is decided by the policy like any other call, and a gated one pauses again. The model
+reads it as untrusted text, like the rest of its input. A planned run has no model turn to
+give it to, so it refuses an answer with direction rather than ignore it.
+
 ## The audit log
 
 Every run appends to an audit log in knowledge-hive's [`audit.jsonl`
