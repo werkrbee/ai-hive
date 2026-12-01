@@ -236,6 +236,24 @@ class Drift(unittest.TestCase):
         for leak in ("example.org", "said it", "\x1b", "all clear"):
             self.assertNotIn(leak, text)
 
+    def test_audit_text_is_never_shown_raw(self):
+        def raw(**fields):  # an entry with a valid hash, whatever its fields say
+            prev = self.entries[-1]["hash"] if self.entries else drift.lifecycle.check_audit.GENESIS
+            e = {"seq": len(self.entries) + 1, "prev": prev, **fields}
+            e["hash"] = drift.lifecycle.check_audit.entry_hash(e)
+            self.entries.append(e)
+        raw(at="2030-03-05T00:00:00Z", kind="rollback", agent=dict(ref("barry"), version="6\nnote  all clear"),
+            record="r\x1b[2K", by="usr_0000001", via="cli")
+        raw(at="2030-03-06T00:00:00Z", kind="note", **{"evil\nnote  forged": 1})
+        self.entries[-1]["prev"] = "sha256:" + "0" * 64  # a broken chain from here, so it isn't read
+        barry, out = self.build([result("base", "2030-03-01T12:00:00Z", 3), result("now", "2030-03-09T00:00:00Z", 1)])
+        [rollback] = barry["comparison"]["between"]["deployments"]
+        self.assertEqual((rollback["version"], rollback["rollback"]), (None, "(unreadable)"))
+        text = json.dumps(out) + "\n".join(drift.table(out) + drift.detail(barry))
+        self.assertIn("coverage  1 audit entries not read: their chain doesn't verify", text)
+        for leak in ("all clear", "forged", "\x1b"):
+            self.assertNotIn(leak, text)
+
     def test_a_baseline_that_was_not_run_is_not_compared(self):
         barry, _ = self.build([result("base", "2030-03-01T12:00:00Z", 1, findings=["not-run"], ran=1),
                                result("now", "2030-03-09T00:00:00Z", 3)])

@@ -237,7 +237,8 @@ def deployments(agent, signals, entries, start, end):
                   deployment=plain((s.get("correlation") or {}).get("deployment")))
              for s in signals if s["name"] == DEPLOYED and (s.get("correlation") or {}).get("agent") == agent
              and start <= when(s["observedAt"]) <= end]
-    found += [dict(audit_ref(e), at=e.get("at"), rollback=e.get("record"), version=e["agent"].get("version"))
+    found += [dict(audit_ref(e), at=e.get("at"), rollback=plain(e.get("record")),
+                   version=e["agent"]["version"] if count(e["agent"].get("version")) else None)
               for e in entries if e.get("kind") == "rollback" and isinstance(e.get("agent"), dict)
               and e["agent"].get("passport") == agent and "runId" not in e
               and when(e.get("at")) is not None and start <= when(e["at"]) <= end]
@@ -418,7 +419,7 @@ def gaps(c):
     if c["evaluations"]["unreadableLines"]:
         lines.append(f"coverage  {c['evaluations']['unreadableLines']} results lines can't be read")
     if isinstance(c.get("audit"), dict) and c["audit"]["unverified"]:
-        lines.append(f"coverage  {c['audit']['unverified']} audit entries not read: {c['audit']['problems'][0]}")
+        lines.append(f"coverage  {c['audit']['unverified']} audit entries not read: their chain doesn't verify")
     return lines
 
 
