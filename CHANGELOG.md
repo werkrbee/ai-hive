@@ -1,5 +1,19 @@
 # Changelog
 
+## [0.18.0](https://github.com/werkrbee/ai-hive/compare/v0.17.0...v0.18.0) (2026-12-02)
+
+
+### Features
+
+* **agents-hive:** propose eval cases from review decisions ([#400](https://github.com/werkrbee/ai-hive/issues/400)) ([bad1ae2](https://github.com/werkrbee/ai-hive/commit/bad1ae2319b169c1ee8237cfc56d12c01ee2b912)), closes [#146](https://github.com/werkrbee/ai-hive/issues/146) [#140](https://github.com/werkrbee/ai-hive/issues/140)
+* **knowledge-hive, agents-hive:** keep an agent's lessons when its model changes ([#402](https://github.com/werkrbee/ai-hive/issues/402)) ([a460070](https://github.com/werkrbee/ai-hive/commit/a46007043db7d20e78400c1ebc7f65a7c6e588fb))
+* **workflows-hive:** steer a paused run with direction ([#398](https://github.com/werkrbee/ai-hive/issues/398)) ([788c453](https://github.com/werkrbee/ai-hive/commit/788c4535d0cc70972f388b501c90bd1239c85e1d)), closes [#145](https://github.com/werkrbee/ai-hive/issues/145) [#140](https://github.com/werkrbee/ai-hive/issues/140)
+
+
+### Bug fixes
+
+* **agents-hive, workflows-hive:** address review notes on steering and proposed cases ([#401](https://github.com/werkrbee/ai-hive/issues/401)) ([262b2ca](https://github.com/werkrbee/ai-hive/commit/262b2ca1b43aaa5dd505d19900bf8f291c797b0d))
+
 ## [0.17.0](https://github.com/werkrbee/ai-hive/compare/v0.16.0...v0.17.0) (2026-12-01)
 
 
