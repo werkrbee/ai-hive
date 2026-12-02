@@ -14,6 +14,7 @@ import shutil
 import tempfile
 import unittest
 from pathlib import Path
+from unittest import mock
 
 HIVE = Path(__file__).resolve().parent.parent
 REPO_ROOT = HIVE.parent.parent
@@ -93,6 +94,19 @@ class Proposals(unittest.TestCase):
         [proposal] = self.propose()["proposals"]
         self.assertEqual(proposal["overturned"], "block")
 
+    def test_the_same_judgment_twice_is_proposed_once(self):
+        _, first = self.paused()
+        self.e.answer_item(first, "denied", reason="no")
+        _, again = self.paused()
+        self.e.answer_item(again, "denied", reason="still no")
+        _, approved = self.paused()
+        self.e.answer_item(approved, "approved")
+        out = self.propose()
+        [skipped] = out["skipped"]
+        kept = ({first, again} - {skipped["item"]}).pop()
+        self.assertEqual(skipped, {"item": ({first, again} - {kept}).pop(), "why": f"the same proposal as {kept}"})
+        self.assertEqual({p["item"] for p in out["proposals"]}, {kept, approved}, "a conflicting verdict is kept")
+
     def test_a_confirmed_drift_proposes_marking_its_missed_cases_critical(self):
         confirmed = self.drift([MISSABLE, CRITICAL])
         self.e.answer_item(confirmed, "denied", reason="The new model lets this through.")
@@ -154,17 +168,21 @@ class Proposals(unittest.TestCase):
         with self.assertRaisesRegex(pc.ProposeError, "isn't a list of governance-review cases"):
             pc.propose("barry", self.queue)
 
-    def test_a_case_added_to_the_suite_changes_the_pins_so_it_needs_a_new_baseline(self):
+    def test_a_case_added_to_the_suite_holds_promotion_until_its_pins_and_baseline_are_updated(self):
         _, pid = self.paused()
         self.e.answer_item(pid, "denied", reason="no")
         [proposal] = self.propose()["proposals"]
-        suite = json.loads((REPO_ROOT / PATRICIA["eval"]["suite"]).read_text())
+        rel = PATRICIA["eval"]["suite"]
+        suite = json.loads((REPO_ROOT / rel).read_text())
         suite["cases"].append(proposal["case"])
         grown = self.tmp / "cases.json"
         grown.write_text(json.dumps(suite, indent=2))
-        self.assertNotEqual(pc.vp.file_sha256(grown), PATRICIA["pins"]["suite"]["sha256"])
-        self.assertEqual(len(pc.vp.suite_cases(suite)), PATRICIA["eval"]["baseline"]["of"] + 1)
-
+        self.assertEqual(te.promotion("patricia", self.e), [], "promotable before the case is added")
+        real = te.vp.repo_file
+        with mock.patch.object(te.vp, "repo_file", lambda r: grown if r == rel else real(r)):
+            held = te.promotion("patricia", self.e)
+        self.assertEqual(len(held), 1)
+        self.assertIn(f"pins.suite {rel} doesn't match its pin", held[0])
 
 if __name__ == "__main__":
     unittest.main()

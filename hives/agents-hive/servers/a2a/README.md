@@ -357,21 +357,22 @@ message on the same task carrying one data part:
 ```
 
 `by` is an opaque ID for the person who decided, never a name or an email. A denial
-carries `"decision": "deny"` and a `reason`, and fails the run. Either can carry
-`direction`, text of up to 4,000 characters saying what to do instead or next, which
-steers the run: the model gets it on its next turn with the call's result, and a denial
-with direction declines the call, which never runs, and the run carries on rather than
-failing. Direction is untrusted input to the model like any other, and it approves
+carries `"decision": "deny"` and a `reason`; a denial without direction fails the run.
+Either can carry `direction`, text of up to 4,000 characters saying what to do instead or
+next, which steers the run: the model gets it on its next turn with the call's result, and
+a denial with direction declines the call, which never runs, and the run carries on rather
+than failing. Direction is untrusted input to the model like any other, and it approves
 nothing: each call the model makes next is decided by the policy, and a gated one pauses
-the task again. The audit log keeps its digest, and the run record its text. An answer whose `id` isn't
-the pending one is refused (`InvalidParamsError`, with the pending `id` in its details),
-as is one from another caller ("task not found"). An approval runs the recorded call,
-without asking the model again, once its facts and presented values are looked up again
-and the policy has decided it again. If anything the `id` covers changed while the task
-waited, the approval is void and the task pauses again with a new request. The engine
-records `by`, the time and `a2a` on the step. The product is responsible for asking the
-person through its own sign-in, and its client-credentials token is its attestation that
-they did.
+the task again. The audit log keeps its digest, and the run record its text. An answer
+whose `id` isn't the pending one is refused (`InvalidParamsError`, with the pending `id`
+in its details), as is one from another caller ("task not found"). An approval runs the
+recorded call, without asking the model again, once its facts and presented values are
+looked up again and the policy has decided it again. If anything the `id` covers changed
+while the task waited, the approval is void and the task pauses again with a new request;
+any direction it carried goes with it, so give it again in the answer to the new request.
+The engine records `by`, the time and `a2a` on the step. The product is responsible for
+asking the person through its own sign-in, and its client-credentials token is its
+attestation that they did.
 
 **Roles.** Starting or cancelling a task needs a token with the `Orchestration.Request` app
 role, and answering an approval needs `Orchestration.Approve`

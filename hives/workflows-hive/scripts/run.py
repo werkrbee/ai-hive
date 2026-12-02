@@ -1438,7 +1438,8 @@ class Engine:
             run["steps"][sid].update(status="declined", endedAt=now())
             run["status"] = "working"
             self.save(run)
-            self.close_item(pending["id"], "answered", record)
+            if pending.get("id"):
+                self.close_item(pending["id"], "answered", record)
             self.log(f"decline {sid} (with direction)")
             return self.execute(run)
         if decision == "denied":
