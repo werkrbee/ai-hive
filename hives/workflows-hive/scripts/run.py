@@ -383,7 +383,22 @@ def call_worker(worker, inp, key, cap):
             return job.get(timeout=cap["seconds"])
         except multiprocessing.TimeoutError:
             unit = "second" if cap["seconds"] == 1 else "seconds"
-            raise OverBudget(f"ran past its budget of {cap['seconds']} {unit}") from None
+            raise OverBudget(f"ran past its budget of {cap['seconds']:g} {unit}") from None
+
+
+def took(began):
+    """The seconds since began, a time.monotonic() reading, to the millisecond."""
+    return round(time.monotonic() - began, 3)
+
+
+def took_seconds(state):
+    """The seconds a step or turn took: as measured, else from its timestamps, as a record
+    written before steps and turns were timed has them, else none."""
+    if "seconds" in state:
+        return state["seconds"]
+    if state.get("startedAt") and state.get("endedAt"):
+        return (parse_time(state["endedAt"]) - parse_time(state["startedAt"])).total_seconds()
+    return 0
 
 
 def over_cost(cost, cap):
@@ -824,6 +839,10 @@ class Engine:
         self.save(run)
         self.log(f"run   {sid}")
         cap = step.get("budget", {})
+        left = self.seconds_left(run)
+        if left is not None and "seconds" in cap and left < cap["seconds"]:
+            cap = dict(cap, seconds=left)  # a timed step stops where its delegate's time runs out
+        began = time.monotonic()
         try:
             with marked(run["runId"]):
                 if step["worker"] == DELEGATE:
@@ -832,10 +851,13 @@ class Engine:
                     output, cost = call_worker(self.workers[step["worker"]], inp, state["idempotencyKey"], cap)
         except Exception as e:  # a failed step fails the run, with the reason recorded
             message = str(e) if isinstance(e, OverBudget) else f"{type(e).__name__}: {e}"
-            state.update(status="failed", endedAt=now())
+            state.update(status="failed", endedAt=now(), seconds=took(began))
+            if isinstance(e, OverBudget):
+                message = self.over_delegated_budget(run) or message
             self.audit(run, "budget.refused" if isinstance(e, OverBudget) else "step.failed", step=sid)
             self.log(f"fail  {sid} ({message})")
             return self.end(run, "failed", error={"step": sid, "message": message})
+        state["seconds"] = took(began)
         over = over_cost(cost, cap)
         if over:  # the cost was spent, so it is recorded and counted, but the run stops
             state.update(status="failed", cost=cost, endedAt=now())
@@ -1046,19 +1068,20 @@ class Engine:
         run["turns"][turn_id] = state
         self.save(run)
         self.log(f"turn  {turn_id}")
+        began = time.monotonic()
         try:
             with marked(run["runId"]):
                 output, cost = call(state["idempotencyKey"])
         except Exception as e:
             message = f"{type(e).__name__}: {e}"
-            state.update(status="failed", endedAt=now())
+            state.update(status="failed", endedAt=now(), seconds=took(began))
             self.audit(run, "turn.failed", turn=turn_id)
             if self.cancel_requested(run):
                 raise Stopped(run, f"run {run['runId']} is cancelled") from e
             self.end(run, "failed", error={"step": None, "turn": turn_id, "message": message})
             self.log(f"fail  turn {turn_id} ({message})")
             raise Stopped(run, message) from e
-        state.update(status="completed", output=output, cost=cost, endedAt=now())
+        state.update(status="completed", output=output, cost=cost, endedAt=now(), seconds=took(began))
         add_cost(run["cost"], cost)
         self.audit(run, "turn.completed", turn=turn_id)
         over = self.over_delegated_budget(run)
@@ -1194,22 +1217,35 @@ class Engine:
         total["usd"] = round(total["usd"], 6)
         return total
 
+    def worked(self, run):
+        """The seconds run has worked: the time its steps and turns took, and the time each
+        delegate it started has worked, counted down the tree. Waiting on a person or on its
+        delegator isn't work."""
+        total = sum(took_seconds(s) for part in ("steps", "turns") for s in (run.get(part) or {}).values())
+        total += sum(self.worked(self.load(child_id)) for child_id in run.get("delegations", []))
+        return round(total, 3)
+
+    def seconds_left(self, run):
+        """What a delegate's run has left of the seconds it was delegated, or None."""
+        limit = (run.get("budget") or {}).get("seconds")
+        return None if limit is None else max(limit - self.worked(run), 0)
+
     def carve(self, run, passport):
         """The budget for a delegate under passport: each figure of its passport's, cut to
-        what run has left of its own. Time isn't spent from a pool, so seconds is the lower
-        of the two. Raises OverBudget when nothing is left."""
+        what run has left of its own. Time a delegate works is the delegator's time too, so
+        its seconds is what the delegator has left, and a delegate's delegate is held to
+        the lowest limit down the chain. Raises OverBudget when nothing is left."""
         limit = self.budget_of(run) or {}
-        spent = self.spent(run)
-        left = {k: limit[k] - spent[k] for k in ("usd", "tokens") if k in limit}
+        spent = dict(self.spent(run), seconds=self.worked(run))
+        left = {k: limit[k] - spent[k] for k in ("usd", "tokens", "seconds") if k in limit}
         empty = [k for k, v in left.items() if v <= 0]
         if empty:
             raise OverBudget(f"nothing is left of run {run['runId']}'s {' or '.join(empty)} to delegate")
         budget = {}
         for k in ("usd", "tokens", "seconds"):
-            figures = [x for x in (passport["budget"].get(k), limit.get(k) if k == "seconds" else left.get(k))
-                       if x is not None]
+            figures = [x for x in (passport["budget"].get(k), left.get(k)) if x is not None]
             if figures:
-                budget[k] = round(min(figures), 6) if k == "usd" else min(figures)
+                budget[k] = min(figures) if k == "tokens" else round(min(figures), 6 if k == "usd" else 3)
         return budget
 
     def over_delegated_budget(self, run):
@@ -1217,6 +1253,9 @@ class Engine:
         if not run.get("budget"):
             return None
         over = over_cost(self.spent(run), run["budget"])
+        limit = run["budget"].get("seconds")
+        if not over and limit is not None and self.worked(run) > limit:
+            over = f"worked {self.worked(run):g} seconds, over its budget of {limit:g}"
         return f"{over} (the budget it was delegated)" if over else None
 
     # The review queue

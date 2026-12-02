@@ -9,8 +9,10 @@ import subprocess
 import sys
 import tempfile
 import textwrap
+import time
 import unittest
 from pathlib import Path
+from unittest import mock
 
 SCRIPTS = Path(__file__).resolve().parent.parent / "scripts"
 sys.path.insert(0, str(SCRIPTS))
@@ -637,6 +639,88 @@ class Delegation(Base):
         refused = [x for x in entries(self) if x["kind"] == "budget.refused"]
         self.assertEqual((refused[-1]["runId"], refused[-1]["turn"]), (child["runId"], "look"))
         self.assertEqual(e.load(child["runId"])["status"], "failed")
+
+    def slow(self, seconds, reply="done"):
+        """A stub model turn that takes seconds, on the clock the engine times turns by."""
+        def call(key):
+            self.clock += seconds
+            return reply, {"usd": 0.0, "tokens": 0}
+        return call
+
+    def timed(self):
+        """Time turns on self.clock, which only a slow turn moves."""
+        self.clock = 1000.0
+        patch = mock.patch.object(engine.time, "monotonic", lambda: self.clock)
+        patch.start()
+        self.addCleanup(patch.stop)
+
+    def test_a_delegate_stops_at_the_seconds_it_was_delegated(self):
+        self.timed()
+        e = self.engine
+        child = e.delegate(e.open("loop", passport="barry"), "map", "explore", [])
+        self.assertEqual(child["budget"]["seconds"], 600)
+        e.turn(child, "look", self.slow(400))
+        with self.assertRaisesRegex(engine.Stopped, r"worked 650 seconds, over its budget of 600 "
+                                                    r"\(the budget it was delegated\)"):
+            e.turn(child, "again", self.slow(250))
+        refused = [x for x in entries(self) if x["kind"] == "budget.refused"]
+        self.assertEqual((refused[-1]["runId"], refused[-1]["turn"]), (child["runId"], "again"))
+        child = e.load(child["runId"])
+        self.assertEqual((child["status"], child["error"]["turn"]), ("failed", "again"))
+
+    def test_a_delegates_slow_step_is_stopped_where_its_seconds_run_out(self):
+        e = self.passports(budget={"usd": 5, "tokens": 2000000, "seconds": 1})
+        child = e.delegate(e.open("loop", passport="barry"), "map", "explore", [])
+        self.assertEqual(child["budget"]["seconds"], 1)
+        e.append(child, {"id": "slow", "worker": "wait", "input": {"seconds": 30}, "budget": {"seconds": 30},
+                         "actions": [{"action": "fs.read"}]})
+        started = time.monotonic()
+        child = e.execute(child)
+        self.assertLess(time.monotonic() - started, 20, "the step was stopped, not waited out")
+        self.assertEqual((child["status"], child["error"]["step"]), ("failed", "slow"))
+        self.assertIn("(the budget it was delegated)", child["error"]["message"])
+        refused = [x for x in entries(self) if x["kind"] == "budget.refused"]
+        self.assertEqual((refused[-1]["runId"], refused[-1]["step"]), (child["runId"], "slow"))
+
+    def test_a_delegate_that_finishes_inside_its_seconds_completes_and_its_time_is_its_delegators(self):
+        self.timed()
+        e = self.passports(budget={"usd": 5, "tokens": 2000000, "seconds": 900})
+        run = e.open("loop", passport="barry")
+        e.turn(run, "plan", self.slow(100))
+        first = e.delegate(run, "map", "explore", [])
+        self.assertEqual(first["budget"]["seconds"], 600, "the lower of its passport's and what is left")
+        e.turn(first, "look", self.slow(500))
+        self.assertEqual(e.finish(first, "found it")["status"], "completed")
+        run = e.load(run["runId"])
+        self.assertEqual(e.worked(run), 600)
+        second = e.delegate(run, "review", "code-review", [])
+        self.assertEqual(second["budget"]["seconds"], 300, "what Barry has left after the first delegate's time")
+        e.turn(second, "read", self.slow(300))
+        with self.assertRaisesRegex(engine.Stopped, "nothing is left of run .*'s seconds to delegate"):
+            e.delegate(e.load(run["runId"]), "audit", "security-review", [])
+
+    def test_a_delegates_delegate_is_held_to_the_lowest_limit_down_the_chain(self):
+        self.timed()
+        e = self.passports(budget={"usd": 5, "tokens": 2000000, "seconds": 300})
+        path = e.passports_dir / "explore" / "passport.json"  # here explore may delegate to code-review
+        explore = json.loads(path.read_text())
+        explore["delegates"] = ["code-review"]
+        explore["permissions"]["never"].remove("agent.delegate")
+        explore["permissions"]["granted"].append("agent.delegate")
+        path.write_text(json.dumps(explore))
+        check = engine.validate_passports.check  # which its contract doesn't allow, so skip only its check
+        patch = mock.patch.object(engine.validate_passports, "check", lambda p: [] if Path(p) == path else check(p))
+        patch.start()
+        self.addCleanup(patch.stop)
+        run = e.open("loop", passport="barry")
+        child = e.delegate(run, "map", "explore", [])
+        self.assertEqual(child["budget"]["seconds"], 300, "Barry's limit, below explore's 600")
+        e.turn(child, "look", self.slow(100))
+        grandchild = e.delegate(child, "review", "code-review", [])
+        self.assertEqual(grandchild["budget"]["seconds"], 200, "what explore has left of Barry's 300")
+        with self.assertRaisesRegex(engine.Stopped, "over its budget of 200"):
+            e.turn(grandchild, "read", self.slow(250))
+        self.assertEqual(e.worked(e.load(run["runId"])), 350, "Barry's time counts both delegates' work")
 
 
 class Actors(Base):

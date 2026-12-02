@@ -393,15 +393,22 @@ and a delegation with nothing left to carve fails its delegator's run. The audit
 item passed, not the items, which stay in the run records. Calling `delegate` again with
 the same step returns the same run.
 
+A delegate's `seconds` is working time: how long its steps and turns took, and how long
+each of its own delegates has worked. Time a run waits on a person, or on its delegator
+between calls, isn't counted. A delegate's work is its delegator's time too, so its
+`seconds` is the lower of its passport's limit and what the delegator has left, which
+holds a delegate's delegate to the lowest limit down the chain. A step with its own
+`seconds` is stopped where the delegate's time runs out. Any other step, and every model
+turn, is checked when it returns, and one that took the delegate past its `seconds` fails
+the run with `budget.refused`, naming that step or turn. A model turn can't be stopped
+part way, so the loop's own model call should keep within the time the delegate has left.
+
 A delegate's run is the delegator's to drive, and cancelling the delegator doesn't cancel
 it. A delegation counts as an effect for a rollback, so a run can't be rolled back past
-one. A delegate's `seconds` isn't drawn from a pool the delegator shares: it is the lower
-of the two passports' limits, and it is recorded in the delegate's budget but not yet
-enforced, so only each step's own `seconds` stops a slow delegate. The grant binds only a
-delegate: a run started under a passport is held to that passport's `never` and nothing
-more, so an action outside its `granted` and `approval` is still decided by the policy
-alone. And `context.whole` is the caller's word: the engine can't tell when a list of
-items amounts to the whole conversation.
+one. The grant binds only a delegate: a run started under a passport is held to that
+passport's `never` and nothing more, so an action outside its `granted` and `approval` is
+still decided by the policy alone. And `context.whole` is the caller's word: the engine
+can't tell when a list of items amounts to the whole conversation.
 
 ## License
 

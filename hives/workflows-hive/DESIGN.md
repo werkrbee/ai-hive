@@ -296,8 +296,20 @@ it run. `budget` is the delegate's passport's budget cut to what the delegator h
 its budget less its cost, the budget each open delegate holds and what each ended one
 spent, counted down the tree. The delegator's record lists its delegates' runs under
 `delegations`. A delegate's run that spends past its `budget`'s `usd` or `tokens` fails
-with `budget.refused`. Its `seconds` is the lower of the two passports' limits, recorded
-but not yet enforced.
+with `budget.refused`.
+
+Its `seconds` is working time, not time on the clock. Each step and turn records the
+`seconds` it took, measured on a monotonic clock, and a run has worked the sum of those
+and of what each of its delegates has worked, counted down the tree. Waiting in
+`input_required` for a person, or between calls for its delegator, isn't work. A record
+written before steps and turns were timed counts each one from its timestamps. Because a
+delegate's work is its delegator's time too, `budget.seconds` is the lower of the
+delegate's passport's limit and what the delegator has left, so a delegate's delegate is
+held to the lowest limit down the chain, and a delegation with no time left fails its
+delegator's run. A step with its own `seconds` cap runs to whichever of that cap and the
+delegate's time left is lower. Any other step, and every turn, is checked when it returns:
+one that took the run past its `seconds` fails it with `budget.refused`, naming that step
+or turn. The A2A server's orchestrator counts a hosted run's working time the same way.
 
 A person answering an open run's approval can steer it. The answer carries `direction`,
 text of up to 4,000 characters saying what to do next or instead, kept on the step's
