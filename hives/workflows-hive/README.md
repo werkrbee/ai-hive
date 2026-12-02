@@ -401,7 +401,10 @@ holds a delegate's delegate to the lowest limit down the chain. A step with its 
 `seconds` is stopped where the delegate's time runs out. Any other step, and every model
 turn, is checked when it returns, and one that took the delegate past its `seconds` fails
 the run with `budget.refused`, naming that step or turn. A model turn can't be stopped
-part way, so the loop's own model call should keep within the time the delegate has left.
+part way, so the loop's own model call should keep within the time the delegate has left,
+which `Engine.seconds_left(run)` returns. Two delegates open at once aren't reserved time,
+and time the engine didn't record, such as a step whose process died, isn't counted
+(DESIGN.md).
 
 A delegate's run is the delegator's to drive, and cancelling the delegator doesn't cancel
 it. A delegation counts as an effect for a rollback, so a run can't be rolled back past

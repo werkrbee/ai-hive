@@ -309,7 +309,15 @@ held to the lowest limit down the chain, and a delegation with no time left fail
 delegator's run. A step with its own `seconds` cap runs to whichever of that cap and the
 delegate's time left is lower. Any other step, and every turn, is checked when it returns:
 one that took the run past its `seconds` fails it with `budget.refused`, naming that step
-or turn. The A2A server's orchestrator counts a hosted run's working time the same way.
+or turn. The A2A server's orchestrator counts a hosted run's working time on the same
+principle, from its steps' and turns' timestamps, without delegates.
+
+Two limits remain. Time isn't held in reserve the way `usd` and `tokens` are, so two
+delegates open at once can each be given all the time their delegator has left. Each is
+still held to its own `seconds`, and the delegator, if it is a delegate itself, is held to
+its own at its next step or turn. And the engine counts only time it recorded: a step or
+turn whose process died part way counts nothing and is run again, and an attempt a
+rollback replaced drops out. Both count less work than was done, never more.
 
 A person answering an open run's approval can steer it. The answer carries `direction`,
 text of up to 4,000 characters saying what to do next or instead, kept on the step's

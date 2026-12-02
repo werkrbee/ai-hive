@@ -650,7 +650,7 @@ class Delegation(Base):
     def timed(self):
         """Time turns on self.clock, which only a slow turn moves."""
         self.clock = 1000.0
-        patch = mock.patch.object(engine.time, "monotonic", lambda: self.clock)
+        patch = mock.patch.object(engine, "monotonic", lambda: self.clock)
         patch.start()
         self.addCleanup(patch.stop)
 
@@ -698,6 +698,20 @@ class Delegation(Base):
         e.turn(second, "read", self.slow(300))
         with self.assertRaisesRegex(engine.Stopped, "nothing is left of run .*'s seconds to delegate"):
             e.delegate(e.load(run["runId"]), "audit", "security-review", [])
+
+    def test_a_record_written_before_steps_were_timed_counts_from_its_timestamps(self):
+        e = self.engine
+        child = e.delegate(e.open("loop", passport="barry"), "map", "explore", [])
+        child["turns"]["old"] = {"status": "completed", "output": "x", "cost": {"usd": 0.0, "tokens": 0},
+                                 "startedAt": "2030-01-15T10:00:00Z", "endedAt": "2030-01-15T10:07:30Z"}
+        child["turns"]["died"] = {"status": "working", "output": None, "cost": {"usd": 0.0, "tokens": 0},
+                                  "startedAt": "2030-01-15T10:08:00Z", "endedAt": None}
+        self.assertEqual(e.worked(child), 450, "a turn that died part way counts nothing")
+        self.assertEqual(e.seconds_left(child), 150)
+
+    def test_seconds_read_whole_or_to_the_millisecond(self):
+        self.assertEqual([engine.seconds(x) for x in (600, 650.0, 1234567, 0.25, 12.3456, 0.0004)],
+                         ["600", "650", "1234567", "0.25", "12.346", "0"])
 
     def test_a_delegates_delegate_is_held_to_the_lowest_limit_down_the_chain(self):
         self.timed()

@@ -383,12 +383,22 @@ def call_worker(worker, inp, key, cap):
             return job.get(timeout=cap["seconds"])
         except multiprocessing.TimeoutError:
             unit = "second" if cap["seconds"] == 1 else "seconds"
-            raise OverBudget(f"ran past its budget of {cap['seconds']:g} {unit}") from None
+            raise OverBudget(f"ran past its budget of {seconds(cap['seconds'])} {unit}") from None
+
+
+def monotonic():
+    """The clock steps and turns are timed by, in seconds; tests can replace it."""
+    return time.monotonic()
 
 
 def took(began):
-    """The seconds since began, a time.monotonic() reading, to the millisecond."""
-    return round(time.monotonic() - began, 3)
+    """The seconds since began, a monotonic() reading, to the millisecond."""
+    return round(monotonic() - began, 3)
+
+
+def seconds(figure):
+    """A figure of seconds as text: whole if it is whole, else to the millisecond."""
+    return f"{figure:.0f}" if figure == int(figure) else f"{figure:.3f}".rstrip("0").rstrip(".")
 
 
 def took_seconds(state):
@@ -840,9 +850,10 @@ class Engine:
         self.log(f"run   {sid}")
         cap = step.get("budget", {})
         left = self.seconds_left(run)
-        if left is not None and "seconds" in cap and left < cap["seconds"]:
+        delegated = left is not None and "seconds" in cap and left < cap["seconds"]
+        if delegated:
             cap = dict(cap, seconds=left)  # a timed step stops where its delegate's time runs out
-        began = time.monotonic()
+        began = monotonic()
         try:
             with marked(run["runId"]):
                 if step["worker"] == DELEGATE:
@@ -852,8 +863,9 @@ class Engine:
         except Exception as e:  # a failed step fails the run, with the reason recorded
             message = str(e) if isinstance(e, OverBudget) else f"{type(e).__name__}: {e}"
             state.update(status="failed", endedAt=now(), seconds=took(began))
-            if isinstance(e, OverBudget):
-                message = self.over_delegated_budget(run) or message
+            if isinstance(e, OverBudget) and delegated:
+                message = (self.over_delegated_budget(run)
+                           or f"ran past the {seconds(left)} seconds it had left (the budget it was delegated)")
             self.audit(run, "budget.refused" if isinstance(e, OverBudget) else "step.failed", step=sid)
             self.log(f"fail  {sid} ({message})")
             return self.end(run, "failed", error={"step": sid, "message": message})
@@ -1068,7 +1080,7 @@ class Engine:
         run["turns"][turn_id] = state
         self.save(run)
         self.log(f"turn  {turn_id}")
-        began = time.monotonic()
+        began = monotonic()
         try:
             with marked(run["runId"]):
                 output, cost = call(state["idempotencyKey"])
@@ -1255,7 +1267,7 @@ class Engine:
         over = over_cost(self.spent(run), run["budget"])
         limit = run["budget"].get("seconds")
         if not over and limit is not None and self.worked(run) > limit:
-            over = f"worked {self.worked(run):g} seconds, over its budget of {limit:g}"
+            over = f"worked {seconds(self.worked(run))} seconds, over its budget of {seconds(limit)}"
         return f"{over} (the budget it was delegated)" if over else None
 
     # The review queue
