@@ -80,12 +80,12 @@ is granted, and each budget figure is at most the contract's. `never` writes out
 agent may not do even with a human's approval; Patricia's lists every action but
 `fs.read`, as do the four fleet personas'. `delegates` names the passports it may hand
 work to: Barry's lists Patricia and the fleet, so each can be his delegate, and the others
-list none. `pins` holds the model, each prompt file, the policy file and the eval suite,
-with their SHA-256 digests, so a change to the Charter, a skill, the policy or a case
-fails CI until the passports that run on it are updated and their `version` bumped. `eval`
-names the agent's suite, its baseline (the cases met and the `results.jsonl` entry that
-records the run) and its threshold, and only an agent with a model pin can have one, since
-a baseline belongs to a model.
+list none. `pins` holds the model, each prompt file, the policy file, the eval suite and
+any lessons (below), with their SHA-256 digests, so a change to the Charter, a skill, the
+policy or a case fails CI until the passports that run on it are updated and their
+`version` bumped. `eval` names the agent's suite, its baseline (the cases met and the
+`results.jsonl` entry that records the run) and its threshold, and only an agent with a
+model pin can have one, since a baseline belongs to a model.
 
 The schema is [`schema/passport.schema.json`](schema/passport.schema.json).
 `scripts/validate_passports.py` checks every passport against it and against its contract,
@@ -212,6 +212,32 @@ digest, which the passport pins, so the change also updates `pins.suite` and rec
 baseline on the grown suite, like any change to the agent; until then, `deploy.sh`
 refuses to promote it. Only governance-review suites take proposals for now: Barry's
 orchestration goals describe whole runs, which a review item doesn't hold.
+
+### Lessons that outlive the model
+
+A case tests what an agent should do; a lesson tells it. A lesson is a knowledge-hive
+memory entry in plain text ([format](../knowledge-hive/DESIGN.md#agent-lessons)), kept
+in `lessons/<persona>/<slug>.md`, whose `source` is the review item it came from, as
+`review item sha256:…`. It enters through the same reviewed change as the case proposed
+from that item, and the passport pins it in `pins.lessons` with its digest and the cases
+that test it:
+
+```json
+"lessons": [
+  { "path": "hives/agents-hive/lessons/patricia/no-group-blast-without-organizer.md",
+    "sha256": "…", "cases": ["review-3f2a9c1b7d4e"] }
+]
+```
+
+The deployed config and the eval's runners load lessons after the prompt files, and
+`trust_eval.py` refuses to evaluate a configuration that doesn't. `validate_passports.py`
+checks that each lesson matches its pin, is a valid memory entry from a review item with
+no secret or personal data in it, and names cases in the suite, and that the baseline
+met every one of them. Pinning a lesson changes the pins, so the agent needs a new
+baseline before `deploy.sh` promotes it. A model swap changes them too, so the new model
+must earn a baseline with the same lessons and cases, and one that misses a case a lesson
+names is refused. No agent has a lesson yet: the first comes with a reviewed change and a
+new baseline, which is a paid eval run.
 
 ## Every agent in one view
 
@@ -400,6 +426,7 @@ agents-hive/
 │   ├── barry/passport.json
 │   ├── patricia/passport.json
 │   └── explore/  code-review/  security-review/  charter-review/
+├── lessons/                      # WHAT each has learned — plain-text lessons its passport pins
 ├── design/
 │   └── hosted-barry.md           # design note: hosting Barry over A2A
 ├── registrations/                # WHAT a caller's tools do — tool-to-action maps for hosted Barry
@@ -414,7 +441,7 @@ agents-hive/
 │   ├── execution-contract.schema.json
 │   ├── passport.schema.json
 │   └── registration.schema.json
-├── tests/                        # passport, card-link, trust eval, roster, rollback and registration tests
+├── tests/                        # passport, lesson, card-link, trust eval, roster, rollback and registration tests
 ├── adapters/                     # WHERE they run — harness taxonomy & overrides
 │   ├── claude-code/  cursor/  codex/  gemini-cli/  goose/  opencode/
 │   ├── devin-desktop/  kiro/  cline/

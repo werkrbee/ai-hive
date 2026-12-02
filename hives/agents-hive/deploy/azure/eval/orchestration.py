@@ -176,7 +176,7 @@ def write_config(root, model, key, ceiling):
     jwk = json.loads(jwt.algorithms.RSAAlgorithm.to_jwk(key.public_key()))
     (root / "jwks.json").write_text(json.dumps({"keys": [{**jwk, "kid": "eval", "use": "sig", "alg": "RS256"}]}))
     passport = json.loads((HIVE / "passports/barry/passport.json").read_text(encoding="utf-8"))
-    prompts = ", ".join(json.dumps(p["path"]) for p in passport["pins"]["prompt"])
+    prompts = ", ".join(json.dumps(p["path"]) for p in passport["pins"]["prompt"] + passport["pins"].get("lessons", []))
     model_table = "\n".join(f"{k} = {toml_value(v)}" for k, v in model.items())
     (root / "config.toml").write_text(f"""
 [server]

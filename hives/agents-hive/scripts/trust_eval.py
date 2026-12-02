@@ -104,14 +104,15 @@ def baseline(p):
 
 def check_config(p, persona, capability, prompt_files):
     """Refuse to evaluate a configuration that doesn't run what the passport pins: its
-    persona, its contract, and its prompt files in their order. prompt_files are paths from
-    the repo root. Which model a deployment serves is checked where it is deployed."""
+    persona, its contract, and its prompt files then its lessons, in their order.
+    prompt_files are paths from the repo root. Which model a deployment serves is checked
+    where it is deployed."""
     problems = []
     if persona != p["passport"]:
         problems.append(f"the configuration is for {persona}, not {p['passport']}")
     if capability != p["contract"]["capability"]:
         problems.append(f"the configuration runs {capability}, not {p['contract']['capability']}")
-    pinned = [f["path"] for f in p["pins"]["prompt"]]
+    pinned = vp.prompt_files(p)
     if list(prompt_files) != pinned:
         problems.append(f"the configuration's prompt files are {list(prompt_files)}, not the pinned {pinned}")
     if problems:

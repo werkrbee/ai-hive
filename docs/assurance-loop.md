@@ -85,11 +85,12 @@ or pins a prompt file whose digest doesn't match the file.
 
 **What it runs.** `pins` holds the versions the agent runs on: the model by its catalog
 publisher, name and version, each prompt file with its digest, the policy's digest and,
-for an agent with an eval, its suite's digest. The contract and policy versions are
-already in `contract` and `policy`. A change to any pin is a new passport version. An
-agent run inside a harness, rather than deployed by werkrbee, has no `model` pin, because
-the harness picks the model. It is still held to its permissions, policy and prompt files,
-but it can't claim an eval baseline, since a baseline belongs to a model.
+for an agent with an eval, its suite's digest and any lessons it has learned, each with
+its digest and the cases that test it. The contract and policy versions are already in
+`contract` and `policy`. A change to any pin is a new passport version. An agent run
+inside a harness, rather than deployed by werkrbee, has no `model` pin, because the
+harness picks the model. It is still held to its permissions, policy and prompt files, but
+it can't claim an eval baseline, since a baseline belongs to a model.
 
 **Its baseline.** `eval` names the agent's suite, the baseline its pins earned and the
 result in `results.jsonl` that records it, and the threshold used to detect drift (see trust
