@@ -105,6 +105,27 @@
             }
           }
         },
+        "lessons": {
+          "description": "The agent's lessons: knowledge-hive memory entries in plain text, each from a review item and named by its source, loaded after the prompt files. Each pins its SHA-256 (CRLF line endings read as LF) and the eval cases that test it, so its baseline must meet them. Needs an eval.",
+          "type": "array",
+          "minItems": 1,
+          "items": {
+            "type": "object",
+            "required": ["path", "sha256", "cases"],
+            "additionalProperties": false,
+            "properties": {
+              "path": { "description": "hives/agents-hive/lessons/<passport>/<slug>.md, which the image copies.", "type": "string", "pattern": "^hives/agents-hive/lessons/[a-z0-9]+(-[a-z0-9]+)*/[a-z0-9]+(-[a-z0-9]+)*\\.md$" },
+              "sha256": { "$ref": "#/$defs/sha256" },
+              "cases": {
+                "description": "The ids of the eval cases that test the lesson, among them the one from the item it came from.",
+                "type": "array",
+                "minItems": 1,
+                "uniqueItems": true,
+                "items": { "type": "string", "minLength": 1 }
+              }
+            }
+          }
+        },
         "policy": {
           "description": "The SHA-256 of the approval policy file named in policy.ruleset (CRLF line endings read as LF).",
           "type": "object",

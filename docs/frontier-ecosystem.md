@@ -33,8 +33,9 @@ the letter's central test, and ai-hive doesn't meet it yet.
 
 Answered review items and confirmed drift now become proposed eval cases, which a person
 adds to a suite through a reviewed change and a new baseline; agents-hive's
-`scripts/propose_cases.py` writes them (#146). An agent's lessons become plain-text memory
-pinned in its passport, and a model swap must pass the eval with them (#147).
+`scripts/propose_cases.py` writes them (#146). An agent's lessons are plain-text memory
+entries pinned in its passport, each with the cases it came from, and a model swap must
+earn a baseline that meets them (#147).
 
 ## Attacks on the agent
 

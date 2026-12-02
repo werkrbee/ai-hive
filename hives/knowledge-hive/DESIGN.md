@@ -154,6 +154,32 @@ fact is about, where these (decision, constraint, preference, reference) classif
 of fact it is, so converting a type takes a person's judgment. Engram's retrieval and usage
 tracking fields have no counterpart here, because a product's state file doesn't need them.
 
+## Agent lessons
+
+An agent's expertise should outlive its model. A lesson is what an agent learned from a
+person's judgment, kept so that the next model it runs on starts with it. Each is a
+memory entry in the format above, plain text with no model-specific syntax, so any model
+can read it and any person can review it. Lessons live with the agent rather than with a
+product: agents-hive keeps them in `lessons/<persona>/<slug>.md`, and the agent's passport
+pins each one in `pins.lessons`, with its SHA-256 like a prompt file, and the eval cases
+that test it.
+
+A lesson comes from a review item: a person's answer to an agent's approval, or a drift
+they confirmed. Its `source` is that item, as `review item sha256:…`, and it enters through
+a reviewed change, as a proposed eval case does (agents-hive's `scripts/propose_cases.py`
+proposes the case; the lesson is written beside it). The rules for any memory entry hold:
+a decision or constraint says why and how to apply it, and a lesson holds no secret and
+no personal data, since it is read into the agent's prompt and kept in the repo.
+
+The runners load an agent's lessons after its prompt files, so the model sees them on
+every call. Pinning a lesson changes the passport's pins, so the agent needs a new
+baseline before it can be promoted, as for any change to it. That is also what keeps
+lessons through a model swap. A new model is a new pin, so it needs a baseline recorded
+against the same lessons and the same suite, and a baseline that misses any case a lesson
+names is refused. The cases a lesson came from stay in the suite, so a model that doesn't
+act on the lesson can't be promoted. A lesson removed in the same change as a model swap
+shows in the passport's diff, and the review is where that is caught.
+
 ## Results: `results.jsonl`
 
 One JSON object per line, appended when something is done and checked: a test run, a

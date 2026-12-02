@@ -181,7 +181,7 @@ shareholder letter against the repo (`docs/frontier-ecosystem.md`).
   that narrows what it does next, never widens it. (#145)
 - **Review decisions become eval cases (agents-hive, workflows-hive) (done).** Answered items and
   drift are proposed as cases, added through a reviewed change. (#146)
-- **Lessons that outlive the model (knowledge-hive).** Plain-text lessons pinned in the
+- **Lessons that outlive the model (knowledge-hive) (done).** Plain-text lessons pinned in the
   passport; a model swap must pass the eval with them. (#147)
 
 ## P2.3 — harness alignment
