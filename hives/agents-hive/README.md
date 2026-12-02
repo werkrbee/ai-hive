@@ -172,6 +172,43 @@ before it promotes a change: drift it recorded holds her as local drift does.
 `deploy/azure/assurance.sh` answers its queue (`deploy/azure/README.md`, "Weekly
 evaluation").
 
+### How a suite grows
+
+A suite grows from the judgments people make in the review queue. Each answered approval
+is a person's verdict on a gated action, and each confirmed drift says the agent really
+missed something, so both are what the suite should test next.
+[`scripts/propose_cases.py`](scripts/propose_cases.py) turns them into proposals, written
+to a file for a person to review:
+
+```bash
+python3 scripts/propose_cases.py --passport patricia --queue ~/.local/state/workflows-hive/queue \
+  --out proposals.json
+```
+
+An answered approval becomes a governance-review case: the action as its item presented
+it, the verdicts the person's answer accepts (`allow` or `allow-with-conditions` for an
+approval, `block` for a denial), why, and the item it came from. With the reviewer's
+verdicts (`--reviews`, the `reviews/` directory hosted Barry keeps beside his run records,
+holding the verdict he showed with each approval), a proposal says
+when the person overturned the reviewer, a denial that caught an `allow` or an approval
+of a `block`, and those come first. A drift a person denied, so that it holds promotion,
+proposes marking each case the agent missed as `critical`, so that one miss of it holds
+promotion from then on. A cancel, a drift a person let through, a cost or not-run flag and
+a case the suite already has make no proposal, and the file says why.
+
+A proposal holds only what its item presented and how it was answered. One that seems to
+carry a secret or personal data, by the patterns knowledge-hive refuses to commit, is
+refused and listed by its item and the kind of data, never redacted and never repeated.
+The patterns catch common shapes, not everything, so the review is the second check.
+
+The script writes nothing but the new file: never the suite, the queue or a passport. A
+proposal enters a suite only through a reviewed change, where a person edits the case,
+picks its id and decides whether it is critical. Adding a case changes the suite's
+digest, which the passport pins, so the change also updates `pins.suite` and records a new
+baseline on the grown suite, like any change to the agent; until then, `deploy.sh`
+refuses to promote it. Only governance-review suites take proposals for now: Barry's
+orchestration goals describe whole runs, which a review item doesn't hold.
+
 ## Every agent in one view
 
 [`scripts/roster.py`](scripts/roster.py) lists every passport with its owner, its version,
@@ -384,6 +421,7 @@ agents-hive/
 │   ├── validate_contracts.py     # check contracts against the schema
 │   ├── validate_passports.py     # check passports against the schema and their contracts
 │   ├── trust_eval.py             # judge drift, record evaluations, gate promotion
+│   ├── propose_cases.py          # propose eval cases from answered review items and drift
 │   ├── roster.py                 # list every agent: owner, version, pins, promotion, spend, open items
 │   ├── rollback.py               # find an earlier version's commit, record a rollback
 │   ├── registrations.py          # check caller registrations; resolve a tool call to a policy request
