@@ -16,14 +16,15 @@ A proposal holds only what its item presented and how it was answered. One that 
 what looks like a secret or personal data (knowledge-hive's check_knowledge.py patterns)
 is refused and listed by item and kind of data, never redacted and never repeated. What
 makes no proposal is listed with why: a cancel, a drift a person let through, a case
-already in the suite or already critical.
+already in the suite or already critical, or the same case or marks as another item's
+proposal, of which the one that overturned the reviewer is kept, else the oldest.
 
 A proposed case enters a suite only through a reviewed change. Adding one changes the
 suite's digest, which the passport pins, so the agent then needs its pins updated and a
 new baseline recorded, like any change to it (README, "How a suite grows").
 
-It reads the queue, the reviews and the suite, and writes only --out, which it never
-overwrites. Standard library only.
+It reads the queue, the reviews and the suite, and writes only --out, which it creates
+and never overwrites. Standard library only.
 
 Usage:
   python3 scripts/propose_cases.py --passport patricia --queue DIR [--reviews DIR] [--out PATH]
@@ -158,6 +159,7 @@ def propose(passport, queue, reviews=None):
     p, cases = suite_of(passport)
     out = {"passport": p["passport"], "version": p["version"], "suite": p["eval"]["suite"],
            "proposals": [], "refused": [], "skipped": []}
+    seen = {}  # what each kept proposal proposes, to its place in proposals
     for item in items(queue):
         if item.get("kind") == "approval":
             proposal, skipped = from_approval(item, cases, reviews)
@@ -173,8 +175,17 @@ def propose(passport, queue, reviews=None):
         found = leaks(proposal)
         if found:
             out["refused"].append({"item": item["id"], "carries": found})
-        else:
+            continue
+        same = json.dumps([proposal["case"]["proposal"], proposal["case"]["accept"]] if proposal["kind"] == "case"
+                          else proposal["cases"])
+        if same not in seen:
+            seen[same] = len(out["proposals"])
             out["proposals"].append(proposal)
+            continue
+        kept = out["proposals"][seen[same]]
+        if proposal.get("overturned") and not kept.get("overturned"):  # keep the one that overturned the reviewer
+            out["proposals"][seen[same]], kept, proposal = proposal, proposal, kept
+        out["skipped"].append({"item": proposal["item"], "why": f"the same proposal as {kept['item']}"})
     out["proposals"].sort(key=lambda x: x.get("overturned") is None)  # overturned verdicts first, else oldest
     return out
 
@@ -192,9 +203,11 @@ def main(argv=None):
         text = json.dumps(out, indent=2, ensure_ascii=False) + "\n"
         if args.out:
             path = Path(args.out)
-            if path.exists():
-                raise ProposeError(f"{path} exists; proposals go to a new file, never over one")
-            path.write_text(text, encoding="utf-8")
+            try:
+                with open(path, "x", encoding="utf-8") as f:
+                    f.write(text)
+            except FileExistsError:
+                raise ProposeError(f"{path} exists; proposals go to a new file, never over one") from None
             print(f"{len(out['proposals'])} proposed, {len(out['refused'])} refused, {len(out['skipped'])} "
                   f"skipped: {path}")
         else:

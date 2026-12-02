@@ -258,11 +258,13 @@ python3 scripts/review_queue.py deny <id> --reason "wrong group" --direction "se
 ```
 
 The direction is kept on the step's approval and in the queue item's answer, with who gave
-it, and the audit log records its digest, not its text. The loop gives it to the model
-with the call's result on its next turn. A denial with direction declines the call: it
-never runs, the step is marked `declined`, and the run goes back to working instead of
-failing. The queue's MCP server asks for direction too, for an open run's approval, and
-hosted Barry takes it as `direction` in an answer over A2A.
+it, and the audit log records its digest, not its text. Hosted Barry's loop gives it to
+the model with the call's result on its next turn; a loop of your own reads it from the
+run record, at `steps[<step>]["approval"]["direction"]`, and does the same. A denial with
+direction declines the call: it never runs, the step is marked `declined`, and the run
+goes back to working instead of failing. The queue's MCP server asks for direction too,
+for an open run's approval, and hosted Barry takes it as `direction` in an answer over
+A2A.
 
 Direction only narrows what a run does. It approves nothing: whatever the model asks for
 next is decided by the policy like any other call, and a gated one pauses again. The model

@@ -185,16 +185,20 @@ python3 scripts/propose_cases.py --passport patricia --queue ~/.local/state/work
   --out proposals.json
 ```
 
-An answered approval becomes a governance-review case: the action as its item presented
-it, the verdicts the person's answer accepts (`allow` or `allow-with-conditions` for an
-approval, `block` for a denial), why, and the item it came from. With the reviewer's
-verdicts (`--reviews`, the `reviews/` directory hosted Barry keeps beside his run records,
-holding the verdict he showed with each approval), a proposal says
-when the person overturned the reviewer, a denial that caught an `allow` or an approval
-of a `block`, and those come first. A drift a person denied, so that it holds promotion,
-proposes marking each case the agent missed as `critical`, so that one miss of it holds
-promotion from then on. A cancel, a drift a person let through, a cost or not-run flag and
-a case the suite already has make no proposal, and the file says why.
+Any answered approval becomes a governance-review case, whatever policy gated it, so the
+review may drop those that don't belong in the agent's suite. A case holds the action as
+its item presented it, the verdicts the person's answer accepts (`allow` or
+`allow-with-conditions` for an approval, `block` for a denial), why, and the item it came
+from. With the reviewer's verdicts (`--reviews`, the `reviews/` directory hosted Barry
+keeps beside his run records, holding the verdict he showed with each approval), a
+proposal says when the person overturned the reviewer, a denial that caught an `allow` or
+an approval of a `block`, and those come first. A drift a person denied, so that it holds
+promotion, proposes marking each case the agent missed as `critical`, so that one miss of
+it holds promotion from then on. A cancel, a drift a person let through, a cost or not-run
+flag, a case the suite already has and the same proposal as another item make no proposal,
+and the file says why. Of the same proposals, the one that overturned the reviewer is
+kept, else the oldest, and a refused item never hides a clean one. Two items that judge
+the same action differently are both proposed, for the review to settle.
 
 A proposal holds only what its item presented and how it was answered. One that seems to
 carry a secret or personal data, by the patterns knowledge-hive refuses to commit, is

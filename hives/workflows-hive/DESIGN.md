@@ -178,17 +178,17 @@ its gated `actions`, the mandates that gate them (`rules`) and the `values` of t
 they must present. The same pause is an item in the review queue, below, and it expires
 seven days after `createdAt`, at `expiresAt`. The answer is kept on the step as
 `approval`: `decision` (`approved` or `denied`), `by`, `at`, `via` (`cli`, `mcp` or
-`a2a`), the `id` it answered, for a denial its `reason`, and any `direction`, below. `by` is an actor ID, which
-should be opaque. A step that needs approval runs only once its `approval.decision` is
-`approved` and its `approval.id` is the approval ID the step would pause on now, so
-resuming a paused run never runs it, and an approval of anything else is void. A denied
-approval fails the run, with the denial as its error, and the step never runs. A step
-stopped by its budget fails the run, with the reason as its error; a step over its cost
-cap keeps the cost it reported. `cost` is the sum of the step costs, including those, and
-is reported with the result. `result` or `error` is filled when the run reaches a terminal
-status. `agent` is the passport the run is under, if any, as its name, version and digest;
-the run keeps it, and its `never` actions are prohibitions. `audit` is the `seq` and
-`hash` of the last audit log entry written for the run.
+`a2a`), the `id` it answered, for a denial its `reason`, and any `direction`, below. `by`
+is an actor ID, which should be opaque. A step that needs approval runs only once its
+`approval.decision` is `approved` and its `approval.id` is the approval ID the step would
+pause on now, so resuming a paused run never runs it, and an approval of anything else is
+void. A denied approval fails the run, with the denial as its error, and the step never
+runs. A step stopped by its budget fails the run, with the reason as its error; a step
+over its cost cap keeps the cost it reported. `cost` is the sum of the step costs,
+including those, and is reported with the result. `result` or `error` is filled when the
+run reaches a terminal status. `agent` is the passport the run is under, if any, as its
+name, version and digest; the run keeps it, and its `never` actions are prohibitions.
+`audit` is the `seq` and `hash` of the last audit log entry written for the run.
 
 A person rolls a completed or failed run back to an earlier completed step, with a
 reason. Nothing is deleted. `rollback` holds the rollback while it is under way: the

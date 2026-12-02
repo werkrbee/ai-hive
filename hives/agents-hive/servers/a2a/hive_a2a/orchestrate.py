@@ -791,7 +791,7 @@ class Orchestrator:
                     continue
                 e.append(run, step)
             planned.append((call, sid, None))
-        if any(sid and run["steps"][sid]["status"] != "completed" for _, sid, _ in planned):
+        if any(sid and run["steps"][sid]["status"] not in ("completed", "declined") for _, sid, _ in planned):
             run = e.execute(run)
         if run["status"] != "working":
             return None
