@@ -31,8 +31,9 @@ knowledge-hive's memory isn't tied to an agent's passport. A model swap is check
 against the suite the agent already has, and keeps nothing the agent built up. This is
 the letter's central test, and ai-hive doesn't meet it yet.
 
-Answered review items and drift become proposed eval cases, added through a reviewed
-change (#146). An agent's lessons become plain-text memory pinned in its passport, and a
+Answered review items and confirmed drift now become proposed eval cases, which a person
+adds to a suite through a reviewed change and a new baseline; agents-hive's
+`scripts/propose_cases.py` writes them (#146). An agent's lessons become plain-text memory pinned in its passport, and a
 model swap must pass the eval with them (#147).
 
 ## Attacks on the agent

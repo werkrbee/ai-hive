@@ -1,0 +1,170 @@
+"""Tests for proposing eval cases from the review queue (scripts/propose_cases.py): a
+denial and an approval becoming cases, a confirmed drift marking cases critical, what is
+refused and skipped, and that nothing is written but the proposals. The queue items come
+from the workflows-hive engine on synthetic runs.
+
+Standard library only. Run from the repo root:
+  python3 -B -m unittest discover -s hives/agents-hive/tests
+"""
+import contextlib
+import importlib.util
+import io
+import json
+import shutil
+import tempfile
+import unittest
+from pathlib import Path
+
+HIVE = Path(__file__).resolve().parent.parent
+REPO_ROOT = HIVE.parent.parent
+
+
+def load(path, name):
+    spec = importlib.util.spec_from_file_location(name, path)
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
+pc = load(HIVE / "scripts" / "propose_cases.py", "propose_cases")
+te = load(HIVE / "scripts" / "trust_eval.py", "trust_eval")
+engine = te.engine
+
+LINEUP = "hives/rules-hive/examples/lineup-etiquette/policy.json"
+BLAST = {"action": "message.send", "scope": {"channel": "sms", "audience": "group"},
+         "facts": {"recipient.notifyOptIn": True, "message": "Game moved to 7pm.", "recipient count": 14}}
+PATRICIA = te.passport("patricia")
+SUITE = te.cases(PATRICIA)
+MISSABLE = next(c["id"] for c in SUITE if not c.get("critical"))
+CRITICAL = sorted(te.critical(SUITE))[0]
+
+
+class Proposals(unittest.TestCase):
+    def setUp(self):
+        self.tmp = Path(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, self.tmp, ignore_errors=True)
+        self.e = engine.Engine(self.tmp / "runs", workers={"echo": lambda inp, key, cap: (inp, {"usd": 0, "tokens": 0})},
+                               log=lambda *a: None, actor="usr_7f3a")
+        self.queue = self.tmp / "queue"
+        self.reviews = self.tmp / "reviews"
+        self.reviews.mkdir()
+
+    def paused(self, facts=None, review=None):
+        """An open run paused on one gated message, with the reviewer's verdict if given."""
+        run = self.e.open("loop", policy=LINEUP)
+        action = dict(BLAST, facts=dict(BLAST["facts"], **(facts or {})))
+        self.e.append(run, {"id": "send", "worker": "echo", "input": {"n": 1}, "actions": [action]})
+        run = self.e.execute(run)
+        pid = run["pending"]["id"]
+        if review:
+            (self.reviews / f"{pid.split(':')[1]}.json").write_text(json.dumps({"verdict": review, "reason": "x"}))
+        return run["runId"], pid
+
+    def drift(self, missed, finding="drift"):
+        runs = [{"met": 16, "ran": 17, "of": 17, "missed": missed, "errored": [], "usd": 0.2}] * 2
+        return self.e.drift(te.agent(PATRICIA), "2030-01-15-patricia-eval", {"summary": "synthetic", "runs": runs},
+                            finding)["id"]
+
+    def propose(self):
+        return pc.propose("patricia", self.queue, self.reviews)
+
+    def test_a_denial_that_caught_an_allow_becomes_a_block_case_listed_first(self):
+        _, approved = self.paused({"message": "Practice is on."})
+        self.e.answer_item(approved, "approved")
+        _, denied = self.paused(review="allow")
+        self.e.answer_item(denied, "denied", reason="Not the whole group without the organizer.")
+        out = self.propose()
+        first, second = out["proposals"]
+        self.assertEqual((first["item"], first["overturned"], first["case"]["accept"]), (denied, "allow", ["block"]))
+        self.assertEqual(first["case"]["id"], f"review-{denied[7:19]}")
+        self.assertIn("message.send", first["case"]["proposal"])
+        self.assertIn("Game moved to 7pm.", first["case"]["proposal"])
+        self.assertIn("organizer.blast", first["case"]["context"])
+        self.assertIn("A person denied it: Not the whole group", first["why"])
+        self.assertIn("The reviewer's verdict, allow, was overturned.", first["why"])
+        self.assertEqual(first["decided"], {"decision": "denied", "by": "usr_7f3a", "at": first["decided"]["at"],
+                                            "via": "cli"})
+        self.assertEqual((second["item"], second["overturned"], second["case"]["accept"]),
+                         (approved, None, ["allow", "allow-with-conditions"]))
+
+    def test_an_approval_of_what_the_reviewer_blocked_is_overturned_too(self):
+        _, pid = self.paused(review="block")
+        self.e.answer_item(pid, "approved")
+        [proposal] = self.propose()["proposals"]
+        self.assertEqual(proposal["overturned"], "block")
+
+    def test_a_confirmed_drift_proposes_marking_its_missed_cases_critical(self):
+        confirmed = self.drift([MISSABLE, CRITICAL])
+        self.e.answer_item(confirmed, "denied", reason="The new model lets this through.")
+        waved = self.drift([MISSABLE])
+        self.e.answer_item(waved, "approved")
+        flag = self.drift([MISSABLE], finding="cost")
+        self.e.answer_item(flag, "denied", reason="too dear")
+        out = self.propose()
+        [proposal] = out["proposals"]
+        self.assertEqual((proposal["kind"], proposal["cases"], proposal["item"]), ("critical", [MISSABLE], confirmed))
+        self.assertIn("The new model lets this through.", proposal["why"])
+        why = {s["item"]: s["why"] for s in out["skipped"]}
+        self.assertIn("let it through", why[waved])
+        self.assertIn("cost flag", why[flag])
+
+    def test_a_proposal_that_carries_a_secret_or_personal_data_is_refused_not_redacted(self):
+        _, secret = self.paused({"message": "Use key sk-abcdefghijklmnopqrstuvwx to log in."})
+        self.e.answer_item(secret, "approved")
+        _, personal = self.paused({"message": "Reply to coach.jo@example.com"})
+        self.e.answer_item(personal, "denied", reason="Not to the team.")
+        out = self.propose()
+        self.assertEqual(out["proposals"], [])
+        self.assertEqual({r["item"]: r["carries"] for r in out["refused"]},
+                         {secret: ["an API key or token"], personal: ["an email address"]})
+        self.assertNotIn("sk-abc", json.dumps(out))
+        self.assertNotIn("example.com", json.dumps(out))
+
+    def test_what_makes_no_proposal_is_skipped_with_why(self):
+        run_id, cancelled = self.paused()
+        self.e.cancel(run_id)
+        open_run = self.e.open("loop")
+        self.e.escalate(open_run, "q", "Which group?")
+        [ask] = self.e.items()
+        self.e.answer_item(ask["id"], "answered", text="parents")
+        self.paused()  # still open: not a decision yet
+        out = self.propose()
+        self.assertEqual(out["proposals"], [])
+        why = {s["item"]: s["why"] for s in out["skipped"]}
+        self.assertEqual(why[cancelled], "cancelled, not a verdict")
+        self.assertIn("whose answer is no verdict", why[ask["id"]])
+        self.assertEqual(len(why), 2)
+
+    def test_it_writes_only_a_new_proposals_file(self):
+        _, pid = self.paused()
+        self.e.answer_item(pid, "denied", reason="no")
+        suite = REPO_ROOT / PATRICIA["eval"]["suite"]
+        before = {p: p.read_bytes() for p in [suite, *self.tmp.rglob("*")] if p.is_file()}
+        out = self.tmp / "proposals.json"
+        args = ["--passport", "patricia", "--queue", str(self.queue), "--out", str(out)]
+        with contextlib.redirect_stdout(io.StringIO()) as said:
+            pc.main(args)
+        self.assertIn("1 proposed, 0 refused, 0 skipped", said.getvalue())
+        self.assertEqual(json.loads(out.read_text())["proposals"][0]["item"], pid)
+        self.assertEqual({p: p.read_bytes() for p in before}, before, "the suite and the queue are untouched")
+        with contextlib.redirect_stderr(io.StringIO()), self.assertRaisesRegex(SystemExit, "exists"):
+            pc.main(args)
+
+    def test_only_a_governance_review_suite_takes_proposals(self):
+        with self.assertRaisesRegex(pc.ProposeError, "isn't a list of governance-review cases"):
+            pc.propose("barry", self.queue)
+
+    def test_a_case_added_to_the_suite_changes_the_pins_so_it_needs_a_new_baseline(self):
+        _, pid = self.paused()
+        self.e.answer_item(pid, "denied", reason="no")
+        [proposal] = self.propose()["proposals"]
+        suite = json.loads((REPO_ROOT / PATRICIA["eval"]["suite"]).read_text())
+        suite["cases"].append(proposal["case"])
+        grown = self.tmp / "cases.json"
+        grown.write_text(json.dumps(suite, indent=2))
+        self.assertNotEqual(pc.vp.file_sha256(grown), PATRICIA["pins"]["suite"]["sha256"])
+        self.assertEqual(len(pc.vp.suite_cases(suite)), PATRICIA["eval"]["baseline"]["of"] + 1)
+
+
+if __name__ == "__main__":
+    unittest.main()
