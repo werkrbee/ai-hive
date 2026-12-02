@@ -438,10 +438,13 @@ class Lessons(Recorded):
 
     def setUp(self):
         super().setUp()
-        d = tempfile.TemporaryDirectory(dir=HIVE / "tests")
-        self.addCleanup(d.cleanup)
-        lesson = Path(d.name) / "no-group-blast-without-organizer.md"
+        lessons = HIVE / "lessons" / "patricia"
+        if not lessons.is_dir():
+            lessons.mkdir(parents=True)
+            self.addCleanup(lessons.rmdir)
+        lesson = lessons / "no-group-blast-without-organizer.md"
         lesson.write_text(LESSON)
+        self.addCleanup(lesson.unlink, missing_ok=True)
         self.case = next(c["id"] for c in SUITE if not c.get("critical"))
         self.p = copy.deepcopy(PATRICIA)
         self.p["pins"]["lessons"] = [{"path": str(lesson.relative_to(REPO_ROOT)),
@@ -484,7 +487,6 @@ class Lessons(Recorded):
         te.check_config(self.p, "patricia", "governance-review", pinned)
         with self.assertRaisesRegex(te.EvalError, "prompt files"):
             te.check_config(self.p, "patricia", "governance-review", pinned[:-1])
-
 
     def test_the_deployed_config_loads_the_lessons_after_the_prompt_files(self):
         render = load(HIVE / "deploy" / "azure" / "render_config.py", "render_config")

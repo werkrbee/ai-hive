@@ -228,17 +228,20 @@ class Lessons(Checked):
 
     def setUp(self):
         super().setUp()
-        self.dir = tempfile.TemporaryDirectory(dir=HIVE / "tests")
-        self.addCleanup(self.dir.cleanup)
+        self.dir = HIVE / "lessons" / "patricia"
+        if not self.dir.is_dir():
+            self.dir.mkdir(parents=True)
+            self.addCleanup(self.dir.rmdir)
+        self.path = self.dir / "no-group-blast-without-organizer.md"
+        self.addCleanup(self.path.unlink, missing_ok=True)
         self.case = next(c["id"] for c in json.loads((REPO_ROOT / passport("patricia")["eval"]["suite"]).read_text())
                          ["cases"] if not c.get("critical"))
 
     def taught(self, text=LESSON, cases=None, persona="patricia"):
         """The persona's passport with one lesson pinned, the lesson written with text."""
-        path = Path(self.dir.name) / "no-group-blast-without-organizer.md"
-        path.write_text(text)
+        self.path.write_text(text)
         p = passport(persona)
-        p["pins"]["lessons"] = [{"path": str(path.relative_to(REPO_ROOT)), "sha256": vp.file_sha256(path),
+        p["pins"]["lessons"] = [{"path": str(self.path.relative_to(REPO_ROOT)), "sha256": vp.file_sha256(self.path),
                                  "cases": cases or [self.case]}]
         return p
 
@@ -270,6 +273,23 @@ class Lessons(Checked):
         p["eval"]["baseline"]["met"] -= 1
         with mock.patch.object(vp, "baseline_result", lambda ref: entry):
             self.assertRefused(p, f"its baseline missed '{self.case}', a case that tests the lesson")
+
+    def test_a_lesson_sits_in_its_agents_lessons_directory_as_utf8_text(self):
+        p = self.taught()
+        p["pins"]["lessons"][0]["path"] = p["pins"]["prompt"][1]["path"]
+        self.assertRefused(p, "must be a memory entry in hives/agents-hive/lessons/patricia/, which the image copies")
+        p = self.taught()
+        self.path.write_bytes(b"---\nname: \xff\n---\n")
+        p["pins"]["lessons"][0]["sha256"] = vp.file_sha256(self.path)
+        self.assertRefused(p, "not UTF-8 text")
+
+    def test_a_baseline_run_that_doesnt_list_what_it_missed_cant_hold_a_lesson(self):
+        p = self.taught()
+        entry = copy.deepcopy(vp.baseline_result(p["eval"]["baseline"]["result"]))
+        entry["eval"]["runs"][0]["met"] -= 1  # one case missed, but not listed
+        p["eval"]["baseline"]["met"] -= 1
+        with mock.patch.object(vp, "baseline_result", lambda ref: entry):
+            self.assertRefused(p, "run doesn't list every case it missed")
 
     def test_lessons_need_an_eval_and_a_file_pinned_once(self):
         self.assertRefused(self.taught(persona="explore"), "pins.lessons needs an eval")

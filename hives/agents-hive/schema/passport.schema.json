@@ -114,7 +114,7 @@
             "required": ["path", "sha256", "cases"],
             "additionalProperties": false,
             "properties": {
-              "path": { "type": "string", "pattern": "^hives/.+\\.md$" },
+              "path": { "description": "hives/agents-hive/lessons/<passport>/<slug>.md, which the image copies.", "type": "string", "pattern": "^hives/agents-hive/lessons/[a-z0-9]+(-[a-z0-9]+)*/[a-z0-9]+(-[a-z0-9]+)*\\.md$" },
               "sha256": { "$ref": "#/$defs/sha256" },
               "cases": {
                 "description": "The ids of the eval cases that test the lesson, among them the one from the item it came from.",

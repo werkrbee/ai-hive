@@ -14,7 +14,8 @@ execution contract, so beyond the schema's shape this checks that:
   - each prompt file, the policy file and an eval's suite match their pinned SHA-256
   - each lesson matches its pinned SHA-256, is a knowledge-hive memory entry whose source
     is the review item it came from, holds no secret or personal data, and names cases in
-    the eval's suite, none of which its baseline missed
+    the eval's suite, none of which its baseline missed; a lesson sits in
+    lessons/<passport>/, which the image copies
   - an eval has a model pin, its suite exists and is pinned (a list of cases, or the
     orchestration eval's goals), its critical marks are booleans, and its baseline is a results.jsonl entry for this passport and suite, with
     one run whose score is the baseline's and nothing found but a cost flag
@@ -124,9 +125,14 @@ def check_lesson(rel, where, err):
     # Loaded only for a lesson, so an image that holds no lessons needn't hold knowledge-hive.
     knowledge = load(REPO_ROOT / "hives" / "knowledge-hive" / "scripts" / "check_knowledge.py", "check_knowledge")
     problems = []
+    try:
+        text = path.read_text(encoding="utf-8")
+    except UnicodeDecodeError:
+        err(f"{where} {rel}: not UTF-8 text")
+        return
     knowledge.check_memory(path, problems.append)
     knowledge.scan(path, rel, problems.append)
-    fields_, _, _ = knowledge.frontmatter(path.read_text(encoding="utf-8"))
+    fields_, _, _ = knowledge.frontmatter(text)
     if fields_ and fields_.get("source") and not LESSON_SOURCE.fullmatch(fields_["source"]):
         problems.append(f"source must be the review item it came from, as 'review item sha256:…', "
                         f"not {fields_['source']!r}")
@@ -304,8 +310,10 @@ def check(path):
                     if f.get("path") in seen:
                         err(f"{where} repeats {f.get('path')}")
                     seen.add(f.get("path"))
-                    if not isinstance(f.get("path"), str) or not f["path"].endswith(".md"):
-                        err(f"{where} must be a Markdown memory entry: {f.get('path')!r}")
+                    lesson = re.compile(rf"hives/agents-hive/lessons/{re.escape(str(name))}/[a-z0-9]+(-[a-z0-9]+)*\.md")
+                    if not isinstance(f.get("path"), str) or not lesson.fullmatch(f["path"]):
+                        err(f"{where} must be a memory entry in hives/agents-hive/lessons/{name}/, which the image "
+                            f"copies: {f.get('path')!r}")
                     else:
                         check_pin(f["path"], f.get("sha256"), where, err)
                         check_lesson(f["path"], where, err)
@@ -376,6 +384,9 @@ def check(path):
             ids = {c.get("id") for c in cases if isinstance(c, dict)}
             run = runs[0] if isinstance(runs, list) and len(runs) == 1 and isinstance(runs[0], dict) else {}
             missed = set(run.get("missed") or []) | set(run.get("errored") or [])
+            if run and (not is_int(run.get("met"), 0) or run["met"] + len(missed) != run.get("of")):
+                err("eval.baseline.result's run doesn't list every case it missed, so it can't show it met "
+                    "the cases the lessons came from")
             for i, f in enumerate(lessons):
                 named = f.get("cases") if isinstance(f, dict) else None
                 for case in named if isinstance(named, list) else []:

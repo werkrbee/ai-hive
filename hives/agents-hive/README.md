@@ -231,13 +231,14 @@ that test it:
 
 The deployed config and the eval's runners load lessons after the prompt files, and
 `trust_eval.py` refuses to evaluate a configuration that doesn't. `validate_passports.py`
-checks that each lesson matches its pin, is a valid memory entry from a review item with
-no secret or personal data in it, and names cases in the suite, and that the baseline
-met every one of them. Pinning a lesson changes the pins, so the agent needs a new
-baseline before `deploy.sh` promotes it. A model swap changes them too, so the new model
-must earn a baseline with the same lessons and cases, and one that misses a case a lesson
-names is refused. No agent has a lesson yet: the first comes with a reviewed change and a
-new baseline, which is a paid eval run.
+checks that each lesson sits in `lessons/<persona>/`, which the hosted image copies,
+matches its pin, is a valid memory entry from a review item with no secret or personal
+data in it, and names cases in the suite, and that the baseline met every one of them.
+Pinning a lesson changes the pins, so the agent needs a new baseline before `deploy.sh`
+promotes it. A model swap changes them too, so the new model must earn a baseline with the
+same lessons and cases, and one that misses a case a lesson names is refused. No agent has
+a lesson yet: the first comes with a reviewed change and a new baseline, which is a paid
+eval run.
 
 ## Every agent in one view
 
