@@ -195,9 +195,10 @@ proposal says when the person overturned the reviewer, a denial that caught an `
 an approval of a `block`, and those come first. A drift a person denied, so that it holds
 promotion, proposes marking each case the agent missed as `critical`, so that one miss of
 it holds promotion from then on. A cancel, a drift a person let through, a cost or not-run
-flag, a case the suite already has and the same proposal as an earlier item make no
-proposal, and the file says why. Two items that judge the same action differently are both
-proposed, for the review to settle.
+flag, a case the suite already has and the same proposal as another item make no proposal,
+and the file says why. Of the same proposals, the one that overturned the reviewer is
+kept, else the oldest, and a refused item never hides a clean one. Two items that judge
+the same action differently are both proposed, for the review to settle.
 
 A proposal holds only what its item presented and how it was answered. One that seems to
 carry a secret or personal data, by the patterns knowledge-hive refuses to commit, is

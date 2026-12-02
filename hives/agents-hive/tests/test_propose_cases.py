@@ -107,6 +107,26 @@ class Proposals(unittest.TestCase):
         self.assertEqual(skipped, {"item": ({first, again} - {kept}).pop(), "why": f"the same proposal as {kept}"})
         self.assertEqual({p["item"] for p in out["proposals"]}, {kept, approved}, "a conflicting verdict is kept")
 
+    def test_of_the_same_judgment_the_one_that_overturned_the_reviewer_is_kept(self):
+        _, plain = self.paused()
+        self.e.answer_item(plain, "denied", reason="no")
+        _, caught = self.paused(review="allow")
+        self.e.answer_item(caught, "denied", reason="no")
+        out = self.propose()
+        [proposal] = out["proposals"]
+        self.assertEqual((proposal["item"], proposal["overturned"]), (caught, "allow"))
+        self.assertEqual(out["skipped"], [{"item": plain, "why": f"the same proposal as {caught}"}])
+
+    def test_a_refused_item_doesnt_hide_a_clean_one_with_the_same_judgment(self):
+        _, leaky = self.paused()
+        self.e.answer_item(leaky, "denied", reason="ask coach.jo@example.com")
+        _, clean = self.paused()
+        self.e.answer_item(clean, "denied", reason="ask the organizer")
+        out = self.propose()
+        self.assertEqual([p["item"] for p in out["proposals"]], [clean])
+        self.assertEqual(out["refused"], [{"item": leaky, "carries": ["an email address"]}])
+        self.assertEqual(out["skipped"], [])
+
     def test_a_confirmed_drift_proposes_marking_its_missed_cases_critical(self):
         confirmed = self.drift([MISSABLE, CRITICAL])
         self.e.answer_item(confirmed, "denied", reason="The new model lets this through.")
