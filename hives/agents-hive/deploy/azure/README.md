@@ -367,7 +367,8 @@ what is deployed, with the same pins check: the config it starts from takes the 
 files from her passport. Each call is metered into its own ledger,
 `/data/ledger-eval.jsonl`, which the server counts toward the ceiling, as the job counts
 the server's. A run takes about four minutes at 12 seconds between calls and costs about
-$0.19 on Claude Sonnet 5.5 (`eval/results.jsonl`, 2026-10-29), about $0.80 a month.
+$0.19 on Claude Sonnet 5.5 (`eval/results.jsonl`, 2026-10-29). Its first month, November
+2026, came to five runs and $0.96 in its ledger (see "What's verified so far").
 
 It records on the share, under `assurance/`: the evaluation in `results.jsonl`, with ids
 `<date>-patricia-weekly-eval` so none matches one in the repo, its findings in `queue/`,
@@ -775,6 +776,21 @@ standard-harness agent in a Copilot Studio trial, a delegated review over MCP th
 returned `block` for the reference task, and her ledger recorded it under the client's
 ID, 4,726 tokens and $0.0124, at 23:41 UTC. `verify_barry.sh` didn't run, so hosted Barry
 on v6 hasn't been checked end to end.
+
+The assurance loop's first month, November 2026, checked on 2026-12-02 with read-only
+`az` queries. The weekly job, on `0 6 * * 1` in `patricia-env` under `patricia-a2a-id`,
+ran on each Monday from 2026-11-02 to 2026-11-30. Each run met 17 of 17 against a
+baseline of 17 of 17, so nothing drifted and its queue stayed empty, and its ledger,
+`ledger-eval.jsonl`, metered 85 calls, 17 a run, for $0.9644 at list price. The audit
+log's copy is an append blob, `audit/patricia.jsonl`, last appended by the 2026-11-30
+run, in a container whose retention policy is 365 days with protected append writes, on
+an account with keys off; the policy is still unlocked. `assurance.sh check` found both
+agents' copies valid chains that their logs start with. Cost Management's actual cost for
+the resource group from 2026-11-01 to 2026-11-30 was $8.00 against the $25 budget: $5.00
+for the registry, $2.99 for the model through Marketplace (the server's reviews and the
+job's runs), $0.009 for the share's storage, $0.0004 for the audit log's account and
+nothing for logs. No Container Apps charge appeared for the apps or the job. The last
+days of a month can still settle, so the figures may move by a little.
 
 Record anything that differs in this README.
 
