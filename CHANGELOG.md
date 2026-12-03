@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.20.0](https://github.com/werkrbee/ai-hive/compare/v0.19.0...v0.20.0) (2026-12-03)
+
+
+### Features
+
+* **rules-hive, agents-hive:** let the policy and contract checkers check a product's files ([#407](https://github.com/werkrbee/ai-hive/issues/407)) ([6c0f93b](https://github.com/werkrbee/ai-hive/commit/6c0f93bb4f54d124fb3dd410b55bff4c72c5fd57)), closes [#65](https://github.com/werkrbee/ai-hive/issues/65)
+
 ## [0.19.0](https://github.com/werkrbee/ai-hive/compare/v0.18.0...v0.19.0) (2026-12-03)
 
 
