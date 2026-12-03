@@ -83,13 +83,23 @@ with `hives/knowledge-hive/scripts/check_knowledge.py`.
 [`examples/lineup/knowledge/`](../hives/knowledge-hive/examples/lineup/knowledge) is
 lineup's `STATUS.md`, `PROJECT_STATE.md` and memory recast in that format.
 
-Two limits today. The policy and contract checkers in this repo check only files in this
-repo, and `extends` takes a path inside it, so a product can't yet check its own policy or
-contracts from its own repo. And only the workflows-hive reference engine enforces them
+A product checks its own policies and contracts from its own repo with the checkers in
+its pinned copy of ai-hive, and can run them in its CI:
+
+```bash
+python3 ai-hive/hives/rules-hive/scripts/check_policy.py policies/*/policy.json
+python3 ai-hive/hives/agents-hive/scripts/validate_contracts.py contracts/*/contract.json
+```
+
+They apply the same schemas and vocabulary as here, and each policy's `cases.json` runs
+beside it. A product's policy extends the Charter's by a path relative to itself, such as
+`../../ai-hive/hives/rules-hive/rules/queen-charter/policy.json`, and a contract's
+`fulfilledBy` paths are relative to the contract.
+
+One limit today. Only the workflows-hive reference engine enforces policies and contracts
 at runtime: it decides the actions a step lists with the policy, and holds a step's
 budget to its worker's contract, for policies and contracts in this repo. No harness
-enforces them yet. Until both change, keep the product's policy as review material and
-enforce the gates in the product's own code.
+enforces them yet. Until that changes, enforce the gates in the product's own code too.
 
 ## Barry executes, Patricia governs
 

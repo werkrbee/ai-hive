@@ -53,7 +53,16 @@ stops a worker that would exceed one. The current figures are starting points, t
 tuned once runs are measured.
 
 `scripts/validate_contracts.py` checks every contract against the schema, including that
-each `fulfilledBy` path exists, and CI runs it. Contracts are declarations today: the
+each `fulfilledBy` path exists, and CI runs it. A product that pins ai-hive checks its own
+contracts by passing them:
+
+```bash
+python3 ai-hive/hives/agents-hive/scripts/validate_contracts.py contracts/*/contract.json
+```
+
+They're held to the same schema and permission vocabulary. A product's `fulfilledBy`
+paths are relative to its contract, starting `./` or `../`; this repo's are from the repo
+root, under `hives/`. Contracts are declarations today: the
 validator checks them statically, but no harness or the workflows-hive engine enforces
 their permissions or budgets at runtime yet.
 
@@ -278,8 +287,8 @@ an entry for that month names it, and so does a month whose entries name no doll
 unpriced and estimated entries are counted beside it. The monthly ceiling is a
 deployment's setting, given with `--ceiling`; a passport's budget is per run. `--json`
 prints the same as JSON: for `list`, the agents' rows and what is unattributed. It reads
-this hive's `passports/`; reading a product's pinned copy waits on the policy and contract
-checkers reading a product's files (#65).
+this hive's `passports/`. The policy and contract checkers read a product's files (#65),
+but the roster doesn't read a product's passports yet.
 
 ## Agent Cards (A2A)
 
@@ -442,7 +451,7 @@ agents-hive/
 │   ├── execution-contract.schema.json
 │   ├── passport.schema.json
 │   └── registration.schema.json
-├── tests/                        # passport, lesson, card-link, trust eval, roster, rollback and registration tests
+├── tests/                        # contract, passport, lesson, card-link, trust eval, roster, rollback and registration tests
 ├── adapters/                     # WHERE they run — harness taxonomy & overrides
 │   ├── claude-code/  cursor/  codex/  gemini-cli/  goose/  opencode/
 │   ├── devin-desktop/  kiro/  cline/
@@ -450,7 +459,7 @@ agents-hive/
 │   └── github-copilot/
 ├── scripts/
 │   ├── install.py                # render personas into each harness's agent format
-│   ├── validate_contracts.py     # check contracts against the schema
+│   ├── validate_contracts.py     # check contracts against the schema, here or a product's
 │   ├── validate_passports.py     # check passports against the schema and their contracts
 │   ├── trust_eval.py             # judge drift, record evaluations, gate promotion
 │   ├── propose_cases.py          # propose eval cases from answered review items and drift
