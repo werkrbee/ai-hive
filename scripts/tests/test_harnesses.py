@@ -506,7 +506,7 @@ class ConformanceTest(unittest.TestCase):
                 sandbox, registry,
                 prepare=lambda house: (house / "hives/skills-hive/skills/barry/SKILL.md").unlink())
         self.assertIn("claude-code: skills (global) didn't land at "
-                      "home/claude-code/.claude/skills/barry/SKILL.md (nothing written there)", failures)
+                      "home/claude-code/.claude/skills/barry/SKILL.md (exit 1)", failures)
         self.assertFalse(any(f.startswith("databricks-genie-code:") for f in failures))
         self.assertTrue(any(r.startswith("databricks-genie-code: skills (global)") for r in reports))
         self.assertIn("goose: no install paths yet", reports)

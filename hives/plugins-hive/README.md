@@ -27,7 +27,7 @@ in one shot.
 
 | Pack | What it bundles |
 |------|-----------------|
-| [**werkrbee-core**](packs/werkrbee-core/pack.json) | Barry + Patricia (skills), the Queen Bee's Charter (rules), filesystem/git/fetch (tools), the review fleet — explore, code-review, security-review, charter-review (agents), and a `knowledge/` directory started from the template (knowledge) |
+| [**werkrbee-core**](packs/werkrbee-core/pack.json) | Barry + Patricia + discover-outcomes (skills), the Queen Bee's Charter (rules), filesystem/git/fetch (tools), the review fleet — explore, code-review, security-review, charter-review (agents), and a `knowledge/` directory started from the template (knowledge) |
 
 A pack is a small `pack.json` manifest naming which artifacts from each hive to
 install, and for which harnesses. `knowledge` is true to start the product's
@@ -37,7 +37,7 @@ install, and for which harnesses. `knowledge` is true to start the product's
 {
   "name": "werkrbee-core",
   "harnesses": ["claude-code", "cursor", "github-copilot"],
-  "skills": ["barry", "patricia"],
+  "skills": ["barry", "patricia", "discover-outcomes"],
   "rules": ["queen-charter"],
   "mcp": ["filesystem", "git", "fetch"],
   "agents": ["explore", "code-review", "security-review", "charter-review"],
