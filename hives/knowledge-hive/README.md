@@ -46,6 +46,12 @@ cp -R ai-hive/hives/knowledge-hive/templates/knowledge /path/to/your/product/
 python3 ai-hive/hives/knowledge-hive/scripts/check_knowledge.py /path/to/your/product/knowledge
 ```
 
+Installing knowledge-hive means that copy, and nothing else: `scripts/install.py --dir
+/path/to/your/product` copies the template to `knowledge/` only when the product has none,
+and never merges into or overwrites an existing one, since its state and logs are the
+product's own. `--dry-run` lists what it would write. A plugins-hive pack that names
+`knowledge` calls it, and `werkrbee-core` does.
+
 Then add a line to the product's `AGENTS.md`: read `knowledge/STATE.md` at the start of a
 session, update it before ending one, and append to `results.jsonl` and `ledger.jsonl` as
 work is done and checked.
@@ -165,6 +171,7 @@ knowledge-hive/
 ├── examples/
 │   └── lineup/knowledge/         # lineup's state files, converted
 ├── scripts/
+│   ├── install.py                # start a product's knowledge/ from the template, never overwriting
 │   ├── check_knowledge.py        # check a knowledge/ directory against the format
 │   ├── check_audit.py            # check an audit log's chain and end; the engine's writer
 │   └── outcomes.py               # cost per accepted outcome, from a ledger, results and the queue

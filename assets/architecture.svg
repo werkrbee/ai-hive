@@ -97,7 +97,7 @@
 <text x="315.0" y="960.0" font-size="16" font-weight="700" fill="#17140F" text-anchor="middle">plugins-hive</text>
 <text x="315.0" y="979.0" font-size="12" font-weight="600" fill="#B9791A" text-anchor="middle">composition · bundles</text>
 <text x="315.0" y="997.0" font-size="12" font-weight="400" fill="#4A4030" text-anchor="middle">Packs such as werkrbee-core:</text>
-<text x="315.0" y="1015.0" font-size="12" font-weight="400" fill="#4A4030" text-anchor="middle">skills + rules + tools + agents in one install</text>
+<text x="315.0" y="1015.0" font-size="12" font-weight="400" fill="#4A4030" text-anchor="middle">skills, rules, tools, agents + knowledge in one install</text>
 <rect x="740" y="940" width="410" height="86" rx="14" fill="#FFFFFF" stroke="#B9791A" stroke-width="2.5"/>
 <text x="945.0" y="960.0" font-size="16" font-weight="700" fill="#17140F" text-anchor="middle">projects-hive</text>
 <text x="945.0" y="979.0" font-size="12" font-weight="600" fill="#B9791A" text-anchor="middle">containers · scaffolds</text>

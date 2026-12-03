@@ -198,8 +198,9 @@ nothing changes. The contract is built; export and views come next
 ### plugins-hive & projects-hive — *composition*
 
 **`plugins-hive`** ✅ bundles the others into installable packs — one `pack.json`
-and one command fans out to all four hives (its `werkrbee-core` pack ships Barry,
-Patricia, the Charter, core tools, and the review fleet together).
+and one command fans out to the hives it names (its `werkrbee-core` pack ships Barry,
+Patricia, the Charter, core tools, the review fleet, and a `knowledge/` directory
+together).
 → [`hives/plugins-hive`](hives/plugins-hive)
 
 **`projects-hive`** ✅ holds scaffolds that assemble the right hives for a given
