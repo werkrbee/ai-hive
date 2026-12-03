@@ -447,6 +447,8 @@ run "workflows-hive engine library tests" python3 -B -m unittest discover -s hiv
 # agents-hive: passports only narrow their contracts, pins match, cards link them, and the
 # trust evaluation judges drift and gates promotion.
 run "agents-hive passport and trust evaluation tests" python3 -B -m unittest discover -s hives/agents-hive/tests
+# rules-hive: the policy checker on a product's own policies, extending the pinned Charter.
+run "rules-hive product policy tests" python3 -B -m unittest discover -s hives/rules-hive/tests
 # The harness registry: a matrix row's claims name their evidence, and the table is current.
 run "harness registry tests" python3 -B -m unittest discover -s scripts/tests
 # Harness conformance: install the House for every harness with install paths, from a copy
