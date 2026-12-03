@@ -4,9 +4,9 @@
 
 # plugins-hive
 
-> **One pack, every hive.** Bundle **skills + rules + tools + agents** into a
-> single installable pack. One command fans out to all four hives' installers, so
-> the whole House ships together.
+> **One pack, every hive.** Bundle **skills + rules + tools + agents**, a product's
+> **knowledge** and its **workflows** into a single installable pack. One command fans
+> out to each hive's installer, so the whole House ships together.
 
 *Part of the **[ai-hive](https://github.com/werkrbee/ai-hive)** family — werkrbee's House of Hives (skills · rules · tools · agents · and more).*
 
@@ -15,17 +15,23 @@ The **composition** layer of the House of Hives. The four core hives
 [rules](https://github.com/werkrbee/ai-hive/tree/main/hives/rules-hive),
 [mcp](https://github.com/werkrbee/ai-hive/tree/main/hives/mcp-hive),
 [agents](https://github.com/werkrbee/ai-hive/tree/main/hives/agents-hive)) are independently useful — but
-most of the time you want a curated set of all of them at once. A **pack** is that
-curated set, and this installer wires the House together in one shot.
+most of the time you want a curated set of all of them at once. A pack can also start
+the product's `knowledge/` directory from
+[knowledge-hive](https://github.com/werkrbee/ai-hive/tree/main/hives/knowledge-hive)'s
+template and place
+[workflows-hive](https://github.com/werkrbee/ai-hive/tree/main/hives/workflows-hive)
+plans in it. A **pack** is that curated set, and this installer wires the House together
+in one shot.
 
 ## Packs
 
 | Pack | What it bundles |
 |------|-----------------|
-| [**werkrbee-core**](packs/werkrbee-core/pack.json) | Barry + Patricia (skills), the Queen Bee's Charter (rules), filesystem/git/fetch (tools), and the review fleet — explore, code-review, security-review, charter-review (agents) |
+| [**werkrbee-core**](packs/werkrbee-core/pack.json) | Barry + Patricia (skills), the Queen Bee's Charter (rules), filesystem/git/fetch (tools), the review fleet — explore, code-review, security-review, charter-review (agents), and a `knowledge/` directory started from the template (knowledge) |
 
 A pack is a small `pack.json` manifest naming which artifacts from each hive to
-install, and for which harnesses:
+install, and for which harnesses. `knowledge` is true to start the product's
+`knowledge/`, and `workflows` names plans to place:
 
 ```json
 {
@@ -34,23 +40,28 @@ install, and for which harnesses:
   "skills": ["barry", "patricia"],
   "rules": ["queen-charter"],
   "mcp": ["filesystem", "git", "fetch"],
-  "agents": ["explore", "code-review", "security-review", "charter-review"]
+  "agents": ["explore", "code-review", "security-review", "charter-review"],
+  "knowledge": true
 }
 ```
+
+`werkrbee-core` names no workflows. The plans in workflows-hive today are its demos, and a
+product writes its own; a pack for a product line that shares plans would name them.
 
 ## Repository layout
 
 ```text
 plugins-hive/
 ├── packs/
-│   └── werkrbee-core/pack.json   # a curated bundle across all four hives
+│   └── werkrbee-core/pack.json   # a curated bundle across the hives
+├── tests/                        # installing a pack's knowledge and workflows into a product
 ├── scripts/
 │   └── install.py                # fan out one pack to every hive's installer
 ├── LICENSE
 └── README.md
 ```
 
-Unlike the four core hives, plugins-hive has **no `adapters/` tree** — it holds no
+Unlike the hives it composes, plugins-hive has **no `adapters/` tree** — it holds no
 harness-specific artifacts of its own. It *composes* the hives, which each carry
 their own harness support. (Fewer patterns forced where they don't fit.)
 
@@ -80,9 +91,15 @@ One run installs, for each harness in the pack:
 - **rules** → the project's instruction files (`CLAUDE.md`, `.cursor/rules/…`, …)
 - **mcp** → the project's MCP configs (`.mcp.json`, `.cursor/mcp.json`, …)
 - **agents** → the project's agent files (`.claude/agents/…`, `.github/agents/…`, …)
+- **knowledge** → the project's `knowledge/`, copied from the template only if the
+  project has none
+- **workflows** → the project's `workflows/<name>/workflow.json`, each placed only if the
+  project doesn't have it
 
-Skills install globally (they're reusable capabilities); rules, tools, and agents
-install into the target project — matching how each hive is normally scoped.
+Skills install globally (they're reusable capabilities); rules, tools, agents, knowledge
+and workflows install into the target project — matching how each hive is normally
+scoped. Knowledge and workflows don't depend on a harness, and an install never
+overwrites a product's own state, logs or plans.
 
 ## Getting the hives
 
@@ -94,7 +111,8 @@ repos are archived. If your hives live somewhere else, pass that directory with
 ## Adding a pack
 
 1. Create `packs/<name>/pack.json` with `harnesses` and any of `skills`, `rules`,
-   `mcp`, `agents` (arrays of artifact names).
+   `mcp`, `agents`, `workflows` (arrays of artifact names) and `knowledge` (true or
+   false).
 2. Update the packs table above.
 3. Install it: `python3 scripts/install.py <name> --dir /path/to/project`.
 

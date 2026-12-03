@@ -331,7 +331,7 @@ def draw():
 
     # Composition and products.
     s.arrow([(300, 882), (300, 936)], "bundled into packs", (316, 914), anchor="start")
-    s.card(110, 940, 410, 86, "plugins-hive", ["Packs such as werkrbee-core:", "skills + rules + tools + agents in one install"],
+    s.card(110, 940, 410, 86, "plugins-hive", ["Packs such as werkrbee-core:", "skills, rules, tools, agents + knowledge in one install"],
            "composition · bundles", stroke=AMBER)
     s.card(740, 940, 410, 86, "projects-hive", ["Scaffolds such as werkrbee-initiative:", "a new project with the pack wired in"],
            "containers · scaffolds", stroke=AMBER)

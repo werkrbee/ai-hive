@@ -42,6 +42,7 @@ workflows-hive/
 │   └── github-copilot/
 ├── scripts/
 │   ├── run.py                    # reference engine: run, checkpoint, resume, approve, budget, cancel
+│   ├── install.py                # place named plans in a product's workflows/, never overwriting
 │   ├── review_queue.py           # the human review queue: list, show and answer
 │   └── queue_mcp.py              # the review queue as an MCP server, answered by elicitation
 ├── tests/
@@ -52,6 +53,14 @@ workflows-hive/
 ├── LICENSE
 └── README.md
 ```
+
+Installing workflows-hive into a product means placing plans, not the engine: a product
+runs `run.py` from its pinned copy of ai-hive and points it at its own plans with
+`--workflows-dir`. `scripts/install.py --dir /path/to/product --workflow word-count`
+copies each named plan to the product's `workflows/<name>/workflow.json`, and skips a
+plan the product already has. `--dry-run` lists what it would write. A plugins-hive pack
+that names `workflows` calls it. `werkrbee-core` names none, since the plans here are
+demos and a product writes its own.
 
 A workflow reaches a harness as an MCP server, so most harnesses need nothing beyond
 their usual MCP config. The `adapters/` tree holds per-harness wiring if a harness ever

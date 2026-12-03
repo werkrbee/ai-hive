@@ -63,14 +63,15 @@ They include the deploy work's two follow-ups: a narrower Foundry role for its i
 
 Tracked on the `P1.1 — product adoption` milestone. Gaps a product hits when it adopts
 ai-hive, found while writing the adoption guide and reconciling the repo with
-`workflows-hive` and `knowledge-hive`. Two of its three items are done: model calls in
-0.6.0, and checking a product's own files after 0.19.0.
+`workflows-hive` and `knowledge-hive`. All three items are done: model calls in 0.6.0,
+checking a product's own files in 0.20.0, and installing every hive from a pack after it.
 
 - **Check a product's own files (rules-hive, agents-hive) (done).** Let the approval-policy
   and contract checkers check a product's files, with `extends` pointing into its pinned
   copy of ai-hive. (#65)
-- **Install every hive from a pack (plugins-hive).** Let packs install `workflows-hive` and
-  `knowledge-hive`, starting with what installing each one means. (#66)
+- **Install every hive from a pack (plugins-hive) (done).** Let packs install
+  `workflows-hive` and `knowledge-hive`, starting with what installing each one means.
+  (#66)
 - **Call any generally available model (agents-hive) (done).** Let the A2A server call
   any model the Foundry catalog lists as generally available in its region, not only
   those served through the Anthropic or OpenAI APIs, with the catalog as the source of

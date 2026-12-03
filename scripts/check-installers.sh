@@ -194,6 +194,28 @@ run "plugins-hive install.py --dry-run" \
   python3 hives/plugins-hive/scripts/install.py --dir "$proj" --hives-dir hives --dry-run
 run "projects-hive init.py --dry-run" \
   python3 hives/projects-hive/scripts/init.py --name ci-smoke --dir "$sandbox/new" --hives-dir hives --dry-run
+# knowledge-hive and workflows-hive: a real install into the sandbox project, then a second
+# that must overwrite nothing.
+run "knowledge-hive install.py --dry-run" \
+  python3 hives/knowledge-hive/scripts/install.py --dir "$proj" --dry-run
+run "knowledge-hive install.py" python3 hives/knowledge-hive/scripts/install.py --dir "$proj"
+run "knowledge-hive install.py's knowledge/ checks clean" \
+  python3 hives/knowledge-hive/scripts/check_knowledge.py "$proj/knowledge"
+run "workflows-hive install.py --dry-run" \
+  python3 hives/workflows-hive/scripts/install.py --dir "$proj" --workflow word-count --dry-run
+run "workflows-hive install.py" \
+  python3 hives/workflows-hive/scripts/install.py --dir "$proj" --workflow word-count
+snapshot=$(find "$proj/knowledge" "$proj/workflows" -type f -exec cksum {} + | sort)
+k_out=$(python3 hives/knowledge-hive/scripts/install.py --dir "$proj" 2>&1)
+w_out=$(python3 hives/workflows-hive/scripts/install.py --dir "$proj" --workflow word-count 2>&1)
+if [ "$snapshot" = "$(find "$proj/knowledge" "$proj/workflows" -type f -exec cksum {} + | sort)" ] \
+  && printf '%s\n' "$k_out" | grep -q 'never overwritten' \
+  && printf '%s\n' "$w_out" | grep -q 'never overwritten'; then
+  pass "knowledge-hive and workflows-hive installers overwrite nothing a product has"
+else
+  flunk "knowledge-hive and workflows-hive installers overwrite nothing a product has"
+  printf '%s\n' "$k_out" "$w_out" | sed 's/^/      /'
+fi
 
 # agents-hive: entra.sh plans before it asks, against a stubbed az.
 run "agents-hive entra.sh plan and refusals (stubbed az)" \
@@ -449,6 +471,8 @@ run "workflows-hive engine library tests" python3 -B -m unittest discover -s hiv
 run "agents-hive passport and trust evaluation tests" python3 -B -m unittest discover -s hives/agents-hive/tests
 # rules-hive: the policy checker on a product's own policies, extending the pinned Charter.
 run "rules-hive product policy tests" python3 -B -m unittest discover -s hives/rules-hive/tests
+# plugins-hive: a pack's knowledge and workflows install into a product and overwrite nothing.
+run "plugins-hive pack install tests" python3 -B -m unittest discover -s hives/plugins-hive/tests
 # The harness registry: a matrix row's claims name their evidence, and the table is current.
 run "harness registry tests" python3 -B -m unittest discover -s scripts/tests
 # Harness conformance: install the House for every harness with install paths, from a copy

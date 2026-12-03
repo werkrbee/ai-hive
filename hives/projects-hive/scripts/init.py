@@ -3,7 +3,7 @@
 
 A scaffold (scaffolds/<name>/) is a project template plus a manifest naming which
 plugins-hive pack to install. This creates a new project directory from the
-template, then calls plugins-hive to fan the pack out to all four hives — so a
+template, then calls plugins-hive to fan the pack out to the hives it names — so a
 ready-to-work initiative is one command away.
 
 Usage:
@@ -111,7 +111,7 @@ def main():
             print(f"\n[dry-run] would run: {' '.join(cmd)}  ({msg})")
         else:
             print(f"WARNING: {msg}; scaffold created but pack not installed.", file=sys.stderr)
-            print("Clone plugins-hive + the four hives beside this repo, or pass --hives-dir.", file=sys.stderr)
+            print("Clone ai-hive and run this from its hives/projects-hive, or pass --hives-dir.", file=sys.stderr)
             sys.exit(2)
     else:
         print("\n$ " + " ".join(cmd))
