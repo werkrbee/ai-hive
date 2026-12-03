@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.22.0](https://github.com/werkrbee/ai-hive/compare/v0.21.0...v0.22.0) (2026-12-03)
+
+
+### Features
+
+* **skills-hive:** discover customer outcomes before planning ([#53](https://github.com/werkrbee/ai-hive/issues/53)) ([e66af3d](https://github.com/werkrbee/ai-hive/commit/e66af3d33741a3b4757531c8a28204f7e2280272)), closes [#52](https://github.com/werkrbee/ai-hive/issues/52)
+
 ## [0.21.0](https://github.com/werkrbee/ai-hive/compare/v0.20.0...v0.21.0) (2026-12-03)
 
 
