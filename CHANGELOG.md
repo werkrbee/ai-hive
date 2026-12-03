@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.21.0](https://github.com/werkrbee/ai-hive/compare/v0.20.0...v0.21.0) (2026-12-03)
+
+
+### Features
+
+* **plugins-hive:** let a pack install workflows-hive and knowledge-hive ([#409](https://github.com/werkrbee/ai-hive/issues/409)) ([831eb6a](https://github.com/werkrbee/ai-hive/commit/831eb6af0137abec73227f30f8e71df6c5b49e32)), closes [#66](https://github.com/werkrbee/ai-hive/issues/66)
+
 ## [0.20.0](https://github.com/werkrbee/ai-hive/compare/v0.19.0...v0.20.0) (2026-12-03)
 
 
