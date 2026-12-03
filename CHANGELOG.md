@@ -1,5 +1,17 @@
 # Changelog
 
+## [0.19.0](https://github.com/werkrbee/ai-hive/compare/v0.18.0...v0.19.0) (2026-12-03)
+
+
+### Features
+
+* **workflows-hive:** enforce a delegate's seconds as working time ([#404](https://github.com/werkrbee/ai-hive/issues/404)) ([81322c4](https://github.com/werkrbee/ai-hive/commit/81322c4922c8ad591a58504549b8f11339ec1c77))
+
+
+### Documentation
+
+* **agents-hive:** record hosted Patricia's first month under the assurance loop ([#406](https://github.com/werkrbee/ai-hive/issues/406)) ([62bb12f](https://github.com/werkrbee/ai-hive/commit/62bb12fcf2df8135c4575d95c04a6b32e1eac9d1)), closes [#133](https://github.com/werkrbee/ai-hive/issues/133) [#122](https://github.com/werkrbee/ai-hive/issues/122)
+
 ## [0.18.0](https://github.com/werkrbee/ai-hive/compare/v0.17.0...v0.18.0) (2026-12-02)
 
 
