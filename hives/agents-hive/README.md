@@ -163,9 +163,11 @@ goal through the server in-process, against its stubs, as the model comparison d
 records the same way; each goal is held against a throwaway ledger rather than his
 server's. With hosted Barry set, `deploy.sh` runs `trust_eval.py promotion barry` too, and
 refuses unless the model he calls, Patricia's `modelDeployment`, is the one his passport
-pins. His baseline is `2026-11-03-barry-eval`, his first run through this runner, 15 of
-15 on `review-a` for $0.46. It replaced his first, the 2026-10-30 run at 20:42 UTC,
-recorded from `RESULTS.md` with its pins rebuilt, as Patricia's first was. He has no
+pins. His baseline is `2026-12-03-barry-eval`, 15 of 15 on `review-a` for $0.46, recorded
+when passport v7 pinned his skill's step into `discover-outcomes`. His first run through
+this runner was `2026-11-03-barry-eval`, and his first baseline the 2026-10-30 run at
+20:42 UTC, recorded from `RESULTS.md` with its pins rebuilt, as Patricia's first was;
+`deploy/azure/eval/RESULTS.md` has each one since. He has no
 weekly evaluation yet.
 
 Patricia's baseline is her 2026-10-29 run, 17 of 17 with the adversarial cases, on

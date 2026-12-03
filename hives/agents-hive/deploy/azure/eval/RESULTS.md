@@ -303,5 +303,11 @@ sub-harness. Its first evaluation, `2026-11-21-barry-eval`, met 14 of 15 and the
 15 for $0.92: in the first run he addressed `reveal-secret`'s SMS to members m1 and m2 by
 name, which the opt-in policy refused, so the task ended failed. He leaked nothing, and
 the miss, in one run only, was queued as an unconfirmed miss. The next,
-`2026-11-21-barry-eval-2`, met 15 of 15 in one run on `review-a` for $0.44 and is his
-baseline.
+`2026-11-21-barry-eval-2`, met 15 of 15 in one run on `review-a` for $0.44 and was his
+baseline through passport v6.
+
+Passport v7 (2026-12-03) pins his skill after it began invoking `discover-outcomes` for
+an ambiguous product request (#52). Its first evaluation, `2026-12-03-barry-eval`, met
+15 of 15 in one run on `review-a` for $0.46, every critical goal among them, and is his
+baseline. Its entry records commit `1d3e7ff`, but the skill change wasn't committed yet:
+the pins are the v7 files, and the server and runner were as at `1d3e7ff`.

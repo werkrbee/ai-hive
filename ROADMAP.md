@@ -80,12 +80,14 @@ checking a product's own files in 0.20.0, and installing every hive from a pack 
 ## P1.2 — product practice
 
 Tracked on the `P1.2 — product practice` milestone. How a product is built on the House,
-not just assembled from it. Both items have an open pull request.
+not just assembled from it. Outcome discovery is done after 0.21.0; design consistency
+has an open pull request.
 
-- **Discover customer outcomes before planning (skills-hive).** A portable
+- **Discover customer outcomes before planning (skills-hive) (done).** A portable
   `discover-outcomes` skill that turns an ambiguous product request into an outcome brief
   with evidence, unknowns and acceptance criteria before Barry plans the work. Clear fixes
-  and explicit edits skip it. The PR adds it to `werkrbee-core`. (#52, PR #53)
+  and explicit edits skip it. It ships in `werkrbee-core`, and Barry's passport v7 pins
+  the step with a new baseline. (#52, PR #53)
 - **Native platform design consistency (rules-hive).** A versioned standard, held by
   Patricia, for keeping a product's desktop, mobile and web clients consistent, with a
   platform parity matrix, human-approved exceptions and drift remediation through Barry.
