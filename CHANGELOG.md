@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.24.0](https://github.com/werkrbee/ai-hive/compare/v0.23.0...v0.24.0) (2026-12-04)
+
+
+### Features
+
+* **workflows-hive:** stop a job and every helper working on it ([#427](https://github.com/werkrbee/ai-hive/issues/427)) ([790ee08](https://github.com/werkrbee/ai-hive/commit/790ee084fb56d534d970516a7176648aad870366)), closes [#412](https://github.com/werkrbee/ai-hive/issues/412)
+
 ## [0.23.0](https://github.com/werkrbee/ai-hive/compare/v0.22.0...v0.23.0) (2026-12-04)
 
 
