@@ -113,13 +113,35 @@ prints and `status` shows, and an answer whose ID isn't what the run is waiting 
 refused. Without it, the answer is for whatever the run is waiting on, and the record
 still keeps that ID. `review_queue.py` always names the ID.
 
-`cancel` ends a run. A paused run is cancelled at once; a working one stops before its
-next step, in whichever process is running it, or when it's resumed. A cancelled run keeps
-who cancelled it as its error.
+`cancel` stops the whole job: the run and every delegate down its tree. A paused run is
+cancelled at once, its review item closed as cancelled, so an answer that arrives later
+finds nothing to answer; a working one stops before its next step, turn or delegation, in
+whichever process is running it, or when it's resumed. A cancelled run keeps who cancelled
+it as its error, and a delegate stopped with its job also names the run the stop started
+from (`stoppedWith`). Cancelling a delegate stops it and its own delegates, not its
+delegator. Asking again changes nothing already asked, and the request is a file beside the
+record, so it survives a restart.
 
 ```bash
 python3 scripts/run.py cancel <run-id> --by you
+python3 scripts/run.py tree <run-id>          # what finished, stopped or is still active
 ```
+
+A stop reaches a run when something looks: the engine never claims a call was undone
+because a stop was asked for. A step with a `seconds` cap runs in a child process, which
+the engine ends within half a second of the stop; the step is `interrupted`, and what it did
+and spent are unknown. Any other step, and every model turn, runs in the engine's own
+process and can't be interrupted, so its run is still stopping until the call returns. A
+worker can declare, as its `stop_within` attribute, the seconds within which it returns on
+its own once its run is stopped. A step or turn a stop cut short, or one still marked
+working when its run ended, as when its process died, is an unknown charge: never free.
+
+`tree` shows each run in the job with its state (finished, failed, stopped, stopping,
+waiting or active), what it spent, the reserve it still holds as an open delegate, its
+unknown charges, the calls running in it and whether a stop can interrupt them, and what
+needs doing next, such as resuming a run no process is driving so it can stop. It exits 0
+when nothing in the job is still active, waiting or stopping. The run records stay the
+source of truth (`--json` prints the same view as JSON).
 
 The commands exit 0 when the run completed, 2 when it's waiting for approval, and 1
 otherwise.
@@ -415,9 +437,15 @@ which `Engine.seconds_left(run)` returns. Two delegates open at once aren't rese
 and time the engine didn't record, such as a step whose process died, isn't counted
 (DESIGN.md).
 
-A delegate's run is the delegator's to drive, and cancelling the delegator doesn't cancel
-it. A delegation counts as an effect for a rollback, so a run can't be rolled back past
-one. The grant binds only a delegate: a run started under a passport is held to that
+A delegate's run is the delegator's to drive, and cancelling the delegator cancels it too,
+and its own delegates, down the tree. A delegate started while the stop lands is caught:
+a run with a stop requested starts no delegate, and one started just as the stop landed
+checks its delegator once it is saved and takes the stop. A stop follows only links the two
+records agree on, the delegator's `delegations` and the delegate's `parent`; any other,
+such as a record that names another delegator, is refused and shown by `tree`, never
+followed. A stopped delegate's reserve settles to what it spent, counted once, unless it
+has an unknown charge, when its delegator keeps counting the whole reserve. A delegation
+counts as an effect for a rollback, so a run can't be rolled back past one. The grant binds only a delegate: a run started under a passport is held to that
 passport's `never` and nothing more, so an action outside its `granted` and `approval` is
 still decided by the policy alone. And `context.whole` is the caller's word: the engine
 can't tell when a list of items amounts to the whole conversation.

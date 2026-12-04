@@ -36,6 +36,7 @@ steps, grows a step at a time, and keeps model turns in its record beside the st
 an agent loop resumed after a crash repeats neither a completed step nor a completed turn.
 An open run under a passport can delegate to another agent (delegate), whose own open run
 is held to the stricter of the two passports and to a budget carved out of this one's.
+Cancelling a run stops the whole job: it and every delegate down its tree (tree shows it).
 
 Usage:
   python3 scripts/run.py start word-count --input path=README.md
@@ -46,10 +47,12 @@ Usage:
   python3 scripts/run.py approve <run-id> [--id APPROVAL-ID] [--by ACTOR-ID]
   python3 scripts/run.py deny <run-id> --reason TEXT [--id APPROVAL-ID] [--by ACTOR-ID]
   python3 scripts/run.py cancel <run-id> [--by ACTOR-ID]
+  python3 scripts/run.py tree <run-id> [--json]
   python3 scripts/run.py rollback <run-id> --to STEP --reason TEXT [--by ACTOR-ID]
 
 Exit status: 0 when the run completed, 2 when it is waiting for approval, 1 otherwise. A
 rollback exits 0 once it is done, with the run waiting at the step after STEP for resume.
+tree exits 0 when nothing in the tree is still active, waiting or stopping, else 1.
 
 Run records live in --state-dir (default: ~/.local/state/workflows-hive/runs). Plans are
 read from --workflows-dir (default: workflows/), and a worker's execution contract, if it
@@ -88,6 +91,7 @@ RUN_ENV = "WORKFLOWS_HIVE_RUN"  # set in a step's or turn's environment while it
 FINDINGS = ("drift", "unconfirmed-miss", "cost", "not-run")  # what a trust evaluation sends the queue
 REF = re.compile(r"\$\{([^}]+)\}")
 RUN_ID = re.compile(r"[A-Za-z0-9_-]{1,128}")
+STOP_POLL = 0.5  # seconds between looks for a stop while a capped worker's process runs
 
 
 def load_script(hive, name):
@@ -372,18 +376,43 @@ class OverBudget(Exception):
     pass
 
 
-def call_worker(worker, inp, key, cap):
+class Interrupted(Exception):
+    """A stop ended a worker's process part way. What it did outside the system, and what
+    it spent, are unknown."""
+
+
+def call_worker(worker, inp, key, cap, stopping=None):
     """Run a worker with its cap. With a seconds cap it runs in a child process, which is
-    stopped if it runs past the cap; the cap includes the child's start-up time."""
+    stopped if it runs past the cap; the cap includes the child's start-up time. stopping,
+    if given, is asked every STOP_POLL seconds while that process runs, and a true answer
+    ends the process and raises Interrupted. A worker without a seconds cap runs in this
+    process and can't be interrupted (cancellation, below)."""
     if "seconds" not in cap:
         return worker(inp, key, cap)
     with multiprocessing.get_context("spawn").Pool(1) as pool:  # leaving the block stops it
         job = pool.apply_async(worker, (inp, key, cap))
-        try:
-            return job.get(timeout=cap["seconds"])
-        except multiprocessing.TimeoutError:
-            unit = "second" if cap["seconds"] == 1 else "seconds"
-            raise OverBudget(f"ran past its budget of {seconds(cap['seconds'])} {unit}") from None
+        deadline = time.monotonic() + cap["seconds"]  # real time, as the process runs in it
+        while True:
+            left = deadline - time.monotonic()
+            if left <= 0:
+                unit = "second" if cap["seconds"] == 1 else "seconds"
+                raise OverBudget(f"ran past its budget of {seconds(cap['seconds'])} {unit}")
+            try:
+                return job.get(timeout=min(left, STOP_POLL) if stopping else left)
+            except multiprocessing.TimeoutError:
+                if stopping and stopping():
+                    raise Interrupted("stopped part way by a stop request") from None
+
+
+def cancellation(worker, cap):
+    """What a stop can do to a step while its worker runs: {"interruptible": bool,
+    "within": seconds or None}. A step with a seconds cap runs in a process the engine ends
+    within STOP_POLL seconds of a stop. Any other worker runs in the engine's process, so
+    the engine can't interrupt it; it may declare, as its stop_within attribute, the seconds
+    within which it returns on its own once its run is stopped, else that is unknown."""
+    if "seconds" in cap:
+        return {"interruptible": True, "within": STOP_POLL}
+    return {"interruptible": False, "within": getattr(worker, "stop_within", None)}
 
 
 def monotonic():
@@ -593,10 +622,15 @@ class Engine:
         os.replace(tmp, path)
 
     def save(self, run):
-        """Write the run record atomically."""
+        """Write the run record atomically. A run that ends with a stop requested hands the
+        stop to its delegates first: the request is for the whole job, so a delegate still
+        open goes on being stopped after its delegator has ended."""
         run["updatedAt"] = now()
         self.write(self.record_path(run["runId"]), run)
-        if run["status"] in TERMINAL:  # a cancel that lands as the run ends has nothing left to stop
+        if run["status"] in TERMINAL:  # a cancel that lands as the run ends has nothing left to stop here
+            request = self.stop_request(run["runId"])
+            if request:
+                self.propagate(run, request)
             self.cancel_path(run["runId"]).unlink(missing_ok=True)
 
     def audit(self, run, kind, **fields):
@@ -646,7 +680,7 @@ class Engine:
             t.emit("io.werkrbee.step", trace=trace, span=t.span_id(state.get("idempotencyKey", rid)), parent=root,
                    start=state.get("startedAt") or end, end=end, correlation={**corr, "step": fields["step"]},
                    attributes={**base, "io.werkrbee.step.status": state.get("status", "failed"),
-                               **cost(state.get("cost", {}))},
+                               **cost(state.get("cost") or {})},
                    error=None if kind == "step.ran" else kind)
         elif fields.get("turn") and kind in ("turn.completed", "turn.failed"):
             state = run.get("turns", {}).get(fields["turn"]) or {}
@@ -655,7 +689,7 @@ class Engine:
             t.emit("io.werkrbee.turn", trace=trace, span=t.span_id(state.get("idempotencyKey", rid)), parent=root,
                    start=state.get("startedAt") or end, end=end,
                    correlation={**corr, "turn": int(n.group(1)) if n else None},
-                   attributes={**base, **cost(state.get("cost", {}))},
+                   attributes={**base, **cost(state.get("cost") or {})},
                    error=None if kind == "turn.completed" else kind)
 
     def append_audit(self, entry):
@@ -845,6 +879,8 @@ class Engine:
             show = f", showing {', '.join(pending['present'])}" if pending["present"] else ""
             self.log(f"wait  {sid} (needs approval{why}{show}; review_queue.py show {pending['id']})")
             return run
+        if self.cancel_requested(run):  # an approved step of a stopped run never starts
+            return run
         state.update(status="working", startedAt=now())
         self.save(run)
         self.log(f"run   {sid}")
@@ -859,7 +895,19 @@ class Engine:
                 if step["worker"] == DELEGATE:
                     output, cost = self.start_delegate(run, step, inp, state["idempotencyKey"])
                 else:
-                    output, cost = call_worker(self.workers[step["worker"]], inp, state["idempotencyKey"], cap)
+                    output, cost = call_worker(self.workers[step["worker"]], inp, state["idempotencyKey"], cap,
+                                               stopping=lambda: self.cancel_path(run["runId"]).is_file())
+        except Interrupted as e:  # ended part way: its effect and its cost are unknown, never undone or free
+            state.update(status="interrupted", endedAt=now(), seconds=took(began), cost=None,
+                         effect="unknown")
+            self.audit(run, "step.failed", step=sid)
+            self.log(f"stop  {sid} ({e}; its effect and cost are unknown)")
+            self.cancel_requested(run)
+            return run
+        except Stopped:  # the delegation found the run stopped before it started its delegate
+            state.update(status="not_started", startedAt=None)
+            self.cancel_requested(run)
+            return run
         except Exception as e:  # a failed step fails the run, with the reason recorded
             message = str(e) if isinstance(e, OverBudget) else f"{type(e).__name__}: {e}"
             state.update(status="failed", endedAt=now(), seconds=took(began))
@@ -1025,6 +1073,8 @@ class Engine:
         checkpointed like a planned step. A step with "literal": true has its input and
         actions taken as they are, with no ${...} references, for values a model chose."""
         self.working_open_run(run, "grow")
+        if self.cancel_requested(run):
+            raise Stopped(run, f"run {run['runId']} is cancelled")
         if not isinstance(step, dict) or not isinstance(step.get("id"), str) or not step["id"] \
                 or not isinstance(step.get("worker"), str) or not isinstance(step.get("input"), dict):
             raise EngineError("a step needs an id, a worker and an input object")
@@ -1088,6 +1138,8 @@ class Engine:
             message = f"{type(e).__name__}: {e}"
             state.update(status="failed", endedAt=now(), seconds=took(began))
             self.audit(run, "turn.failed", turn=turn_id)
+            if self.stop_request(run["runId"]):  # cut short by the stop: what the call spent is unknown
+                state["cost"] = None
             if self.cancel_requested(run):
                 raise Stopped(run, f"run {run['runId']} is cancelled") from e
             self.end(run, "failed", error={"step": None, "turn": turn_id, "message": message})
@@ -1190,6 +1242,8 @@ class Engine:
         child_id = "run_" + check_audit.digest(key)[7:23]  # the same run, should the step run again
         if self.record_path(child_id).is_file():
             child = self.load(child_id)
+        elif self.stop_request(run["runId"]):  # a stopped run starts no delegate
+            raise Stopped(run, f"run {run['runId']} is being stopped")
         else:
             parent = self.passport_of(run)
             passport, _ = load_passport(inp["passport"], self.passports_dir)
@@ -1204,6 +1258,9 @@ class Engine:
             self.audit(child, "run.started")
             self.save(child)
             self.log(f"start {child_id} ({passport['passport']}, delegated by {run['runId']})")
+            request = self.stop_request(run["runId"])  # a stop that landed while the child was made
+            if request and self.mark(child, request):
+                self.log(f"cancel requested; delegate {child_id} of {run['runId']} stops too")
         if child_id not in run.setdefault("delegations", []):
             run["delegations"].append(child_id)
         output = {"runId": child_id, "passport": child["agent"]["passport"], "version": child["agent"]["version"],
@@ -1219,15 +1276,28 @@ class Engine:
 
     def spent(self, run):
         """What run has spent, counting each delegate it started: what an open one holds in
-        reserve, and what an ended one spent."""
+        reserve, and what an ended one spent. An ended delegate with a charge it never
+        recorded (unknown_charges) keeps holding its whole reserve: unknown isn't free."""
         total = {"usd": run["cost"]["usd"], "tokens": run["cost"]["tokens"]}
         for child_id in run.get("delegations", []):
             child = self.load(child_id)
-            part = self.spent(child) if child["status"] in TERMINAL else child["budget"]
+            settled = child["status"] in TERMINAL and not self.unknown_charges(child)
+            part = self.spent(child) if settled else child["budget"]
             for k in total:
                 total[k] += part.get(k, 0)
         total["usd"] = round(total["usd"], 6)
         return total
+
+    def unknown_charges(self, run):
+        """The steps and turns of run whose charge was never recorded: one a stop cut short
+        (its cost is None), or, once run has ended, one still marked working, as when its
+        process died. What each did outside the system is unknown too."""
+        out = []
+        for part, label in (("steps", "step"), ("turns", "turn")):
+            for name, state in (run.get(part) or {}).items():
+                if state.get("cost", {}) is None or (run["status"] in TERMINAL and state.get("status") == "working"):
+                    out.append(f"{label} {name}")
+        return out
 
     def worked(self, run):
         """The seconds run has worked: the time its steps and turns took, and the time each
@@ -1292,6 +1362,7 @@ class Engine:
             "id": pending["id"], "kind": pending["kind"], "source": source, "agent": run.get("agent"),
             "present": present, "createdAt": pending["createdAt"], "expiresAt": pending["expiresAt"],
             "status": "open", "answer": None})
+        self.cancel_requested(run)  # a stop that landed as it paused cancels it now, closing the item
 
     def drift(self, agent, result, present, finding="drift"):
         """Put what the trust evaluation found in the review queue. agent is {passport,
@@ -1440,6 +1511,8 @@ class Engine:
         run = self.load(run_id)
         if self.expire_if_due(run):
             raise EngineError(f"run {run['runId']} waited too long: {run['error']['message']}")
+        if run["status"] not in TERMINAL and self.cancel_requested(run):  # a late answer revives nothing
+            raise EngineError(f"run {run['runId']} was cancelled; there is nothing left to answer")
         pending = run.get("pending")
         if run["status"] != "input_required" or not pending:
             raise EngineError(f"run {run['runId']} isn't waiting for an answer (it is {run['status']})")
@@ -1513,19 +1586,50 @@ class Engine:
         return self.answer(run_id, "denied", by, reason, item_id, via, direction=direction)
 
     def cancel(self, run_id, by=None):
-        """Cancel a run. A paused run is cancelled at once. A working one stops before its
-        next step or turn, in whichever process runs it, or when it is resumed."""
+        """Cancel a run and every delegate down its tree: the whole job. A paused run is
+        cancelled at once. A working one stops before its next step, turn or delegation, in
+        whichever process runs it, or when it is resumed. Cancelling a delegate stops it and
+        its own delegates, not its delegator. Asking again changes nothing already asked; a
+        run whose job has ended with a delegate still open can be cancelled to stop it."""
         run = self.load(run_id)
-        if run["status"] in TERMINAL:
+        if run["status"] in TERMINAL and not any(r["status"] not in TERMINAL for r in self.walk(run)[1:]):
             raise EngineError(f"run {run['runId']} is already {run['status']}")
         by = actor_id(by or self.actor)
+        request = {"by": by, "at": now(), "root": run["runId"]}
+        if run["status"] not in TERMINAL:
+            self.mark(run, request)
+            run = self.settle_stop(self.load(run_id))
+        else:
+            self.log(f"run {run['runId']} is already {run['status']}; stopping its open delegates")
+        self.propagate(run, request)
+        return self.load(run_id)
+
+    def stop_request(self, run_id):
+        """The stop requested for run_id, {by, at, root}, or None."""
         path = self.cancel_path(run_id)
+        if not path.is_file():
+            return None
+        request = json.loads(path.read_text())
+        request.setdefault("root", run_id)  # a request written before stops reached delegates
+        return request
+
+    def mark(self, run, request):
+        """Request a stop of run, once: a request already there is kept, so a second stop
+        changes nothing. A file of its own, so a save of the record can't overwrite it."""
+        path = self.cancel_path(run["runId"])
+        if path.is_file():
+            return False
         tmp = path.with_suffix(".cancel.tmp")
-        tmp.write_text(json.dumps({"by": by, "at": now()}))
-        os.replace(tmp, path)  # a file of its own, so a save of the record can't overwrite it
-        run = self.load(run_id)  # an approval may have started the step since
-        if run["status"] in TERMINAL:  # it ended meanwhile, with nothing left to stop
-            path.unlink(missing_ok=True)
+        tmp.write_text(json.dumps(request))
+        os.replace(tmp, path)
+        return True
+
+    def settle_stop(self, run):
+        """Act on run's stop where nothing else will: a paused run is cancelled at once, and a
+        run that ended meanwhile has nothing left to stop. A working run stops at its next
+        boundary in whichever process drives it."""
+        if run["status"] in TERMINAL:
+            self.cancel_path(run["runId"]).unlink(missing_ok=True)
             self.log(f"run {run['runId']} ended ({run['status']}) before the cancel")
         elif run["status"] == "input_required":
             self.cancel_requested(run)
@@ -1533,22 +1637,158 @@ class Engine:
             self.log(f"cancel requested; {run['runId']} stops before its next step")
         return run
 
+    def children(self, run):
+        """run's delegates whose records name run as their delegator: (child records, links
+        refused). A link is refused when its run ID isn't one, its record is missing, or the
+        record names another delegator, such as a run of another tenant's; a stop never
+        follows it, and the job tree reports it."""
+        found, refused = [], []
+        for child_id in run.get("delegations", []):
+            if not isinstance(child_id, str) or not RUN_ID.fullmatch(child_id):
+                refused.append({"runId": child_id, "reason": "not a run ID"})
+            elif not self.record_path(child_id).is_file():
+                refused.append({"runId": child_id, "reason": "no record"})
+            else:
+                child = self.load(child_id)
+                if (child.get("parent") or {}).get("runId") != run["runId"]:
+                    refused.append({"runId": child_id, "reason": "its record names another delegator"})
+                else:
+                    found.append(child)
+        return found, refused
+
+    def walk(self, run):
+        """run and every delegate down its tree, by links that agree both ways, run first."""
+        out, seen, todo = [], set(), [run]
+        while todo:
+            r = todo.pop(0)
+            if r["runId"] in seen:
+                continue
+            seen.add(r["runId"])
+            out.append(r)
+            todo.extend(self.children(r)[0])
+        return out
+
+    def propagate(self, run, request, seen=None):
+        """Request the stop of each of run's delegates that hasn't ended, down the tree, each
+        before its own delegates are read, so a delegate started meanwhile is caught by its
+        own check of its delegator (start_delegate)."""
+        seen = seen if seen is not None else {run["runId"]}
+        for child in self.children(run)[0]:
+            if child["runId"] in seen:
+                continue
+            seen.add(child["runId"])
+            if child["status"] not in TERMINAL and self.mark(child, request):
+                self.log(f"cancel requested; delegate {child['runId']} of {run['runId']} stops too")
+                self.settle_stop(self.load(child["runId"]))
+            self.propagate(self.load(child["runId"]), request, seen)
+
+    def tree(self, run_id):
+        """The job tree from run_id down, read from the run records alone: for each run its
+        state (finished, failed, stopped, stopping, waiting or active), what it spent, the
+        reserve it still holds as an open delegate, its unknown charges, the calls running in
+        it and whether a stop can interrupt them, what needs doing next, and any link to a
+        delegate refused because the two records disagree. The records stay the source of
+        truth; this is a view of them."""
+        return self.node(self.load(run_id), set())
+
+    def node(self, run, seen):
+        seen.add(run["runId"])
+        kids, refused = self.children(run)
+        status, stopping = run["status"], self.stop_request(run["runId"]) is not None
+        if status in TERMINAL:
+            state = {"completed": "finished", "failed": "failed", "cancelled": "stopped"}[status]
+        elif stopping:
+            state = "stopping"
+        else:
+            state = "waiting" if status == "input_required" else "active"
+        unknown = self.unknown_charges(run)
+        active = []
+        if status not in TERMINAL:
+            steps = {st["id"]: st for st in (run.get("plan") or {}).get("steps", [])}
+            if not steps and not run.get("open"):
+                try:
+                    steps = {st["id"]: st for st in self.plan_of(run)[0]["steps"]}
+                except EngineError:
+                    steps = {}
+            for sid, st in run["steps"].items():
+                if st["status"] == "working":
+                    step = steps.get(sid, {})
+                    worker = self.workers.get(step.get("worker"))
+                    active.append(dict(call=f"step {sid}", **cancellation(worker, step.get("budget", {}))))
+            for tid, st in (run.get("turns") or {}).items():
+                if st["status"] == "working":
+                    active.append({"call": f"turn {tid}", "interruptible": False, "within": None})
+        held = run.get("parent") and run.get("budget") and (status not in TERMINAL or unknown)
+        if state == "stopping":
+            nxt = "stops at its next step, turn or delegation; resume it if no process is driving it"
+            if any(not c["interruptible"] for c in active):
+                nxt += ", once its running call returns"
+        elif state == "waiting":
+            nxt = f"waiting on {run['pending']['id']}: answer it, or cancel the job"
+        elif unknown:
+            nxt = f"find out what {', '.join(unknown)} did and spent outside the system; the engine can't tell"
+        else:
+            nxt = None
+        return {"runId": run["runId"], "workflow": run["workflow"], "agent": (run.get("agent") or {}).get("passport"),
+                "status": status, "state": state, "spent": dict(run["cost"]),
+                "reserved": dict(run["budget"]) if held else None, "unknown": unknown, "active": active,
+                "next": nxt, "refused": refused,
+                "children": [self.node(c, seen) for c in kids if c["runId"] not in seen]}
+
     def cancel_requested(self, run):
         """If the run's cancel has been requested, cancel it now and return True."""
-        path = self.cancel_path(run["runId"])
-        if not path.is_file():
+        request = self.stop_request(run["runId"])
+        if not request:
             return False
-        request = json.loads(path.read_text())
         pending = run.get("pending") or {}
         run.update(status="cancelled", pending=None,
                    error={"step": run.get("next"), "message": f"cancelled by {request['by']}"})
+        if request["root"] != run["runId"]:
+            run["error"]["stoppedWith"] = request["root"]
         self.audit(run, "run.cancelled", step=run.get("next"), by=request["by"])
         self.save(run)
-        path.unlink(missing_ok=True)
-        if pending.get("id"):  # a cancel answers what the run was waiting on
+        if pending.get("id"):  # a cancel answers what the run was waiting on, so a late answer finds nothing
             self.close_item(pending["id"], "answered", {"decision": "cancelled", **request})
         self.log(f"cancel {run['runId']}")
         return True
+
+
+def describe(node, depth=0):
+    """The job tree as lines of text, a run per line, delegates indented under it."""
+    usd = node["spent"]["usd"]
+    line = f"{'  ' * depth}{node['runId']} ({node['agent'] or node['workflow']}): {node['state']}, spent ${usd:.4f}"
+    if node["reserved"]:
+        line += f", holding ${node['reserved'].get('usd', 0):.4f} in reserve"
+    if node["unknown"]:
+        line += f"; unknown charges: {', '.join(node['unknown'])}"
+    for call in node["active"]:
+        within = "the engine ends it within " + seconds(call["within"]) + "s" if call["interruptible"] else (
+            f"returns within {seconds(call['within'])}s on its own" if call["within"] else "can't be interrupted")
+        line += f"; running {call['call']} ({within})"
+    if node["next"]:
+        line += f"; next: {node['next']}"
+    lines = [line] + [f"{'  ' * (depth + 1)}refused link {r['runId']}: {r['reason']}" for r in node["refused"]]
+    for child in node["children"]:
+        lines += describe(child, depth + 1)
+    return lines
+
+
+def tally(node):
+    """Totals for the job tree: runs in each state, the reserve still held, and every
+    unknown charge, named by run."""
+    totals = {"finished": 0, "failed": 0, "stopped": 0, "stopping": 0, "waiting": 0, "active": 0,
+              "reserved": {"usd": 0.0, "tokens": 0}, "unknown": [], "refused": []}
+    def add(n):
+        totals[n["state"]] += 1
+        for k in ("usd", "tokens"):
+            totals["reserved"][k] += (n["reserved"] or {}).get(k, 0)
+        totals["unknown"] += [f"{n['runId']} {u}" for u in n["unknown"]]
+        totals["refused"] += [f"{n['runId']} -> {r['runId']}" for r in n["refused"]]
+        for c in n["children"]:
+            add(c)
+    add(node)
+    totals["reserved"]["usd"] = round(totals["reserved"]["usd"], 6)
+    return totals
 
 
 def report(run):
@@ -1586,6 +1826,24 @@ def cmd_rollback(args, engine):
     return 0 if run["status"] == "working" else report(run)
 
 
+def cmd_tree(args, engine):
+    node = engine.tree(args.run_id)
+    totals = tally(node)
+    if args.json:
+        print(json.dumps({"tree": node, "totals": totals}, indent=2))
+    else:
+        print("\n".join(describe(node)))
+        counts = ", ".join(f"{totals[k]} {k}" for k in ("finished", "failed", "stopped", "stopping", "waiting",
+                                                         "active") if totals[k])
+        line = f"totals: {counts}; ${totals['reserved']['usd']:.4f} still held in reserve"
+        if totals["unknown"]:
+            line += f"; unknown charges: {', '.join(totals['unknown'])}"
+        if totals["refused"]:
+            line += f"; refused links: {', '.join(totals['refused'])}"
+        print(line)
+    return 0 if not (totals["stopping"] or totals["waiting"] or totals["active"]) else 1
+
+
 def cmd_status(args, engine):
     run = engine.load(args.run_id)
     engine.expire_if_due(run)
@@ -1601,6 +1859,7 @@ COMMANDS = {
     "approve": lambda args, engine: answering_here() or report(engine.approve(args.run_id, args.by, args.id)),
     "deny": lambda args, engine: answering_here() or report(engine.deny(args.run_id, args.reason, args.by, args.id)),
     "cancel": lambda args, engine: report(engine.cancel(args.run_id, args.by)),
+    "tree": cmd_tree,
     "rollback": cmd_rollback,
 }
 
@@ -1625,9 +1884,14 @@ def main():
     for name, help_text in (("resume", "Resume a run from its next step"), ("status", "Show a run")):
         p = sub.add_parser(name, help=help_text)
         p.add_argument("run_id")
+    tree = sub.add_parser("tree", help="Show a run and every delegate down its tree: what finished, stopped "
+                                       "or is still active, reserves held and unknown charges")
+    tree.add_argument("run_id")
+    tree.add_argument("--json", action="store_true", help="Print the tree and its totals as JSON")
     for name, help_text in (("approve", "Approve the step a run is waiting on, and continue"),
                             ("deny", "Deny the step a run is waiting on, which fails the run"),
-                            ("cancel", "Cancel a run: now if it is paused, else before its next step")):
+                            ("cancel", "Cancel a run and its delegates: each now if it is paused, else "
+                                       "before its next step")):
         p = sub.add_parser(name, help=help_text)
         p.add_argument("run_id")
         p.add_argument("--by", metavar="ACTOR-ID",

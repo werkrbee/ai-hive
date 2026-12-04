@@ -228,8 +228,14 @@ The engine keeps these rules:
 
 A cancelled run ends in `cancelled`, with who cancelled it as its `error`. The request is
 kept apart from the record until a process applies it, so the save of a step in flight
-doesn't lose it: a paused run is cancelled at once, and a working one before its next step
-or turn. The reference engine takes no lock on the record, so a cancel that lands at the
+doesn't lose it: a paused run is cancelled at once, and a working one before its next step,
+turn or delegation. The request is for the whole job: it is written for the run first, then
+for each delegate down the tree, and a run that ends with a request still on it hands the
+request to its open delegates before dropping its own, so the stop reaches them even when
+no one is driving the delegator. A delegate made while the request lands checks its
+delegator after its record is saved, so the request and the new record can't miss each
+other. A stop never claims an effect was undone: a call it cut short has an unknown effect
+and an unknown charge. The reference engine takes no lock on the record, so a cancel that lands at the
 same moment as an approval in another process can still lose to it. It does lock the audit
 log while it appends, so two processes never write the same entry.
 

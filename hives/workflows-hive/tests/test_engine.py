@@ -3,14 +3,18 @@ the audit log, passports and actor IDs.
 
 Run from the repo root: python3 -m unittest discover -s hives/workflows-hive/tests
 """
+import contextlib
+import io
 import json
 import shutil
+import threading
 import subprocess
 import sys
 import tempfile
 import textwrap
 import time
 import unittest
+from argparse import Namespace
 from pathlib import Path
 from unittest import mock
 
@@ -946,6 +950,226 @@ class Rollback(Base):
                           ({"worker": "nope", "input": {}}, "unknown worker 'nope'")):
             with self.subTest(why), self.assertRaisesRegex(engine.EngineError, why):
                 self.engine.start(self.plan([dict(self.STEPS[2], compensate=comp)]), {"path": "x"})
+
+
+def stoppable(inp, key, cap):
+    """An in-process worker that declares it returns within 5 seconds of its run's stop."""
+    return inp, {"usd": 0.0, "tokens": 0}
+
+
+stoppable.stop_within = 5
+
+
+class StopTree(Base):
+    """A stop reaches the whole job: the run, its delegates and theirs (#412)."""
+
+    def job(self):
+        """Barry's open run, his delegate explore, and explore's delegate code-review."""
+        e = self.engine
+        root = e.open("loop", passport="barry")
+        child = e.delegate(root, "map", "explore", ["Find where approvals are answered."])
+        deeper = self.deeper(child)
+        return e.load(root["runId"]), e.load(child["runId"]), deeper
+
+    def deeper(self, child, sid="deeper"):
+        """A delegate of child, started as a delegation step that the policy allowed would
+        start it. explore's passport delegates to no one, so the step is taken directly."""
+        e = self.engine
+        output, _ = e.start_delegate(child, {"id": sid}, {"passport": "code-review", "context": []},
+                                     f"{child['runId']}:{sid}")
+        e.save(child)
+        return e.load(output["runId"])
+
+    def states(self, *runs):
+        return [self.engine.load(r["runId"])["status"] for r in runs]
+
+    def test_cancelling_a_run_stops_its_delegates_and_theirs(self):
+        e = self.engine
+        root, child, deeper = self.job()
+        e.cancel(root["runId"], by="ci")
+        self.assertEqual([n["state"] for n in self.flat(e.tree(root["runId"]))], ["stopping"] * 3)
+        for r in (child, deeper, root):  # each stops when whatever drives it next looks
+            r = self.make().resume(r["runId"])
+            self.assertEqual(r["status"], "cancelled")
+            self.assertEqual(r["error"]["message"], "cancelled by ci")
+        self.assertEqual(e.load(deeper["runId"])["error"]["stoppedWith"], root["runId"])
+        self.assertNotIn("stoppedWith", e.load(root["runId"])["error"])
+        self.assertEqual([n["state"] for n in self.flat(e.tree(root["runId"]))], ["stopped"] * 3)
+        with self.assertRaises(engine.Stopped):
+            e.turn(e.load(child["runId"]), "t1", self.model("late"))
+
+    def test_cancelling_a_delegate_stops_it_and_its_own_not_its_delegator(self):
+        e = self.engine
+        root, child, deeper = self.job()
+        e.cancel(child["runId"], by="ci")
+        for r in (child, deeper):
+            self.make().resume(r["runId"])
+        self.assertEqual(self.states(root, child, deeper), ["working", "cancelled", "cancelled"])
+
+    def test_a_stopped_run_starts_no_new_step_turn_or_delegation(self):
+        e = self.engine
+        root, child, _ = self.job()
+        e.cancel(root["runId"], by="ci")
+        with self.assertRaises(engine.Stopped):
+            e.append(e.load(child["runId"]), {"id": "s1", "worker": "echo", "input": {}})
+        with self.assertRaises(engine.Stopped):
+            e.delegate(e.load(root["runId"]), "again", "explore", [])
+        self.assertEqual(calls(self.log), [])
+        self.assertEqual(self.states(root, child), ["cancelled", "cancelled"])
+
+    def test_a_paused_delegate_is_cancelled_at_once_and_a_late_answer_revives_nothing(self):
+        e = self.engine
+        root, child, _ = self.job()
+        self.assertIsNone(e.escalate(e.load(child["runId"]), "which", "Which module?"))
+        pending = e.load(child["runId"])["pending"]["id"]
+        e.cancel(root["runId"], by="ci")
+        self.assertEqual(self.states(child), ["cancelled"])  # at once: nothing drives a paused run
+        self.assertEqual(e.items(status="answered")[0]["answer"]["decision"], "cancelled")
+        with self.assertRaisesRegex(engine.EngineError, "isn't waiting for an answer"):
+            e.answer(child["runId"], "answered", by="ci", item_id=pending, text="late")
+
+    def test_an_approval_that_lands_after_the_stop_doesnt_run_the_step(self):
+        e = self.engine
+        run = e.execute(e.append(e.open("loop", passport="barry"),
+                                 {"id": "push", "worker": "echo", "input": {}, "actions": [{"action": "vcs.push"}]}))
+        self.assertEqual(run["status"], "input_required")
+        e.mark(run, {"by": "ci", "at": engine.now(), "root": run["runId"]})  # the stop, before anything acted on it
+        with self.assertRaisesRegex(engine.EngineError, "was cancelled; there is nothing left to answer"):
+            e.approve(run["runId"], by="ci")
+        self.assertEqual((self.states(run), calls(self.log)), (["cancelled"], []))
+
+    def test_a_delegate_started_as_the_stop_lands_is_stopped_too(self):
+        e = self.engine
+        root = e.open("loop", passport="barry")
+        save = e.save
+
+        def stop_as_the_child_is_saved(run):
+            save(run)
+            if (run.get("parent") or {}).get("runId") == root["runId"] and not e.cancel_path(root["runId"]).exists():
+                self.make().cancel(root["runId"], by="ci")  # its delegator doesn't list it yet
+        e.save = stop_as_the_child_is_saved
+        child = e.delegate(root, "map", "explore", [])
+        e.save = save
+        self.assertTrue(e.cancel_path(child["runId"]).exists())
+        self.assertEqual(e.stop_request(child["runId"])["root"], root["runId"])
+        self.assertEqual(self.make().resume(child["runId"])["status"], "cancelled")
+
+    def test_stopping_again_changes_nothing_and_the_stop_survives_a_restart(self):
+        e = self.engine
+        root, child, deeper = self.job()
+        e.cancel(root["runId"], by="first")
+        e.cancel(root["runId"], by="second")
+        self.assertEqual(e.stop_request(deeper["runId"])["by"], "first")
+        later = self.make()  # a new process, after a restart
+        for r in (root, child, deeper):
+            self.assertEqual(later.resume(r["runId"])["error"]["message"], "cancelled by first")
+        with self.assertRaisesRegex(engine.EngineError, "already cancelled"):
+            later.cancel(root["runId"], by="third")
+
+    def test_a_stop_reaches_a_delegate_still_open_after_its_delegator_ended(self):
+        e = self.engine
+        root, child, _ = self.job()
+        root = e.finish(e.load(root["runId"]), "handed off")
+        self.assertEqual(root["status"], "completed")
+        e.cancel(root["runId"], by="ci")
+        self.assertEqual(self.make().resume(child["runId"])["status"], "cancelled")
+
+    def test_a_link_whose_records_disagree_is_refused_not_followed(self):
+        e = self.engine
+        root, child, _ = self.job()
+        other = e.open("other", passport="barry")  # another tenant's job, in the same directory here
+        theirs = e.delegate(other, "map", "explore", [])
+        root = e.load(root["runId"])
+        root["delegations"] += [theirs["runId"], "../outside", "run_missing"]
+        e.save(root)
+        e.cancel(root["runId"], by="ci")
+        self.assertFalse(e.cancel_path(theirs["runId"]).exists())
+        self.assertTrue(e.cancel_path(child["runId"]).exists())
+        refused = e.tree(root["runId"])["refused"]
+        self.assertEqual(refused, [{"runId": theirs["runId"], "reason": "its record names another delegator"},
+                                   {"runId": "../outside", "reason": "not a run ID"},
+                                   {"runId": "run_missing", "reason": "no record"}])
+
+    def test_a_stopped_delegate_settles_its_reserve_once_and_an_unknown_charge_keeps_it(self):
+        e = self.engine
+        root = e.open("loop", passport="barry")
+        child = e.delegate(root, "map", "explore", [])
+        held = child["budget"]["usd"]
+        self.assertEqual(e.spent(e.load(root["runId"]))["usd"], held)
+        e.turn(child, "t1", self.model("looked", usd=0.02))
+        e.cancel(child["runId"], by="ci")
+        self.make().resume(child["runId"])
+        self.assertEqual(e.spent(e.load(root["runId"]))["usd"], 0.02)  # settled: what it spent, counted once
+
+        other = e.delegate(e.load(root["runId"]), "map2", "explore", [])
+        def cut_short(key):
+            self.make().cancel(other["runId"], by="ci")
+            raise TimeoutError("gave up waiting for the provider")
+        with self.assertRaises(engine.Stopped):
+            e.turn(other, "t1", cut_short)
+        other = e.load(other["runId"])
+        self.assertEqual((other["status"], other["turns"]["t1"]["cost"]), ("cancelled", None))
+        self.assertEqual(e.unknown_charges(other), ["turn t1"])
+        self.assertEqual(e.spent(e.load(root["runId"]))["usd"], round(0.02 + other["budget"]["usd"], 6))
+        node = e.tree(root["runId"])["children"][1]
+        self.assertEqual((node["reserved"], node["unknown"]), (other["budget"], ["turn t1"]))
+        self.assertIn("find out what turn t1 did and spent outside the system", node["next"])
+
+    def test_a_run_mid_call_reports_still_stopping_and_what_its_call_allows(self):
+        e = self.engine
+        self.workers["stoppable"] = stoppable
+        e = self.make()
+        run = e.append(e.open("loop"), {"id": "s1", "worker": "stoppable", "input": {}})
+        run["steps"]["s1"].update(status="working", startedAt=engine.now())  # as its process sees it mid-call
+        run2 = e.append(e.open("loop"), {"id": "s1", "worker": "echo", "input": {}})
+        for r in (run, run2):
+            r["steps"]["s1"].update(status="working", startedAt=engine.now())
+            e.save(r)
+            e.cancel(r["runId"], by="ci")
+        declared, unknown = e.tree(run["runId"]), e.tree(run2["runId"])
+        self.assertEqual(declared["state"], "stopping")
+        self.assertEqual(declared["active"], [{"call": "step s1", "interruptible": False, "within": 5}])
+        self.assertEqual(unknown["active"], [{"call": "step s1", "interruptible": False, "within": None}])
+        self.assertIn("once its running call returns", unknown["next"])
+        self.assertIn("returns within 5s on its own", engine.describe(declared)[0])
+        self.assertIn("can't be interrupted", engine.describe(unknown)[0])
+
+    def test_a_capped_worker_is_ended_part_way_and_its_effect_and_cost_stay_unknown(self):
+        e = self.engine
+        run = e.append(e.open("loop"), {"id": "slow", "worker": "wait", "input": {"seconds": 30},
+                                         "budget": {"seconds": 60}})
+        threading.Timer(1.0, lambda: self.make().cancel(run["runId"], by="ci")).start()
+        started = time.monotonic()
+        run = e.execute(run)
+        self.assertLess(time.monotonic() - started, 15, "the stop ended the worker's process")
+        state = run["steps"]["slow"]
+        self.assertEqual((run["status"], state["status"], state["effect"], state["cost"]),
+                         ("cancelled", "interrupted", "unknown", None))
+        self.assertEqual(e.unknown_charges(run), ["step slow"])
+        self.assertEqual(engine.cancellation(engine.wait, {"seconds": 60}), {"interruptible": True, "within": 0.5})
+        entries(self)  # the audit log's chain still holds
+
+    def test_the_tree_command_shows_what_finished_stopped_and_remains(self):
+        e = self.engine
+        root, child, deeper = self.job()
+        e.finish(e.load(deeper["runId"]), "reviewed")
+        e.cancel(child["runId"], by="ci")
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out):
+            code = engine.cmd_tree(Namespace(run_id=root["runId"], json=False), e)
+        lines = out.getvalue().splitlines()
+        self.assertEqual(code, 1)  # something is still active
+        self.assertIn(f"{root['runId']} (barry): active", lines[0])
+        self.assertIn(f"  {child['runId']} (explore): stopping", lines[1])
+        self.assertIn("holding $0.5000 in reserve", lines[1])
+        self.assertIn(f"    {deeper['runId']} (code-review): finished", lines[2])
+        self.assertEqual(lines[-1], "totals: 1 finished, 1 stopping, 1 active; $0.5000 still held in reserve")
+        with contextlib.redirect_stdout(io.StringIO()) as out:
+            engine.cmd_tree(Namespace(run_id=root["runId"], json=True), e)
+        self.assertEqual(json.loads(out.getvalue())["totals"]["stopping"], 1)
+
+    def flat(self, node):
+        return [node] + [n for c in node["children"] for n in self.flat(c)]
 
 
 if __name__ == "__main__":
