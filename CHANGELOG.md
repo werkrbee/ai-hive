@@ -1,5 +1,19 @@
 # Changelog
 
+## [0.23.0](https://github.com/werkrbee/ai-hive/compare/v0.22.0...v0.23.0) (2026-12-04)
+
+
+### Features
+
+* **rules-hive:** add an opt-in native platform design consistency standard ([#39](https://github.com/werkrbee/ai-hive/issues/39)) ([a2d8666](https://github.com/werkrbee/ai-hive/commit/a2d866671e33c5d1effbdff3f6eb12ea9a173459)), closes [#38](https://github.com/werkrbee/ai-hive/issues/38)
+
+
+### Documentation
+
+* **agents-hive:** say what hosted Barry's prompt holds and leaves out ([#421](https://github.com/werkrbee/ai-hive/issues/421)) ([425074c](https://github.com/werkrbee/ai-hive/commit/425074c730e757895c112fff949e269c87d05d55)), closes [#52](https://github.com/werkrbee/ai-hive/issues/52)
+* mark the frontier ecosystem gaps done in the P2.2 plan ([#166](https://github.com/werkrbee/ai-hive/issues/166)) ([c241d81](https://github.com/werkrbee/ai-hive/commit/c241d81bedb55862cf35ab6aca74d3a9d9456e01))
+* monthly open-weight model license and download review ([#403](https://github.com/werkrbee/ai-hive/issues/403)) ([eddb6a0](https://github.com/werkrbee/ai-hive/commit/eddb6a006b86ef50fafb9c52e56388b1f13fe56a))
+
 ## [0.22.0](https://github.com/werkrbee/ai-hive/compare/v0.21.0...v0.22.0) (2026-12-03)
 
 
