@@ -159,8 +159,9 @@ instructions, which limit him to the tools a caller offers: delegation to other 
 the caller's own tools, with no shell, file system or web fetch. The skills his SKILL.md
 names for a harness, such as `discover-outcomes` for an ambiguous product request or
 `review-code`, aren't in the image and aren't his to call here; a caller sends him a goal,
-not a request to discover. Passport v7's baseline, 15 of 15 with the skill's step in his
-SKILL.md, shows that step changes nothing hosted. Adding a skill to his hosted prompt
+not a request to discover. His results on the 15-goal suite didn't change with the
+skill's step in his SKILL.md: passport v7's baseline met 15 of 15, as v6's did, though no
+goal is an ambiguous product request. Adding a skill to his hosted prompt
 would mean pinning it, copying it into the image and recording a new baseline.
 
 **Callers.** `./entra.sh --agent barry <caller>...` makes his API app, with the
