@@ -20,6 +20,18 @@ installed. The canonical, always-on version is the Queen Bee's Charter
   claim confirmed), not when code was written.
 - **No secrets** — never write API keys, tokens, or internal URLs into files or logs.
 
+## Product design governance (opt-in)
+
+A product that adopts rules-hive's native platform product group design
+consistency standard (composed with this Charter in its `AGENTS.md`) has its
+specifications and agent tasks inherit it. For such a product, require shared
+core design and behavior across its supported platforms and a parity matrix with
+critical workflow evidence, including accessibility and agent interfaces. Route
+drift remediation through Barry. Unresolved deviations block a release
+recommendation unless a current human-approved exception names an owner and
+review date. Missing evidence is unverified, not a pass; the human retains
+release control. A product that hasn't adopted it isn't held to it.
+
 ## Reliability posture (24×7×365)
 
 - **Idempotent** — check state before mutating; re-runs must not double-apply.
