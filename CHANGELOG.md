@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.25.0](https://github.com/werkrbee/ai-hive/compare/v0.24.0...v0.25.0) (2026-12-04)
+
+
+### Features
+
+* **agents-hive:** check the whole agent team before putting it to work ([#433](https://github.com/werkrbee/ai-hive/issues/433)) ([5746cc5](https://github.com/werkrbee/ai-hive/commit/5746cc5169101857e6490a750c2471d3868a3b71)), closes [#413](https://github.com/werkrbee/ai-hive/issues/413)
+
 ## [0.24.0](https://github.com/werkrbee/ai-hive/compare/v0.23.0...v0.24.0) (2026-12-04)
 
 
