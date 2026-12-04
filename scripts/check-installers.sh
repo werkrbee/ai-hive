@@ -61,13 +61,85 @@ run() {
   if out=$("$@" 2>&1); then pass "$label"; else flunk "$label"; printf '%s\n' "$out" | sed 's/^/      /'; fi
 }
 
-run "skills-hive install.sh" \
-  bash hives/skills-hive/scripts/install.sh --global --all --harness claude-code --harness cursor
-if [ -n "$(find "$HOME/.claude/skills" -name SKILL.md 2>/dev/null)" ]; then
-  pass "skills-hive installed SKILL.md files"
+# Verify complete skill directories and the exact selection, not just any SKILL.md.
+check_skills() {
+  local label="$1" dest="$2"; shift 2
+  local skill expected actual
+  expected=$(printf '%s\n' "$@" | sort)
+  actual=$(find "$dest" -mindepth 1 -maxdepth 1 -type d -exec basename {} \; 2>/dev/null | sort)
+  if [ "$actual" = "$expected" ]; then pass "$label selection"; else flunk "$label selection"; fi
+  for skill in "$@"; do
+    if diff -r "hives/skills-hive/skills/$skill" "$dest/$skill" >/dev/null 2>&1; then
+      pass "$label $skill contents"
+    else
+      flunk "$label $skill contents"
+    fi
+  done
+}
+
+# copy_house DIR — a minimal House (the harness registry and skills-hive) in DIR, so an
+# install into the hive's own project paths stays out of the real checkout.
+copy_house() {
+  mkdir -p "$1/scripts" "$1/hives"
+  cp harnesses.json "$1/"
+  cp scripts/harnesses.py "$1/scripts/"
+  cp -R hives/skills-hive "$1/hives/skills-hive"
+}
+
+copy_house "$sandbox/house"
+skill_installer="$sandbox/house/hives/skills-hive/scripts/install.sh"
+run "skills-hive default project install" bash "$skill_installer"
+check_skills "skills-hive default project" "$sandbox/house/hives/skills-hive/.cursor/skills" barry discover-outcomes
+
+run "skills-hive default global install" bash "$skill_installer" --global --harness cursor --harness claude-code
+for dest in "$HOME/.cursor/skills" "$HOME/.claude/skills"; do
+  check_skills "skills-hive default global $dest" "$dest" barry discover-outcomes
+done
+
+run "skills-hive explicit Barry install" bash "$skill_installer" --global --harness codex --skill barry
+check_skills "skills-hive explicit Barry" "$(python3 scripts/harnesses.py path skills global codex)" barry discover-outcomes
+
+# Selecting the dependency explicitly, in either order, must not install it twice.
+for first in barry discover-outcomes; do
+  second=barry
+  [ "$first" = barry ] && second=discover-outcomes
+  dest_home="$sandbox/explicit-$first"
+  out=$(HOME="$dest_home" bash "$skill_installer" --global --harness cursor --skill "$first" --skill "$second" 2>&1); code=$?
+  if [ "$code" -eq 0 ] && [ "$(printf '%s\n' "$out" | grep -c '^installed: discover-outcomes ->')" -eq 1 ]; then
+    pass "skills-hive explicit dependency after $first installed once"
+  else
+    flunk "skills-hive explicit dependency after $first installed once"
+    printf '%s\n' "$out" | sed 's/^/      /'
+  fi
+  check_skills "skills-hive explicit dependency after $first" "$dest_home/.cursor/skills" barry discover-outcomes
+done
+
+for skill in patricia discover-outcomes; do
+  dest_home="$sandbox/only-$skill"
+  run "skills-hive $skill only" env HOME="$dest_home" bash "$skill_installer" --global --harness cursor --skill "$skill"
+  check_skills "skills-hive $skill only" "$dest_home/.cursor/skills" "$skill"
+done
+
+# A damaged source must fail before installing Barry without its dependency.
+copy_house "$sandbox/missing-dependency"
+rm "$sandbox/missing-dependency/hives/skills-hive/skills/discover-outcomes/SKILL.md"
+dest_home="$sandbox/missing-home"
+out=$(HOME="$dest_home" bash "$sandbox/missing-dependency/hives/skills-hive/scripts/install.sh" --global --harness cursor --skill barry 2>&1); code=$?
+if [ "$code" -ne 0 ] && [ ! -e "$dest_home/.cursor/skills/barry" ] \
+  && printf '%s\n' "$out" | grep -q '^error: discover-outcomes '; then
+  pass "skills-hive missing dependency fails before copying"
 else
-  flunk "skills-hive installed no SKILL.md files"
+  flunk "skills-hive missing dependency fails before copying"
+  printf '%s\n' "$out" | sed 's/^/      /'
 fi
+
+all_home="$sandbox/all-home"
+run "skills-hive install.sh" \
+  env HOME="$all_home" bash hives/skills-hive/scripts/install.sh --global --all --harness claude-code --harness cursor
+for dest in "$all_home/.claude/skills" "$all_home/.cursor/skills"; do
+  # shellcheck disable=SC2046  # skill directory names have no spaces
+  check_skills "skills-hive all $dest" "$dest" $(ls hives/skills-hive/skills)
+done
 
 run "rules-hive install.sh" bash hives/rules-hive/scripts/install.sh --dir "$proj"
 if [ -s "$proj/AGENTS.md" ]; then pass "rules-hive wrote AGENTS.md"; else flunk "rules-hive wrote no AGENTS.md"; fi
@@ -114,10 +186,108 @@ else
   flunk "mcp-hive install.py resolves a Server Card through an AI Catalog"
   printf '%s\n' "$out" | sed 's/^/      /'
 fi
+# Antigravity's config documents no way to read the environment, so the header is left to set.
+out=$(python3 hives/mcp-hive/scripts/install.py --servers-dir "$sandbox/registry" --dir "$proj" \
+  --harness gemini-cli --dry-run 2>&1); code=$?
+if [ "$code" -eq 0 ] && printf '%s\n' "$out" | grep -q '"serverUrl": "https://demo.example.com/mcp"' \
+  && printf '%s\n' "$out" | grep -q 'set header Authorization by hand' \
+  && ! printf '%s\n' "$out" | grep -q 'Bearer'; then
+  pass "mcp-hive install.py leaves Antigravity's secret header to set by hand"
+else
+  flunk "mcp-hive install.py leaves Antigravity's secret header to set by hand"
+  printf '%s\n' "$out" | sed 's/^/      /'
+fi
+out=$(python3 hives/mcp-hive/scripts/install.py --servers-dir "$sandbox/registry" --dir "$proj" \
+  --harness devin-desktop --dry-run 2>&1); code=$?
+if [ "$code" -eq 0 ] && printf '%s\n' "$out" | grep -q '"url": "https://demo.example.com/mcp"' \
+  && printf '%s\n' "$out" | grep -q 'set header Authorization by hand' \
+  && ! printf '%s\n' "$out" | grep -q 'Bearer'; then
+  pass "mcp-hive install.py leaves Devin's secret header to set by hand"
+else
+  flunk "mcp-hive install.py leaves Devin's secret header to set by hand"
+  printf '%s\n' "$out" | sed 's/^/      /'
+fi
+# Kiro reads ${NAME} from the environment in headers, so the header is written with the reference.
+out=$(python3 hives/mcp-hive/scripts/install.py --servers-dir "$sandbox/registry" --dir "$proj" \
+  --harness kiro --dry-run 2>&1); code=$?
+if [ "$code" -eq 0 ] && printf '%s\n' "$out" | grep -q '"url": "https://demo.example.com/mcp"' \
+  && printf '%s\n' "$out" | grep -q 'Bearer ${DEMO_TOKEN}' \
+  && printf '%s\n' "$out" | grep -q '.kiro/settings/mcp.json'; then
+  pass "mcp-hive install.py writes Kiro's header with an environment reference"
+else
+  flunk "mcp-hive install.py writes Kiro's header with an environment reference"
+  printf '%s\n' "$out" | sed 's/^/      /'
+fi
+# Cline reads only a user-level file and passes headers through as written, so the header is
+# left to set; a project install is skipped. HOME is the sandbox's, so no real file is read.
+out=$(HOME="$sandbox/home" python3 hives/mcp-hive/scripts/install.py --servers-dir "$sandbox/registry" \
+  --dir "$proj" --harness cline --global --dry-run 2>&1); code=$?
+skip=$(python3 hives/mcp-hive/scripts/install.py --servers-dir "$sandbox/registry" --dir "$proj" \
+  --harness cline --dry-run 2>&1)
+if [ "$code" -eq 0 ] && printf '%s\n' "$out" | grep -q '"type": "streamableHttp"' \
+  && printf '%s\n' "$out" | grep -q '.cline/data/settings/cline_mcp_settings.json' \
+  && printf '%s\n' "$out" | grep -q 'set header Authorization by hand' \
+  && ! printf '%s\n' "$out" | grep -q 'Bearer' \
+  && printf '%s\n' "$skip" | grep -q 'skip: cline has no project MCP config'; then
+  pass "mcp-hive install.py writes Cline's user-level file and leaves its secret header to set by hand"
+else
+  flunk "mcp-hive install.py writes Cline's user-level file and leaves its secret header to set by hand"
+  printf '%s\n' "$out" "$skip" | sed 's/^/      /'
+fi
+# OpenCode nests servers under mcp.servers and reads {env:NAME} in headers; a header credential
+# turns its default OAuth off.
+out=$(python3 hives/mcp-hive/scripts/install.py --servers-dir "$sandbox/registry" --dir "$proj" \
+  --harness opencode --dry-run 2>&1); code=$?
+if [ "$code" -eq 0 ] && printf '%s\n' "$out" | grep -q 'opencode.json:' \
+  && printf '%s\n' "$out" | python3 -c 'import json, sys
+text = sys.stdin.read()
+cfg = json.loads(text[text.index("{"):text.rindex("}") + 1])["mcp"]["servers"]["demo"]
+assert cfg == {"type": "remote", "url": "https://demo.example.com/mcp", "oauth": False,
+               "headers": {"Authorization": "Bearer {env:DEMO_TOKEN}"}}, cfg'; then
+  pass "mcp-hive install.py writes OpenCode's nested servers with an environment reference"
+else
+  flunk "mcp-hive install.py writes OpenCode's nested servers with an environment reference"
+  printf '%s\n' "$out" | sed 's/^/      /'
+fi
+# Goose substitutes ${NAME} in a header from the extension's env_keys, so the snippet keeps the
+# reference and names the key.
+out=$(python3 hives/mcp-hive/scripts/install.py --servers-dir "$sandbox/registry" --dir "$proj" \
+  --harness goose --dry-run 2>&1); code=$?
+if [ "$code" -eq 0 ] && printf '%s\n' "$out" | grep -q 'type: streamable_http' \
+  && printf '%s\n' "$out" | grep -q 'uri: "https://demo.example.com/mcp"' \
+  && printf '%s\n' "$out" | grep -q '"Authorization": "Bearer ${DEMO_TOKEN}"' \
+  && printf '%s\n' "$out" | grep -q 'env_keys: \["DEMO_TOKEN"\]'; then
+  pass "mcp-hive install.py prints Goose's extension with an environment reference"
+else
+  flunk "mcp-hive install.py prints Goose's extension with an environment reference"
+  printf '%s\n' "$out" | sed 's/^/      /'
+fi
 run "plugins-hive install.py --dry-run" \
   python3 hives/plugins-hive/scripts/install.py --dir "$proj" --hives-dir hives --dry-run
 run "projects-hive init.py --dry-run" \
   python3 hives/projects-hive/scripts/init.py --name ci-smoke --dir "$sandbox/new" --hives-dir hives --dry-run
+# knowledge-hive and workflows-hive: a real install into the sandbox project, then a second
+# that must overwrite nothing.
+run "knowledge-hive install.py --dry-run" \
+  python3 hives/knowledge-hive/scripts/install.py --dir "$proj" --dry-run
+run "knowledge-hive install.py" python3 hives/knowledge-hive/scripts/install.py --dir "$proj"
+run "knowledge-hive install.py's knowledge/ checks clean" \
+  python3 hives/knowledge-hive/scripts/check_knowledge.py "$proj/knowledge"
+run "workflows-hive install.py --dry-run" \
+  python3 hives/workflows-hive/scripts/install.py --dir "$proj" --workflow word-count --dry-run
+run "workflows-hive install.py" \
+  python3 hives/workflows-hive/scripts/install.py --dir "$proj" --workflow word-count
+snapshot=$(find "$proj/knowledge" "$proj/workflows" -type f -exec cksum {} + | sort)
+k_out=$(python3 hives/knowledge-hive/scripts/install.py --dir "$proj" 2>&1)
+w_out=$(python3 hives/workflows-hive/scripts/install.py --dir "$proj" --workflow word-count 2>&1)
+if [ "$snapshot" = "$(find "$proj/knowledge" "$proj/workflows" -type f -exec cksum {} + | sort)" ] \
+  && printf '%s\n' "$k_out" | grep -q 'never overwritten' \
+  && printf '%s\n' "$w_out" | grep -q 'never overwritten'; then
+  pass "knowledge-hive and workflows-hive installers overwrite nothing a product has"
+else
+  flunk "knowledge-hive and workflows-hive installers overwrite nothing a product has"
+  printf '%s\n' "$k_out" "$w_out" | sed 's/^/      /'
+fi
 
 # agents-hive: entra.sh plans before it asks, against a stubbed az.
 run "agents-hive entra.sh plan and refusals (stubbed az)" \
@@ -134,9 +304,16 @@ run "agents-hive deploy.sh promotion, role id, model and retention checks, and r
 run "agents-hive assurance.sh hosted queue answers (stubbed az)" \
   bash hives/agents-hive/deploy/azure/tests/assurance_test.sh
 
+# agents-hive: verify_barry.sh deletes its client secret however it exits and approves only
+# on a typed yes, against a stubbed az and a local stand-in for Barry and the token endpoint.
+run "agents-hive verify_barry.sh secret cleanup and approval (stubbed az, local Barry)" \
+  bash hives/agents-hive/deploy/azure/tests/verify_barry_test.sh
+
 # agents-hive: audit_blob.py copies the audit log to an append blob only while the log
-# still starts with the copy, and render_config.py takes the prompt files the passport pins.
-run "agents-hive audit blob and config rendering (fake Blob service)" \
+# still starts with the copy, render_config.py takes the prompt files the passport pins,
+# the image holds every file the deployed passports name, and each agent's audit role in the
+# compiled template is conditioned to its own blob.
+run "agents-hive audit blob, config rendering, image contents and audit roles (fake Blob service)" \
   python3 -B -m unittest discover -s hives/agents-hive/deploy/azure/tests -p 'test_*.py'
 
 # agents-hive: prices.sh reads the Retail Prices API's pages, against a stubbed curl.
@@ -364,8 +541,22 @@ run "workflows-hive engine library tests" python3 -B -m unittest discover -s hiv
 # agents-hive: passports only narrow their contracts, pins match, cards link them, and the
 # trust evaluation judges drift and gates promotion.
 run "agents-hive passport and trust evaluation tests" python3 -B -m unittest discover -s hives/agents-hive/tests
+# rules-hive: the policy checker on a product's own policies, extending the pinned Charter.
+run "rules-hive product policy tests" python3 -B -m unittest discover -s hives/rules-hive/tests
+# plugins-hive: a pack's knowledge and workflows install into a product and overwrite nothing.
+run "plugins-hive pack install tests" python3 -B -m unittest discover -s hives/plugins-hive/tests
+# The harness registry: a matrix row's claims name their evidence, and the table is current.
+run "harness registry tests" python3 -B -m unittest discover -s scripts/tests
+# Harness conformance: install the House for every harness with install paths, from a copy
+# in the sandbox, and find each file where harnesses.json says it lands. A missing file fails
+# a pro-code harness in the ten; for any other harness it's a note.
+out=$(python3 -B scripts/harnesses.py conformance "$sandbox/conformance" 2>&1); code=$?
+if [ "$code" -eq 0 ]; then pass "harness conformance"; else flunk "harness conformance"; fi
+printf '%s\n' "$out" | sed 's/^/      /'
 # knowledge-hive: the audit log's hash rules, and the verifier's reports and anchors.
-run "knowledge-hive audit log tests" python3 -B -m unittest discover -s hives/knowledge-hive/tests
+run "knowledge-hive audit log and outcome report tests" python3 -B -m unittest discover -s hives/knowledge-hive/tests
+# observability-hive: the signal contract's rules, migrations and trust-boundary helpers.
+run "observability-hive signal contract tests" python3 -B -m unittest discover -s hives/observability-hive/tests
 
 if [ "$(repo_status)" != "$before" ]; then
   flunk "installers left changes in the repo"; repo_status | sed 's/^/      /'

@@ -7,14 +7,36 @@
 # that evaluation has recorded within eight days), that
 # every built-in role id main.bicep assigns exists, since what-if doesn't, and that every
 # model is generally available in the region, by the Foundry model catalog, and that the
-# one the server calls is the model her passport pins.
+# one the server calls is the model her passport pins. With hosted Barry set, it also
+# checks that Patricia's ceiling is $5 or less, his callers' registrations are filled in,
+# his passport may be promoted, and the model he calls is the one his passport pins.
 #
 #   1. the infrastructure, without the app (registry, identity, Foundry, storage, the
 #      audit log's storage, budget)
 #   2. the audit log's retention policy: 365 days, protected append writes allowed; it is
 #      locked, which can't be undone, only with --lock-audit-retention
 #   3. the image, built in the new registry from this commit
-#   4. the app and the weekly evaluation job, running that image
+#   4. the app and the weekly evaluation job, running that image, and, when the parameters
+#      set barry, hosted Barry's app and the verify MCP server beside them
+#
+# Then it waits for each app's newest revision to come up, and fails, changing nothing,
+# if one doesn't.
+#
+# One rollout at a time: a hosted app changes only through this script. Before anything,
+# and again just before each apply and the build, it stops, changing nothing, while
+# another rollout may be under way in the resource group: an ARM deployment that hasn't
+# finished, a registry run that is queued or running, or an app or the weekly job on an
+# image other than the one the last deployment named main set. It doesn't build over a tag
+# the registry already holds, so one build can't take another's. --allow-drift goes on past
+# a drifted image, once you know who changed it, to put the apps back; --overwrite-tag
+# rebuilds an existing tag. Neither goes past a deployment or a run under way.
+#
+# Barry runs Patricia's model and is deployed with her, through the same gated steps; his
+# passport must pin that model too, and his trust evaluation, on the orchestration eval's
+# goals, gates him as hers gates her, though he has no weekly one yet. After the
+# first deploy with him, his identity is granted Patricia's and the verify server's app
+# roles with entra.sh --identity, and verify_barry.sh checks him end to end; this prints
+# both commands.
 #
 # --rollback VERSION rolls Patricia back to an earlier passport version instead: it
 # deploys the newest commit at which her passport was VERSION, from a temporary worktree,
@@ -25,7 +47,7 @@
 # who rolled her back (--by, or WORKFLOWS_HIVE_ACTOR) and the digest of a record, beside
 # the log, that keeps the reason.
 #
-# Usage: ./deploy.sh [--lock-audit-retention]
+# Usage: ./deploy.sh [--lock-audit-retention] [--allow-drift] [--overwrite-tag]
 #                    [--rollback VERSION --reason TEXT [--by ACTOR-ID] [--audit PATH]]
 #                    <resource-group> <location> <params.bicepparam>
 # Needs: az login; run from anywhere inside the repo, on a clean checkout of the commit
@@ -33,14 +55,17 @@
 set -euo pipefail
 
 usage() {
-  echo "usage: $0 [--lock-audit-retention] [--rollback VERSION --reason TEXT [--by ACTOR-ID]" \
-    "[--audit PATH]] <resource-group> <location> <params.bicepparam>" >&2
+  echo "usage: $0 [--lock-audit-retention] [--allow-drift] [--overwrite-tag]" \
+    "[--rollback VERSION --reason TEXT [--by ACTOR-ID] [--audit PATH]]" \
+    "<resource-group> <location> <params.bicepparam>" >&2
   exit 2
 }
-rollback='' reason='' by=${WORKFLOWS_HIVE_ACTOR:-} audit='' lock=''
+rollback='' reason='' by=${WORKFLOWS_HIVE_ACTOR:-} audit='' lock='' allow_drift='' overwrite_tag=''
 while [ "$#" -gt 0 ]; do
   case "$1" in
     --lock-audit-retention) lock=1; shift ;;
+    --allow-drift) allow_drift=1; shift ;;
+    --overwrite-tag) overwrite_tag=1; shift ;;
     --rollback|--reason|--by|--audit)
       [ "$#" -ge 2 ] || usage
       case "$1" in
@@ -104,7 +129,7 @@ output() {  # $1 = deployment outputs JSON, $2 = output name; empty when there i
     "$1" "$2"
 }
 
-deploy() {  # $1 = image ('' for infrastructure only)
+deploy() {  # $1 = image ('' for infrastructure only), $2 = the step, for one_rollout
   local args=(--resource-group "$rg" --template-file "$azure/main.bicep" --parameters "$params"
               --parameters image="$1")
   # deploy runs inside $(...), where bash doesn't apply set -e (and 3.2 has no
@@ -115,6 +140,7 @@ deploy() {  # $1 = image ('' for infrastructure only)
     exit 1
   fi
   confirm "Apply the changes above to $rg?"
+  one_rollout "before $2's apply" >&2
   az deployment group create "${args[@]}" --query properties.outputs -o json
 }
 
@@ -244,6 +270,86 @@ for m in params["models"]["value"]:
         print(f"{label}: GenerallyAvailable, {m['sku']}, via {api}{mark}")
         continue
     bad = True
+sys.exit(1 if bad else 0)
+PY
+  then
+    rm -rf "$tmp"; exit 1
+  fi
+  rm -rf "$tmp"
+}
+
+# With hosted Barry set, the two agents share the budget, so Patricia's own ceiling must be
+# $5 or less (README.md, "Hosted Barry"), and every registration his callers map to must
+# exist with its card URL and token scope filled in, not a <...> placeholder, which would
+# otherwise only fail once he calls it. He calls modelDeployment, as Patricia does, so it
+# must be the model his passport pins, and his passport must be promotable as hers is: its
+# trust evaluation's baseline recorded against its exact pins, and no drift holding it.
+check_barry() {
+  local tmp
+  tmp=$(mktemp -d)
+  if ! az bicep build-params --file "$params" --stdout > "$tmp/params.json"; then
+    echo "error: couldn't read the barry parameter in $params" >&2
+    rm -rf "$tmp"; exit 1
+  fi
+  # As main.bicep's barryOn: set when the barry parameter isn't empty. revisions_up uses it.
+  barry_on=$(python3 -c 'import json, sys
+p = json.loads(json.load(open(sys.argv[1]))["parametersJson"])["parameters"]
+print(1 if (p.get("barry") or {}).get("value") else "")' "$tmp/params.json") || exit 1
+  if ! python3 - "$tmp/params.json" "$src/hives/agents-hive" <<'PY'
+import json, math, os, re, subprocess, sys
+
+params = json.loads(json.load(open(sys.argv[1]))["parametersJson"])["parameters"]
+hive = sys.argv[2]
+barry = (params.get("barry") or {}).get("value") or {}
+if not barry:
+    print("hosted Barry isn't set; Patricia deploys alone")
+    sys.exit(0)
+bad = False
+chosen = (params.get("modelDeployment") or {}).get("value")
+entry = next((m for m in params["models"]["value"] if m.get("deployment") == chosen), {})
+try:
+    model = json.load(open(os.path.join(hive, "passports/barry/passport.json")))["pins"]["model"]
+    pinned = f"{model['name']} {model['version']}"
+except (OSError, ValueError, KeyError, TypeError):
+    pinned = None
+if pinned is None:
+    print("error: hosted Barry is set, but his passport pins no model", file=sys.stderr)
+    bad = True
+elif f"{entry.get('name')} {entry.get('version')}" != pinned:
+    print(f"error: hosted Barry calls modelDeployment {chosen!r}, {entry.get('name')} {entry.get('version')}, but his "
+          f"passport pins {pinned}", file=sys.stderr)
+    bad = True
+if subprocess.run([sys.executable, os.path.join(hive, "scripts/trust_eval.py"), "promotion", "barry"]).returncode:
+    print("error: Barry's passport can't be promoted", file=sys.stderr)
+    bad = True
+ceiling = (params.get("monthlyCeilingUsd") or {}).get("value", "25")
+try:
+    usd = float(ceiling)
+    allowed = math.isfinite(usd) and 0 <= usd <= 5
+except ValueError:
+    allowed = False
+if not allowed:
+    print(f"error: hosted Barry is set, so Patricia's monthlyCeilingUsd must be a number from '0' to '5', "
+          f"not {ceiling!r}", file=sys.stderr)
+    bad = True
+placeholder = re.compile(r"<[^<>]+>")
+for caller in barry.get("callers") or []:
+    name = caller.get("registration")
+    path = os.path.join(hive, "registrations", str(name), "registration.json")
+    if not name or not os.path.isfile(path):
+        print(f"error: barry.callers maps {caller.get('client')} to {name!r}, which isn't a registration", file=sys.stderr)
+        bad = True
+        continue
+    for server in json.load(open(path)).get("servers", []):
+        values = {"card URL": ((server.get("mcp") or {}).get("discovery") or {}).get("card", ""),
+                  "token scope": server.get("token_scope", "")}
+        for what, value in values.items():
+            if placeholder.search(value):
+                print(f"error: registration {name}'s {what} is still a placeholder: {value}", file=sys.stderr)
+                bad = True
+if not bad:
+    print(f"hosted Barry: his passport pins {pinned}, the model he calls; Patricia's ceiling is ${ceiling}, and "
+          "each caller's registration is filled in")
 sys.exit(1 if bad else 0)
 PY
   then
@@ -410,6 +516,185 @@ retention() {  # $1 = deployment outputs JSON
   echo "$account/$container: locked"
 }
 
+# Azure accepts an app's new revision before it starts, so a deploy that succeeded can leave
+# an app whose newest revision never runs: on 2026-11-04 Barry's failed to activate on every
+# start, and nothing said so. After the last step, wait up to REVISION_WAIT_SECONDS for each
+# app's newest revision to be provisioned and healthy, running or scaled to zero as they
+# are when idle. Its running state is what to go by: a revision that failed to activate
+# can still read Healthy once it has stopped, and one still activating may read Unhealthy
+# before its probes pass, so that is waited for; Unhealthy once it runs is final. The apps
+# come from the deployment's outputs, and Patricia's app, and Barry's two when he is set,
+# must be in them: an empty one means the outputs are wrong, not that there's nothing to
+# check. Only reads; recovering, by a rollback, say, is a separate, gated step.
+REVISION_WAIT_SECONDS=${REVISION_WAIT_SECONDS:-300}
+REVISION_POLL_SECONDS=${REVISION_POLL_SECONDS:-10}
+barry_on=''  # check_barry sets it
+revisions_up() {  # $1 = deployment outputs JSON
+  local apps=() name url host app revision info prov running health image deadline failed=''
+  for name in publicUrl barryUrl verifyUrl; do
+    url=$(output "$1" "$name")
+    if [ -n "$url" ]; then
+      host=${url#https://}
+      apps+=("${host%%.*}")  # an app's URL is https://<app>.<environment domain>/
+    elif [ "$name" = publicUrl ]; then
+      echo "error: the deployment's outputs name no app for Patricia: publicUrl is empty" >&2
+      failed=1
+    elif [ -n "$barry_on" ]; then
+      echo "error: hosted Barry is set, but the deployment's outputs have no $name, so his app" \
+        "can't be checked" >&2
+      failed=1
+    fi
+  done
+  deadline=$((SECONDS + REVISION_WAIT_SECONDS))
+  for app in ${apps[@]+"${apps[@]}"}; do
+    if ! revision=$(az containerapp show --resource-group "$rg" --name "$app" \
+        --query properties.latestRevisionName -o tsv) || [ -z "$revision" ]; then
+      echo "error: couldn't read $app's newest revision" >&2
+      failed=1
+      continue
+    fi
+    while :; do
+      if ! info=$(az containerapp revision show --resource-group "$rg" --name "$app" --revision "$revision" \
+          --query "[properties.provisioningState, properties.runningState, properties.healthState, properties.template.containers[0].image]" \
+          -o tsv); then
+        info="unreadable unreadable unreadable -"
+      fi
+      read -r prov running health image <<< "$(printf '%s' "$info" | tr '\n\t' '  ')"
+      case "$prov/$running/$health" in
+        Provisioned/Running/Healthy|Provisioned/RunningAtMaxScale/Healthy|Provisioned/ScaledToZero/Healthy)
+          echo "$app: $revision is up ($running), on $image"
+          break ;;
+        Failed/*|*/ActivationFailed/*|*/Failed/*|*/Degraded/*|*/Stopped/*) ;;
+        */Running/Unhealthy|*/RunningAtMaxScale/Unhealthy|*/ScaledToZero/Unhealthy) ;;
+        *) if [ "$SECONDS" -lt "$deadline" ]; then sleep "$REVISION_POLL_SECONDS"; continue; fi ;;
+      esac
+      echo "error: $app's newest revision, $revision, didn't come up: provisioning $prov, running" \
+        "$running, health $health. Read its logs with: az containerapp logs show --resource-group" \
+        "$rg --name $app --revision $revision --tail 50" >&2
+      failed=1
+      break
+    done
+  done
+  if [ -n "$failed" ]; then
+    echo "error: the deploy was applied, but not every app came up; nothing was changed to" \
+      "recover it" >&2
+    exit 1
+  fi
+}
+
+# On 2026-11-16 two agents rolled the same commits out at once, one through this script
+# and one with its own registry builds and direct app updates, and for a while the apps ran
+# an image this script didn't build (README.md, "Deploys"). So a rollout stops, changing
+# nothing, while another may be under way: an ARM deployment in the resource group that
+# hasn't finished, a run in its registry that is queued or running, or an app or the
+# weekly job whose image isn't the one the last deployment named main set. That image is
+# read once, at the start: this run's own first step sets main's image to empty. When it
+# is already empty, a run that stopped before its app step, the image the apps all share
+# stands in for it. --allow-drift reports a drifted image and goes on, to put it back;
+# nothing goes past a deployment or a run under way. Only reads.
+expected='' expected_read=''
+one_rollout() {  # $1 = the point it checks at, e.g. "before the build"
+  local found='' drifted exists running registries registry runs images shared main
+  if ! exists=$(az group exists --name "$rg") || { [ "$exists" != true ] && [ "$exists" != false ]; }; then
+    echo "error: couldn't tell whether $rg exists, so another rollout can't be ruled out; nothing more was changed" >&2
+    exit 1
+  fi
+  if [ "$exists" = false ]; then
+    echo "nothing is deployed in $rg yet, so no other rollout can be under way"
+    return
+  fi
+  if ! running=$(az deployment group list --resource-group "$rg" \
+      --query "[?properties.provisioningState!='Succeeded' && properties.provisioningState!='Failed' && properties.provisioningState!='Canceled'].[name, properties.provisioningState]" \
+      -o tsv); then
+    echo "error: couldn't list the deployments in $rg, so another rollout can't be ruled out; nothing more was changed" >&2
+    exit 1
+  fi
+  if [ -n "$running" ]; then
+    found+=$(printf '%s\n' "$running" | awk -F '\t' 'NF {print "  deployment " $1 " is " $2}')$'\n'
+  fi
+  if ! registries=$(az acr list --resource-group "$rg" --query "[].name" -o tsv); then
+    echo "error: couldn't list the registries in $rg, so another rollout can't be ruled out; nothing more was changed" >&2
+    exit 1
+  fi
+  for registry in $registries; do
+    if ! runs=$(az acr task list-runs --registry "$registry" \
+        --query "[?status=='Queued' || status=='Started' || status=='Running'].[runId, status]" -o tsv); then
+      echo "error: couldn't list $registry's runs, so another rollout can't be ruled out; nothing more was changed" >&2
+      exit 1
+    fi
+    if [ -n "$runs" ]; then
+      found+=$(printf '%s\n' "$runs" | awk -F '\t' -v r="$registry" 'NF {print "  registry run " $1 " in " r " is " $2}')$'\n'
+    fi
+  done
+  if ! images=$(az containerapp list --resource-group "$rg" \
+      --query "[].[name, properties.template.containers[0].image]" -o tsv) \
+      || ! images+=$'\n'$(az containerapp job list --resource-group "$rg" \
+      --query "[].[name, properties.template.containers[0].image]" -o tsv); then
+    echo "error: couldn't read the apps' images in $rg, so another rollout can't be ruled out; nothing more was changed" >&2
+    exit 1
+  fi
+  if [ -z "$expected_read" ]; then
+    main=$(az deployment group list --resource-group "$rg" --query "length([?name=='main'])" -o tsv) || main=''
+    if [ "$main" != "0" ] && ! expected=$(az deployment group show --resource-group "$rg" --name main \
+        --query properties.parameters.image.value -o tsv); then
+      echo "error: couldn't read the image the last deployment set in $rg; nothing more was changed" >&2
+      exit 1
+    fi
+    shared=$(printf '%s\n' "$images" | awk -F '\t' 'NF {print $2}' | sort -u)
+    if [ -z "$expected" ] && [ -n "$shared" ] && [ "$(printf '%s\n' "$shared" | wc -l)" -eq 1 ]; then
+      echo "the last deployment named main set no image; the apps all run $shared, so that is the one they should"
+      expected=$shared
+    fi
+    expected_read=1
+  fi
+  drifted=$(printf '%s\n' "$images" | awk -F '\t' -v e="$expected" 'NF && $2 != e {print "  " $1 " runs " $2}')
+  if [ -n "$drifted" ] && [ -n "$allow_drift" ]; then
+    echo "warning: these don't run ${expected:-one image}, the last deployment's; --allow-drift goes on:" >&2
+    printf '%s\n' "$drifted" >&2
+    drifted=''
+  fi
+  if [ -n "$drifted" ]; then
+    found+="  not on ${expected:-one image}, the image the last deployment named main set:"$'\n'"$drifted"$'\n'
+  fi
+  if [ -n "$found" ]; then
+    printf 'error: another rollout may be under way in %s, so deploy.sh stops %s, changing nothing:\n%s' \
+      "$rg" "$1" "$found" >&2
+    echo "A hosted app changes only through deploy.sh, one rollout at a time. Wait for a deployment" \
+      "or run to finish; for an image someone changed, find out who and why, then deploy with" \
+      "--allow-drift to put the apps back." >&2
+    exit 1
+  fi
+  echo "no other rollout under way in $rg ($1)"
+}
+
+# Step 3 doesn't build over a tag the registry already holds, since the apps would then run
+# whichever build pushed last; --overwrite-tag rebuilds it. It checks before the prompt, and
+# again after it, since another build could push the tag while the prompt waits. Only reads.
+tag_check() {  # $1 = the registry's name
+  local repositories tags
+  if ! repositories=$(az acr repository list --name "$1" -o tsv); then
+    echo "error: couldn't list $1's repositories, so hive-a2a:$tag may already be there; nothing more was changed" >&2
+    exit 1
+  fi
+  printf '%s\n' "$repositories" | grep -qx hive-a2a || return 0
+  if ! tags=$(az acr repository show-tags --name "$1" --repository hive-a2a -o tsv); then
+    echo "error: couldn't list hive-a2a's tags in $1; nothing more was changed" >&2
+    exit 1
+  fi
+  printf '%s\n' "$tags" | grep -qx -- "$tag" || return 0
+  if [ -z "$overwrite_tag" ]; then
+    echo "error: $1 already holds hive-a2a:$tag, and building it again would replace that image;" \
+      "nothing more was changed. If it is this commit's build and is meant to be replaced," \
+      "deploy with --overwrite-tag; a locked tag must first be unlocked with: az acr repository" \
+      "update --name $1 --image hive-a2a:$tag --write-enabled true" >&2
+    exit 1
+  fi
+  echo "$1 already holds hive-a2a:$tag; --overwrite-tag builds it again"
+}
+
+echo "== other rollouts"
+one_rollout "at the start"
+
 if [ -z "$rollback" ]; then
   echo "== hosted evaluations"
   hosted_check
@@ -419,26 +704,40 @@ echo "== role ids"
 check_roles
 echo "== models"
 check_models
+echo "== hosted Barry"
+check_barry
 
 echo "== 1/4 infrastructure"
 if [ "$(az group exists --name "$rg")" != "true" ]; then
   confirm "Create resource group $rg in $location?"
   az group create --name "$rg" --location "$location" -o none
 fi
-outputs=$(deploy "")
+outputs=$(deploy "" "step 1")
 registry=$(output "$outputs" registry)
 
 echo "== 2/4 audit log retention"
 retention "$outputs"
 
 echo "== 3/4 image hive-a2a:$tag in $registry"
+tag_check "${registry%%.*}"
 confirm "Build and push the image to $registry?"
+one_rollout "before the build"
+tag_check "${registry%%.*}" > /dev/null
 az acr build --registry "${registry%%.*}" --image "hive-a2a:$tag" \
   --file "$azure/Dockerfile" "$src"
 
-echo "== 4/4 app and weekly evaluation job"
-outputs=$(deploy "$registry/hive-a2a:$tag")
+echo "== 4/4 app and weekly evaluation job, and hosted Barry when set"
+outputs=$(deploy "$registry/hive-a2a:$tag" "step 4")
 echo "Agent Card: $(output "$outputs" agentCard)"
+barry_principal=$(output "$outputs" barryPrincipalId)
+if [ -n "$barry_principal" ]; then
+  echo "Barry's Agent Card: $(output "$outputs" barryAgentCard)"
+  echo "The verify MCP server: $(output "$outputs" verifyUrl)"
+  echo "If his identity doesn't have them yet, grant it Patricia's and the verify server's roles:"
+  echo "  $azure/entra.sh --agent patricia --identity $barry_principal"
+  echo "  $azure/entra.sh --agent verify --identity $barry_principal"
+  echo "Then check him end to end: $azure/verify_barry.sh --by <your-actor-id> $rg"
+fi
 
 # The app is deployed by now, so a rollback that can't be recorded says so, and how to
 # record it, rather than leaving the deploy unrecorded without a word.
@@ -450,3 +749,6 @@ if [ -n "$rollback" ] && ! python3 "$rollback_py" record patricia "$commit" --by
     "$commit --by $by --reason <the reason>${audit:+ --audit $audit}" >&2
   exit 1
 fi
+
+echo "== the apps' new revisions"
+revisions_up "$outputs"

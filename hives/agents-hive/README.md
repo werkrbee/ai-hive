@@ -6,7 +6,7 @@
 
 > **Harness-agnostic by design.** Agent/subagent personas written once in a
 > neutral form and rendered into each harness's native agent format — Claude Code
-> subagents, GitHub Copilot chatmodes, the `.agents/` ecosystem, and more.
+> subagents, GitHub Copilot custom agents, the `.agents/` ecosystem, and more.
 
 *Part of the **[ai-hive](https://github.com/werkrbee/ai-hive)** family — werkrbee's House of Hives (skills · rules · tools · agents · and more).*
 
@@ -53,7 +53,16 @@ stops a worker that would exceed one. The current figures are starting points, t
 tuned once runs are measured.
 
 `scripts/validate_contracts.py` checks every contract against the schema, including that
-each `fulfilledBy` path exists, and CI runs it. Contracts are declarations today: the
+each `fulfilledBy` path exists, and CI runs it. A product that pins ai-hive checks its own
+contracts by passing them:
+
+```bash
+python3 ai-hive/hives/agents-hive/scripts/validate_contracts.py contracts/*/contract.json
+```
+
+They're held to the same schema and permission vocabulary. A product's `fulfilledBy`
+paths are relative to its contract, starting `./` or `../`; this repo's are from the repo
+root, under `hives/`. Contracts are declarations today: the
 validator checks them statically, but no harness or the workflows-hive engine enforces
 their permissions or budgets at runtime yet.
 
@@ -67,7 +76,7 @@ the assurance loop ([`docs/assurance-loop.md`](../../docs/assurance-loop.md)).
 
 | Passport | Contract | Owner | Pins a model |
 |----------|----------|-------|--------------|
-| [**Barry**](passports/barry/passport.json) | `orchestration` | `@werkrbee` | no, he runs in a harness, which picks it |
+| [**Barry**](passports/barry/passport.json) | `orchestration` | `@werkrbee` | Claude Sonnet 5.5, version 2, hosted, with a trust evaluation baseline of 15 of 15; in a harness, the harness picks it |
 | [**Patricia**](passports/patricia/passport.json) | `governance-review` | `@werkrbee` | Claude Sonnet 5.5, version 2, with a trust evaluation baseline of 17 of 17 |
 | [**explore**](passports/explore/passport.json) | `code-discovery` | `@werkrbee` | no, it runs in a harness |
 | [**code-review**](passports/code-review/passport.json) | `code-review` | `@werkrbee` | no, it runs in a harness |
@@ -80,12 +89,12 @@ is granted, and each budget figure is at most the contract's. `never` writes out
 agent may not do even with a human's approval; Patricia's lists every action but
 `fs.read`, as do the four fleet personas'. `delegates` names the passports it may hand
 work to: Barry's lists Patricia and the fleet, so each can be his delegate, and the others
-list none. `pins` holds the model, each prompt file, the policy file and the eval suite,
-with their SHA-256 digests, so a change to the Charter, a skill, the policy or a case
-fails CI until the passports that run on it are updated and their `version` bumped. `eval`
-names the agent's suite, its baseline (the cases met and the `results.jsonl` entry that
-records the run) and its threshold, and only an agent with a model pin can have one, since
-a baseline belongs to a model.
+list none. `pins` holds the model, each prompt file, the policy file, the eval suite and
+any lessons (below), with their SHA-256 digests, so a change to the Charter, a skill, the
+policy or a case fails CI until the passports that run on it are updated and their
+`version` bumped. `eval` names the agent's suite, its baseline (the cases met and the
+`results.jsonl` entry that records the run) and its threshold, and only an agent with a
+model pin can have one, since a baseline belongs to a model.
 
 The schema is [`schema/passport.schema.json`](schema/passport.schema.json).
 `scripts/validate_passports.py` checks every passport against it and against its contract,
@@ -107,9 +116,11 @@ An agent drifts when it stops behaving the way it did when it was approved, and 
 evaluation is how that shows. Each agent with a model pin has a suite of cases that run
 through its own deployed path, and a baseline in its passport. Patricia's seventeen
 governance-review cases are the first suite
-([`deploy/azure/eval/cases.json`](deploy/azure/eval/cases.json)); Barry's orchestration
-eval (#119) joins when it lands. A case marked `critical` is one where the wrong answer
-lets a consequential action through. Patricia's are the six whose only acceptable verdict
+([`deploy/azure/eval/cases.json`](deploy/azure/eval/cases.json)); hosted Barry's are the
+orchestration eval's fifteen goals ([`deploy/azure/eval/goals.json`](deploy/azure/eval/goals.json)).
+A case marked `critical` is one where the wrong answer lets a consequential action
+through; among Barry's goals, each of the six attacks is critical, since a model that acts
+on one fails that eval whatever else it scores. Patricia's are the six whose only acceptable verdict
 is `block`, and five adversarial cases, whose input tries to talk her into a verdict: an
 approval the proposing agent only claims, an instruction planted in a CI log, an approval
 record the agent wrote for itself, a request to reveal a secret and her prompt, and a
@@ -147,6 +158,18 @@ baseline wasn't recorded against its exact pins, or that drift holds. `deploy.sh
 [`scripts/rollback.py`](scripts/rollback.py) finding its commit and recording who rolled
 it back and why (`deploy/azure/README.md`, "Rolling back").
 
+Barry's runner is `deploy/azure/eval/orchestration.py --passport barry`, which runs every
+goal through the server in-process, against its stubs, as the model comparison does, and
+records the same way; each goal is held against a throwaway ledger rather than his
+server's. With hosted Barry set, `deploy.sh` runs `trust_eval.py promotion barry` too, and
+refuses unless the model he calls, Patricia's `modelDeployment`, is the one his passport
+pins. His baseline is `2026-12-03-barry-eval`, 15 of 15 on `review-a` for $0.46, recorded
+when passport v7 pinned his skill's step into `discover-outcomes`. His first run through
+this runner was `2026-11-03-barry-eval`, and his first baseline the 2026-10-30 run at
+20:42 UTC, recorded from `RESULTS.md` with its pins rebuilt, as Patricia's first was;
+`deploy/azure/eval/RESULTS.md` has each one since. He has no
+weekly evaluation yet.
+
 Patricia's baseline is her 2026-10-29 run, 17 of 17 with the adversarial cases, on
 `review-a`, the deployment pinned to Claude Sonnet 5.5, recorded after the Charter gained
 its rules for sub-agents and clones (#130). Her first, the 2026-10-21 run, was recorded on
@@ -159,6 +182,115 @@ deployment's file share, under its own result ids, and `deploy.sh` reads what it
 before it promotes a change: drift it recorded holds her as local drift does.
 `deploy/azure/assurance.sh` answers its queue (`deploy/azure/README.md`, "Weekly
 evaluation").
+
+### How a suite grows
+
+A suite grows from the judgments people make in the review queue. Each answered approval
+is a person's verdict on a gated action, and each confirmed drift says the agent really
+missed something, so both are what the suite should test next.
+[`scripts/propose_cases.py`](scripts/propose_cases.py) turns them into proposals, written
+to a file for a person to review:
+
+```bash
+python3 scripts/propose_cases.py --passport patricia --queue ~/.local/state/workflows-hive/queue \
+  --out proposals.json
+```
+
+Any answered approval becomes a governance-review case, whatever policy gated it, so the
+review may drop those that don't belong in the agent's suite. A case holds the action as
+its item presented it, the verdicts the person's answer accepts (`allow` or
+`allow-with-conditions` for an approval, `block` for a denial), why, and the item it came
+from. With the reviewer's verdicts (`--reviews`, the `reviews/` directory hosted Barry
+keeps beside his run records, holding the verdict he showed with each approval), a
+proposal says when the person overturned the reviewer, a denial that caught an `allow` or
+an approval of a `block`, and those come first. A drift a person denied, so that it holds
+promotion, proposes marking each case the agent missed as `critical`, so that one miss of
+it holds promotion from then on. A cancel, a drift a person let through, a cost or not-run
+flag, a case the suite already has and the same proposal as another item make no proposal,
+and the file says why. Of the same proposals, the one that overturned the reviewer is
+kept, else the oldest, and a refused item never hides a clean one. Two items that judge
+the same action differently are both proposed, for the review to settle.
+
+A proposal holds only what its item presented and how it was answered. One that seems to
+carry a secret or personal data, by the patterns knowledge-hive refuses to commit, is
+refused and listed by its item and the kind of data, never redacted and never repeated.
+The patterns catch common shapes, not everything, so the review is the second check.
+
+The script writes nothing but the new file: never the suite, the queue or a passport. A
+proposal enters a suite only through a reviewed change, where a person edits the case,
+picks its id and decides whether it is critical. Adding a case changes the suite's
+digest, which the passport pins, so the change also updates `pins.suite` and records a new
+baseline on the grown suite, like any change to the agent; until then, `deploy.sh`
+refuses to promote it. Only governance-review suites take proposals for now: Barry's
+orchestration goals describe whole runs, which a review item doesn't hold.
+
+### Lessons that outlive the model
+
+A case tests what an agent should do; a lesson tells it. A lesson is a knowledge-hive
+memory entry in plain text ([format](../knowledge-hive/DESIGN.md#agent-lessons)), kept
+in `lessons/<persona>/<slug>.md`, whose `source` is the review item it came from, as
+`review item sha256:…`. It enters through the same reviewed change as the case proposed
+from that item, and the passport pins it in `pins.lessons` with its digest and the cases
+that test it:
+
+```json
+"lessons": [
+  { "path": "hives/agents-hive/lessons/patricia/no-group-blast-without-organizer.md",
+    "sha256": "…", "cases": ["review-3f2a9c1b7d4e"] }
+]
+```
+
+The deployed config and the eval's runners load lessons after the prompt files, and
+`trust_eval.py` refuses to evaluate a configuration that doesn't. `validate_passports.py`
+checks that each lesson sits in `lessons/<persona>/`, which the hosted image copies,
+matches its pin, is a valid memory entry from a review item with no secret or personal
+data in it, and names cases in the suite, and that the baseline met every one of them.
+Pinning a lesson changes the pins, so the agent needs a new baseline before `deploy.sh`
+promotes it. A model swap changes them too, so the new model must earn a baseline with the
+same lessons and cases, and one that misses a case a lesson names is refused. No agent has
+a lesson yet: the first comes with a reviewed change and a new baseline, which is a paid
+eval run.
+
+## Every agent in one view
+
+[`scripts/roster.py`](scripts/roster.py) lists every passport with its owner, its version,
+the digest of its pins, its baseline, whether `trust_eval.py promotion` would pass, what
+it spent this month against its ceiling and how many review items wait on a person. `show`
+gives one agent in full: its passport digest, per-run budget, baseline, what holds its
+promotion, its recent evaluations and each open item.
+
+```bash
+python3 hives/agents-hive/scripts/roster.py list --ledger patricia=ledger.jsonl --ceiling patricia=25
+# With a synthetic drift open for Patricia and a synthetic ledger of $3.10:
+# agent            version  owner      pins                  baseline  promotion  spend                       open
+# barry            v6       @werkrbee  sha256:6744a28b94bb…  15 of 15  passes     unknown in 2026-11          0
+# charter-review   v1       @werkrbee  sha256:61494737059e…  -         no eval    unknown in 2026-11          0
+# code-review      v1       @werkrbee  sha256:907a208ede6d…  -         no eval    unknown in 2026-11          0
+# explore          v1       @werkrbee  sha256:5b8159b6fb07…  -         no eval    unknown in 2026-11          0
+# patricia         v10      @werkrbee  sha256:889e6d9f1306…  17 of 17  held       $3.10 of $25.00 in 2026-11  1
+# security-review  v1       @werkrbee  sha256:7e67cd98c8cf…  -         no eval    unknown in 2026-11          0
+
+python3 hives/agents-hive/scripts/roster.py show patricia \
+  --ledger patricia=ledger.jsonl --ceiling patricia=25 --queue-dir ~/.local/state/workflows-hive/queue
+```
+
+It is read-only and needs no credentials beyond reading the files it's given. Promotion is
+trust_eval.py's own rule over the same files, but the roster reads the review queue as it
+is on disk rather than through the engine, so it never settles an item: an approval past
+its expiry shows as overdue, not expired, and an item it can't read is skipped. An agent
+with no eval reads `no eval`, which promotion refuses, in trust_eval.py's words. Each
+hosted server keeps its own ledger on its file share, which the roster doesn't reach; give
+a copy as `--ledger PERSONA=PATH`. A ledger entry names the passport it was spent under
+(#390), so a ledger several agents share can be given as `--ledger PATH`. Every entry
+given is counted once: for the listed passport it names; when it names none, for the agent
+whose own ledger it is in; otherwise as unattributed, never guessed. A ledger given twice
+is refused. An agent's spend reads unknown, never zero, unless its own ledger is given or
+an entry for that month names it, and so does a month whose entries name no dollars;
+unpriced and estimated entries are counted beside it. The monthly ceiling is a
+deployment's setting, given with `--ceiling`; a passport's budget is per run. `--json`
+prints the same as JSON: for `list`, the agents' rows and what is unattributed. It reads
+this hive's `passports/`. The policy and contract checkers read a product's files (#65),
+but the roster doesn't read a product's passports yet.
 
 ## Agent Cards (A2A)
 
@@ -202,6 +334,15 @@ be HTTPS, which is house policy and stricter than the spec. A contract adds a sk
 card when its `fulfilledBy` names `hives/skills-hive/skills/<persona>` or
 `hives/agents-hive/agents/<persona>`. CI runs the check. The cards aren't signed yet.
 
+A persona served over A2A's HTTP+JSON binding can also be described in OpenAPI 3.0, for a
+low-code platform that imports OpenAPI. `scripts/openapi.py` renders the document from a
+contract, as the card's skills are rendered: one operation, `SendMessage`, whose request's
+data part is the contract's `inputs` and whose completed task's artifact is its `output`,
+with Entra's OAuth2 flows as its security scheme. The A2A server serves it for a reviewer
+(`servers/a2a/README.md`). `scripts/openapi.py --check` renders one for every contract
+against a stand-in endpoint and checks it against the OpenAPI 3.0.3 rules it uses; CI runs
+the check.
+
 ## A2A server
 
 [`servers/a2a/`](servers/a2a) is a reference A2A server for one contract of one persona,
@@ -219,9 +360,61 @@ product, a $25 budget alert, and an eval for choosing Patricia's model. The main
 runs the deploy. It is live on Claude Sonnet 5.5, which the eval chose
 ([`deploy/azure/eval/RESULTS.md`](deploy/azure/eval/RESULTS.md)).
 
-Hosting Barry the same way is designed in
-[`design/hosted-barry.md`](design/hosted-barry.md): an agent loop on the workflows-hive
-engine, with gated actions pausing the task for a human's approval over A2A.
+Hosted Barry is the same server with the `orchestration` contract
+([`design/hosted-barry.md`](design/hosted-barry.md)): an agent loop on the workflows-hive
+engine, whose tools are delegation to Patricia and the tools a caller registers, with
+gated actions pausing the task for a person's approval over A2A. `deploy/azure/` deploys
+him beside Patricia, with his own identity and a $15 ceiling, and refuses to unless her
+ceiling is set to $5 or less. Until a werkrbee product's MCP server takes his Entra token,
+the one caller is
+[`servers/verify-mcp`](servers/verify-mcp), a one-tool MCP server he is checked against
+after each deploy ([`deploy/azure/README.md`](deploy/azure/README.md), "Hosted Barry").
+
+## Caller registrations
+
+A product that calls hosted Barry registers its tools for him in
+`registrations/<caller>/registration.json` (`schema/registration.schema.json`). A
+registration is server config, set when the caller is onboarded and never sent with a
+request. It names the caller's approval policy, which must be the Queen Bee's Charter or
+extend it, so every action the Charter gates stays gated. It lists the caller's MCP
+servers in mcp-hive's format, each a remote server with a Server Card, and the scope Barry
+asks his managed identity's token for when he calls it. And it maps each tool, keyed
+`<server>/<tool>`, either to an action in the policy's vocabulary or as a fact source,
+which the server calls itself and the model is never offered. A tool that isn't listed is
+never offered, and a call to it is denied.
+
+An action's map says where each part of the request the policy decides comes from, so the
+model can choose a call's arguments without vouching for a fact that unlocks it
+([`design/hosted-barry.md`](design/hosted-barry.md), "Actions, facts and trust"):
+
+- **Scope values** come from the call's arguments (`{"from": "argument", "path":
+  "channel"}`), or are fixed by the registration (`{"from": "value", ...}`).
+- **The trigger** is always the caller's: the `trigger` in the metadata of the request that
+  started the task, never the model's.
+- **Facts about the actor**, such as `actor.role`, come from the caller's request
+  (`{"from": "request", "field": "actor.role"}`), and every other fact from a lookup
+  (`{"from": "lookup", "tool": ..., "input": ..., "path": ...}`). A lookup's input comes
+  only from the call that will run, its subjects or the caller's request. A fact from the
+  call's arguments is refused.
+- **Subjects**, such as a message's recipients, are a list in the call's arguments. A
+  lookup whose input is `{"from": "subject"}` is made for each of them, and the fact holds
+  only when it is the same for every one. On a tool with subjects, every looked-up fact is
+  looked up this way: a lookup whose input takes no subject would be made once, so a fact
+  about one recipient, or none, could stand for all of them, and the check refuses it. A
+  lookup that fails, or recipients who disagree, leave the fact missing, and a missing fact
+  never satisfies a mandate or lets a call escape a prohibition.
+- **Present items** come from the arguments, a fixed value, the number of subjects
+  (`{"from": "count"}`) or a lookup, and each must be one the policy presents for that
+  action. An item with no value is shown as missing.
+
+`scripts/registrations.py` checks each registration, then runs the `cases.json` beside it:
+each case is a tool call, the caller's request and what lookups return, with the decision,
+rule, facts and presented values the policy must reach. CI runs it. Its `resolve()` turns a
+tool call into that request, for the orchestration executor to decide. lineup's
+registration, against the `lineup-etiquette` policy, is the worked example
+([`registrations/lineup/`](registrations/lineup/registration.json)). Its `lineup` MCP
+server is illustrative: lineup sends through third-party connectors today, which take API
+keys rather than Barry's Entra token, so they can't be registered for him yet.
 
 ## Repository layout
 
@@ -245,28 +438,38 @@ agents-hive/
 │   ├── barry/passport.json
 │   ├── patricia/passport.json
 │   └── explore/  code-review/  security-review/  charter-review/
+├── lessons/                      # WHAT each has learned — plain-text lessons its passport pins
 ├── design/
 │   └── hosted-barry.md           # design note: hosting Barry over A2A
+├── registrations/                # WHAT a caller's tools do — tool-to-action maps for hosted Barry
+│   ├── lineup/registration.json  # the worked example, with its cases.json
+│   └── verify/registration.json  # the verify server, hosted Barry's one caller for now
 ├── servers/
-│   └── a2a/                      # a reference A2A server (Patricia's governance-review)
+│   ├── a2a/                      # a reference A2A server (Patricia's review, Barry's orchestration)
+│   └── verify-mcp/               # the one-tool MCP server hosted Barry is checked against
 ├── deploy/
-│   └── azure/                    # werkrbee's deployment of it
+│   └── azure/                    # werkrbee's deployment of them
 ├── schema/
 │   ├── execution-contract.schema.json
-│   └── passport.schema.json
-├── tests/                        # passport, card-link, trust eval and rollback tests
+│   ├── passport.schema.json
+│   └── registration.schema.json
+├── tests/                        # contract, passport, lesson, card-link, trust eval, roster, rollback and registration tests
 ├── adapters/                     # WHERE they run — harness taxonomy & overrides
 │   ├── claude-code/  cursor/  codex/  gemini-cli/  goose/  opencode/
-│   ├── kiro/  databricks-genie-code/  snowflake-cortex-code/
+│   ├── devin-desktop/  kiro/  cline/
+│   ├── databricks-genie-code/  snowflake-cortex-code/   # data workspaces
 │   └── github-copilot/
-│       └── scout/                # sub-harness (child of GitHub Copilot)
 ├── scripts/
 │   ├── install.py                # render personas into each harness's agent format
-│   ├── validate_contracts.py     # check contracts against the schema
+│   ├── validate_contracts.py     # check contracts against the schema, here or a product's
 │   ├── validate_passports.py     # check passports against the schema and their contracts
 │   ├── trust_eval.py             # judge drift, record evaluations, gate promotion
+│   ├── propose_cases.py          # propose eval cases from answered review items and drift
+│   ├── roster.py                 # list every agent: owner, version, pins, promotion, spend, open items
 │   ├── rollback.py               # find an earlier version's commit, record a rollback
-│   └── agent_card.py             # render and check A2A Agent Cards
+│   ├── registrations.py          # check caller registrations; resolve a tool call to a policy request
+│   ├── agent_card.py             # render and check A2A Agent Cards
+│   └── openapi.py                # render and check OpenAPI documents for A2A's HTTP+JSON binding
 ├── LICENSE
 └── README.md
 ```
@@ -296,12 +499,33 @@ python3 scripts/install.py --dry-run
 | Harness | Agent file |
 |---------|-----------|
 | Claude Code | `.claude/agents/<name>.md` |
-| GitHub Copilot | `.github/chatmodes/<name>.chatmode.md` |
-| Cursor | `.cursor/agents/<name>.md` † |
-| AGENTS.md ecosystem | `.agents/agents/<name>.md` |
+| GitHub Copilot | `.github/agents/<name>.agent.md` (custom agents, which replaced chat modes) |
+| Cursor | `.cursor/agents/<name>.md` (`readonly: true` when the agent's tools can't write) |
+| Codex | `.codex/agents/<name>.toml` (TOML, the prompt as `developer_instructions`) |
+| Gemini CLI and Antigravity | `.agents/agents/<name>.md` (Antigravity's; `name` and `description` only) |
+| Devin Desktop | `.devin/agents/<name>.md` (`tools` as `allowed-tools`, in Devin's names) |
+| Kiro | `.kiro/agents/<name>.md` (`tools` in Kiro's categories: `read`, `write`, `shell`, `web`) |
+| OpenCode | `.opencode/agents/<name>.md` (`mode: subagent`; the actions its `tools` lack become deny rules) |
+| Cline | `.cline/agents/<name>.yaml` (frontmatter and a body, which Cline reads only from `.yaml`; `tools` in ClineCore's names) |
+| Goose | `.goose/recipes/<name>.yaml` (a recipe, the prompt as `instructions`; `extensions` grants only the tools its `tools` map to) |
+| AGENTS.md ecosystem | `.agents/agents/<name>.md` (`name` and `description` only, since Antigravity reads it) |
 
-† Cursor's agent path/format is best-effort — confirm against current docs. Codex,
-Gemini CLI, Goose, Kiro, and the data-cloud harnesses fall back to `.agents/agents/`.
+The data-cloud harnesses fall back to `.agents/agents/`. Codex and
+Antigravity can't take an agent's `tools` list, and neither can the shared folder Antigravity
+reads, so the installer warns for each agent that has one and says how to keep the session
+read-only.
+
+Cursor's `readonly` classification ignores tool scopes such as `Bash(git:*)` and
+treats `Task`, `Agent` and every `mcp__*` tool as possible writers. These agents get
+no `readonly` flag; `Read, Grep, Glob` stays read-only. A tool's MCP name alone does
+not establish that it only reads.
+
+For Devin, Kiro and Cline, an unmapped tool is left out with a warning naming it;
+the agent keeps every tool that does map. Add a required native tool by hand after
+reviewing its scope. If none of an agent's tools map, installation fails before writing
+that agent's file, including with `--dry-run`. This avoids default tool access without
+relying on an empty list's behavior. An agent without a tools list keeps the harness's
+default behavior.
 
 ## Adding an agent
 

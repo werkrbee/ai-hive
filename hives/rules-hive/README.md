@@ -86,7 +86,19 @@ opted in.
 `scripts/check_policy.py` checks each policy against the schema and the vocabulary, then
 runs the `cases.json` beside it: each case is a request and the decision the policy must
 reach, optionally with the rule that must decide it and what the approval must present.
-CI runs it. The workflows-hive engine applies a policy at runtime: a step lists the
+CI runs it. A product that pins ai-hive checks its own policies by passing them:
+
+```bash
+python3 ai-hive/hives/rules-hive/scripts/check_policy.py policies/*/policy.json
+```
+
+Each product policy is checked against the same schema and vocabulary, and the
+`cases.json` beside it runs as it does here. A product's policy names the policy it
+extends relative to itself, starting `./` or `../`, so it can reach the Charter's policy in
+the pinned copy: `"extends": "../../ai-hive/hives/rules-hive/rules/queen-charter/policy.json"`.
+A policy in this repo names it from the repo root, under `hives/`.
+
+The workflows-hive engine applies a policy at runtime: a step lists the
 actions it takes, and the engine decides each one with this checker's rules before the
 step runs (see [workflows-hive](../workflows-hive/README.md#run-a-workflow)).
 
@@ -142,19 +154,20 @@ rules-hive/
 │   └── lineup-etiquette/         # a product policy that extends the Charter's
 ├── adapters/                     # WHERE they apply — harness taxonomy & overrides
 │   ├── claude-code/  cursor/  codex/  gemini-cli/  goose/  opencode/
-│   ├── kiro/  databricks-genie-code/  snowflake-cortex-code/
+│   ├── devin-desktop/  kiro/  cline/
+│   ├── databricks-genie-code/  snowflake-cortex-code/   # data workspaces
 │   └── github-copilot/
-│       └── scout/                # sub-harness (child of GitHub Copilot)
 ├── scripts/
 │   ├── install.sh                # render a ruleset into per-harness instruction files
 │   ├── install.ps1               # Windows equivalent
-│   └── check_policy.py           # check approval policies and their cases
+│   └── check_policy.py           # check approval policies and their cases, here or a product's
+├── tests/                        # product policy tests
 ├── LICENSE
 └── README.md
 ```
 
 Same two-axis model as skills-hive: `rules/` is the portable content; `adapters/`
-is the harness taxonomy (Scout nests under GitHub Copilot).
+is the harness taxonomy (`harnesses.json` lists it).
 
 ## Install
 
@@ -183,12 +196,16 @@ On Windows: `.\scripts\install.ps1 -Dir C:\path\to\project`.
 
 | Harness | Instruction file (project) |
 |---------|----------------------------|
-| AGENTS.md standard (Codex, opencode, Kiro, Amp, Jules, …) | `AGENTS.md` |
+| AGENTS.md standard (Codex, Amp, Jules, …) | `AGENTS.md` |
 | Claude Code | `CLAUDE.md` (or `~/.claude/CLAUDE.md`) |
 | Cursor | `.cursor/rules/<ruleset>.mdc` |
 | GitHub Copilot | `.github/copilot-instructions.md` |
-| Gemini CLI | `GEMINI.md` |
-| Goose | `.goosehints` |
+| Gemini CLI and Antigravity | `GEMINI.md` (or `~/.gemini/GEMINI.md`) |
+| Devin Desktop | `.devin/rules/<ruleset>.md` with `trigger: always_on` (or `~/.devin/global_rules.md`) |
+| Kiro | `AGENTS.md` (or `~/.kiro/steering/AGENTS.md`) |
+| Cline | `.cline/rules/<ruleset>.md` (or `~/.cline/rules/<ruleset>.md`) |
+| OpenCode | `AGENTS.md` (or `~/.config/opencode/AGENTS.md`) |
+| Goose | `AGENTS.md` (or `~/.config/goose/AGENTS.md`), read beside `.goosehints` |
 
 Filenames evolve — confirm against each harness's current docs. When in doubt,
 `AGENTS.md` is the widest-supported shared standard.

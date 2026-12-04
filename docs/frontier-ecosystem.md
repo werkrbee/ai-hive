@@ -31,9 +31,11 @@ knowledge-hive's memory isn't tied to an agent's passport. A model swap is check
 against the suite the agent already has, and keeps nothing the agent built up. This is
 the letter's central test, and ai-hive doesn't meet it yet.
 
-Answered review items and drift become proposed eval cases, added through a reviewed
-change (#146). An agent's lessons become plain-text memory pinned in its passport, and a
-model swap must pass the eval with them (#147).
+Answered review items and confirmed drift now become proposed eval cases, which a person
+adds to a suite through a reviewed change and a new baseline; agents-hive's
+`scripts/propose_cases.py` writes them (#146). An agent's lessons are plain-text memory
+entries pinned in its passport, each with the cases it came from, and a model swap must
+earn a baseline that meets them (#147).
 
 ## Attacks on the agent
 
@@ -45,15 +47,16 @@ adversarial cases, marked critical, before he deploys (#139).
 
 ## Steering a run
 
-A run paused for approval can be approved or denied, nothing else. Delegating a goal
-needs a person to be able to say what to do instead, and the run to carry on with it,
-without that direction widening what the policy allows (#145).
+Delegating a goal needs a person to be able to say what to do instead, and the run to
+carry on with it, without that direction widening what the policy allows. An answer to
+an agent's paused call can now carry direction, which reaches the model with the call's
+result; a denial with direction declines the call and the run carries on (#145).
 
 ## Cost per outcome
 
 `interface-independence.md` says to track cost per accepted outcome alongside raw token
-consumption, but nothing does: the ledger records spend and `results.jsonl` records
-outcomes, and nothing joins them (#142).
+consumption. The ledger records spend and `results.jsonl` records outcomes, and
+knowledge-hive's `scripts/outcomes.py` joins them per agent and capability (#142).
 
 ## Following a run
 
@@ -82,7 +85,7 @@ Three of the letter's themes wait, with no issue yet. Grounding agents in a busi
 systems of record (the letter's context engine) belongs to mcp-hive's connectors and the
 sub-agent boundary on cached context (#130) first. Running models on the device needs a
 product that asks for it. Routing each job to the model with the best cost per outcome
-needs that cost measured first (#142).
+can start from that cost, now measured (#142).
 
 The learning loop is tracked on the `P2.2 — learning loop` milestone (epic #140), after
 hosted Barry; the adversarial cases join the assurance loop (#122).

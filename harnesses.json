@@ -1,0 +1,1294 @@
+{
+  "$comment": "The harness registry: the only place a harness, its category and tier, its install paths, and its capability and price row are written down. Read through scripts/harnesses.py, which renders the row as docs/harness-matrix.md. Ranking, categories and the cost unit: docs/harness-ecosystem.md. Paths use ~ for the home directory and {name} for the ruleset or agent name; a capability's path is where the harness reads it, in the harness's own placeholders such as <project>, or for headless the command that runs it. A capability is supported true, false or \"unknown\"; anything but unknown names its source and the date checked. Model prices are dollars per million tokens; a launch price that ends names its last day as until, and the price after it as then. A row's capabilities and cost, and every model's price, go stale 30 days after they're checked. A row is verified once every field is checked against the vendor's docs; a verified pro-code row records one run each of Barry and Patricia in the harness, and a verified low-code row records one run of Patricia called from the platform, in the shape CONTRIBUTING.md describes.",
+  "version": 1,
+  "categories": {
+    "pro-code": "Coding agents that read a repository; the House installs its artifacts into them.",
+    "low-code": "Visual agent builders; the House reaches them over MCP and A2A.",
+    "data-workspace": "Agents inside one data platform; installable, outside both tens.",
+    "standard": "An open standard many harnesses read, used as an install target of its own."
+  },
+  "tiers": {
+    "top-ten": "One of the ten its category commits to, held to the conformance check.",
+    "watch": "One monthly check's evidence from its category's ten."
+  },
+  "models": {
+    "claude-sonnet-5-5": {
+      "name": "Claude Sonnet 5.5",
+      "input": 2,
+      "cached": 0.1,
+      "output": 10,
+      "source": "https://platform.claude.com/docs/en/about-claude/pricing",
+      "checked": "2026-11-10"
+    },
+    "claude-opus-5-5": {
+      "name": "Claude Opus 5.5",
+      "input": 4,
+      "cached": 0.2,
+      "output": 20,
+      "source": "https://platform.claude.com/docs/en/about-claude/pricing",
+      "checked": "2026-11-10"
+    },
+    "claude-fable-5-1": {
+      "name": "Claude Fable 5.1",
+      "input": 10,
+      "cached": 0.25,
+      "output": 50,
+      "source": "https://platform.claude.com/docs/en/about-claude/pricing",
+      "checked": "2026-11-10"
+    },
+    "claude-haiku-5-5": {
+      "name": "Claude Haiku 5.5 (prompts up to 100,000 tokens)",
+      "input": 0.1,
+      "cached": 0.01,
+      "output": 0.5,
+      "source": "https://platform.claude.com/docs/en/about-claude/pricing",
+      "checked": "2026-11-10"
+    },
+    "gpt-5-5": {
+      "name": "GPT-5.5",
+      "input": 5,
+      "cached": 0.5,
+      "output": 30,
+      "source": "https://developers.openai.com/api/docs/pricing",
+      "checked": "2026-11-10"
+    },
+    "gemini-3-1-pro": {
+      "name": "Gemini 3.1 Pro (prompts up to 200,000 tokens)",
+      "input": 2,
+      "cached": 0.2,
+      "output": 12,
+      "source": "https://ai.google.dev/gemini-api/docs/pricing",
+      "checked": "2026-11-10"
+    },
+    "gemini-4-argon": {
+      "name": "Gemini 4 Argon",
+      "input": 4,
+      "cached": 0.2,
+      "output": 20,
+      "source": "https://aistudio.google.com/docs/pricing",
+      "checked": "2026-12-01"
+    },
+    "gemini-3-8-flash": {
+      "name": "Gemini 3.8 Flash",
+      "input": 0.75,
+      "cached": 0.075,
+      "output": 3.75,
+      "until": "2026-12-31",
+      "then": {"input": 1.5, "cached": 0.15, "output": 7.5},
+      "source": "https://aistudio.google.com/docs/pricing",
+      "checked": "2026-11-11"
+    },
+    "gpt-6-luna": {
+      "name": "GPT-6 Luna (prompts up to 272,000 tokens)",
+      "input": 0.1,
+      "cached": 0.01,
+      "output": 0.5,
+      "source": "https://docs.github.com/en/copilot/reference/copilot-billing/models-and-pricing",
+      "checked": "2026-11-10"
+    },
+    "mai-code-1-1-flash": {
+      "name": "MAI-Code-1.1-Flash",
+      "input": 0.2,
+      "cached": 0.02,
+      "output": 1.2,
+      "source": "https://docs.github.com/en/copilot/reference/copilot-billing/models-and-pricing",
+      "checked": "2026-11-10"
+    },
+    "gpt-6-1-sol": {
+      "name": "GPT-6.1 Sol (prompts up to 272,000 tokens)",
+      "input": 2,
+      "cached": 0.1,
+      "output": 10,
+      "source": "https://developers.openai.com/api/docs/pricing",
+      "checked": "2026-11-10"
+    },
+    "grok-4-7": {
+      "name": "Grok 4.7 (prompts up to 256,000 tokens)",
+      "input": 2,
+      "cached": 0.5,
+      "output": 6,
+      "source": "https://cursor.com/docs/models-and-pricing",
+      "checked": "2026-11-10"
+    },
+    "swe-2": {
+      "name": "SWE-2 (Cognition's model; free on self-serve plans to 2026-11-30)",
+      "input": 3,
+      "cached": 0.3,
+      "output": 15,
+      "source": "https://docs.devin.ai/desktop/models",
+      "checked": "2026-11-11"
+    },
+    "gpt-5-6-terra": {
+      "name": "GPT-5.6 Terra (prompts up to 272,000 tokens)",
+      "input": 2,
+      "cached": 0.2,
+      "output": 12,
+      "source": "https://developers.openai.com/api/docs/pricing",
+      "checked": "2026-11-12"
+    }
+  },
+  "harnesses": [
+    {
+      "id": "claude-code",
+      "name": "Claude Code",
+      "vendor": "Anthropic",
+      "category": "pro-code",
+      "tier": "top-ten",
+      "rank": 1,
+      "adapter": "claude-code",
+      "surfaces": {
+        "skills": {"global": "~/.claude/skills", "project": ".claude/skills", "windows_order": 3, "windows_aliases": ["claude"]},
+        "rules": {"global": "~/.claude/CLAUDE.md", "project": "CLAUDE.md", "windows_default_order": 2},
+        "agents": {"project": ".claude/agents/{name}.md", "keys": ["name", "description", "tools", "model"]},
+        "mcp": {
+          "format": "json",
+          "project": ".mcp.json",
+          "keys": {"project": "mcpServers", "global": "mcpServers"},
+          "env": {"project": "${%s}", "global": "${%s}"},
+          "global": "~/.claude.json",
+          "default_order": 1
+        }
+      },
+      "capabilities": {
+        "rules": {"supported": true, "source": "https://code.claude.com/docs/en/memory", "checked": "2026-11-10"},
+        "skills": {"supported": true, "source": "https://code.claude.com/docs/en/skills", "checked": "2026-11-10"},
+        "subagents": {"supported": true, "source": "https://code.claude.com/docs/en/sub-agents", "checked": "2026-11-10"},
+        "mcp": {
+          "supported": true,
+          "path": ".mcp.json",
+          "source": "https://code.claude.com/docs/en/mcp",
+          "checked": "2026-11-10"
+        },
+        "hooks": {
+          "supported": true,
+          "path": ".claude/settings.json",
+          "source": "https://code.claude.com/docs/en/hooks",
+          "checked": "2026-11-10"
+        },
+        "memory": {
+          "supported": true,
+          "path": "~/.claude/projects/<project>/memory/",
+          "source": "https://code.claude.com/docs/en/memory",
+          "checked": "2026-11-10"
+        },
+        "permissions": {
+          "supported": true,
+          "path": ".claude/settings.json",
+          "source": "https://code.claude.com/docs/en/permissions",
+          "checked": "2026-11-10"
+        },
+        "headless": {
+          "supported": true,
+          "path": "claude -p",
+          "source": "https://code.claude.com/docs/en/headless",
+          "checked": "2026-11-10"
+        }
+      },
+      "cost": {
+        "unit": "Plan (Pro $20, Max $100, Ultra $200 a month; Team $25 or $125 a seat), or API tokens",
+        "tokens": {"basis": "list", "models": ["claude-sonnet-5-5", "claude-opus-5-5"]},
+        "sources": ["https://claude.com/pricing", "https://platform.claude.com/docs/en/about-claude/pricing"],
+        "checked": "2026-11-10"
+      },
+      "runs": [
+        {
+          "agent": "barry",
+          "date": "2026-11-10",
+          "version": "2.1.322",
+          "model": "claude-opus-5-5",
+          "how": "claude -p \"/barry Plan issue #234 …\" --permission-mode dontAsk",
+          "tokens": {"input": 8, "cache_write": 27089, "cached": 106063, "output": 2553},
+          "cost": "$0.29 at list price (Claude Code's own estimate)",
+          "result": "planned #234 in eight steps, each with an agent role; edited nothing"
+        },
+        {
+          "agent": "patricia",
+          "date": "2026-11-10",
+          "version": "2.1.322",
+          "model": "claude-opus-5-5",
+          "how": "claude -p --agent patricia \"Review the uncommitted diff …\" --permission-mode dontAsk",
+          "tokens": {"input": 12, "cache_write": 17819, "cached": 68779, "output": 2235},
+          "cost": "$0.20 at list price (Claude Code's own estimate)",
+          "result": "CONCERNS on the work in progress: the matrix wasn't redrawn; fixed before this commit"
+        }
+      ],
+      "verified": true
+    },
+    {
+      "id": "github-copilot",
+      "name": "GitHub Copilot",
+      "vendor": "GitHub",
+      "category": "pro-code",
+      "tier": "top-ten",
+      "rank": 2,
+      "adapter": "github-copilot",
+      "surfaces": {
+        "skills": {"global": "~/.copilot/skills", "project": ".agents/skills", "windows_order": 2, "windows_aliases": ["copilot"]},
+        "rules": {
+          "global": "~/.copilot/copilot-instructions.md",
+          "project": ".github/copilot-instructions.md",
+          "windows_default_order": 4
+        },
+        "agents": {"project": ".github/agents/{name}.agent.md", "keys": ["name", "description", "tools", "model"]},
+        "mcp": {
+          "format": "json",
+          "project": ".vscode/mcp.json",
+          "keys": {"project": "servers", "global": "mcpServers"},
+          "env": {"project": "${input:%s}", "global": null},
+          "global": "~/.copilot/mcp-config.json",
+          "default_order": 3
+        }
+      },
+      "capabilities": {
+        "rules": {
+          "supported": true,
+          "source": "https://docs.github.com/en/copilot/how-tos/copilot-cli/customize-copilot/add-custom-instructions",
+          "checked": "2026-11-10"
+        },
+        "skills": {
+          "supported": true,
+          "source": "https://docs.github.com/en/copilot/concepts/agents/about-agent-skills",
+          "checked": "2026-11-10"
+        },
+        "subagents": {
+          "supported": true,
+          "source": "https://docs.github.com/en/copilot/reference/custom-agents-configuration",
+          "checked": "2026-11-10"
+        },
+        "mcp": {
+          "supported": true,
+          "path": "~/.copilot/mcp-config.json",
+          "source": "https://docs.github.com/en/copilot/how-tos/copilot-cli/customize-copilot/add-mcp-servers",
+          "checked": "2026-11-10"
+        },
+        "hooks": {
+          "supported": true,
+          "path": ".github/hooks/",
+          "source": "https://docs.github.com/en/copilot/how-tos/copilot-cli/customize-copilot/use-hooks",
+          "checked": "2026-11-10"
+        },
+        "memory": {
+          "supported": true,
+          "source": "https://docs.github.com/en/copilot/concepts/agents/copilot-memory",
+          "checked": "2026-11-10"
+        },
+        "permissions": {
+          "supported": true,
+          "source": "https://docs.github.com/en/copilot/how-tos/copilot-cli/use-copilot-cli/allowing-tools",
+          "checked": "2026-11-10"
+        },
+        "headless": {
+          "supported": true,
+          "path": "copilot -p",
+          "source": "https://docs.github.com/en/copilot/how-tos/copilot-cli/use-copilot-cli/overview",
+          "checked": "2026-11-10"
+        }
+      },
+      "cost": {
+        "unit": "AI Credit, $0.01, spent per token at the model's rate; Pro $10, Pro+ $39 and Max $100 a month include 1,500, 7,000 and 20,000 credits",
+        "tokens": {"basis": "list", "models": ["claude-sonnet-5-5", "claude-opus-5-5"]},
+        "sources": [
+          "https://docs.github.com/en/copilot/concepts/billing/usage-based-billing-for-individuals",
+          "https://docs.github.com/en/copilot/reference/copilot-billing/models-and-pricing"
+        ],
+        "checked": "2026-11-10"
+      },
+      "runs": [
+        {
+          "agent": "barry",
+          "date": "2026-11-10",
+          "version": "1.0.108",
+          "model": "gpt-6-luna",
+          "how": "copilot -p \"/barry Plan issue #235 …\" --no-ask-user",
+          "tokens": {"input": 24, "cache_write": 43306, "cached": 203647, "output": 3437},
+          "cost": "0.92 AI credits ($0.009), as Copilot reports it",
+          "result": "planned #235 in steps, each with an agent role; auto model selection; edited nothing"
+        },
+        {
+          "agent": "patricia",
+          "date": "2026-11-10",
+          "version": "1.0.108",
+          "model": "mai-code-1-1-flash",
+          "how": "copilot -p \"/patricia Review the staged diff …\" --no-ask-user",
+          "tokens": {"input": 38536, "cache_write": 0, "cached": 134784, "output": 3787},
+          "cost": "1.49 AI credits ($0.015), as Copilot reports it",
+          "result": "PASS on the staged diff, with a short review; auto model selection; edited nothing"
+        }
+      ],
+      "verified": true
+    },
+    {
+      "id": "codex",
+      "name": "Codex",
+      "vendor": "OpenAI",
+      "category": "pro-code",
+      "tier": "top-ten",
+      "rank": 3,
+      "adapter": "codex",
+      "surfaces": {
+        "skills": {"global": "~/.agents/skills", "project": ".agents/skills", "windows_order": 5},
+        "rules": {"global": "~/.codex/AGENTS.md", "project": "AGENTS.md"},
+        "agents": {"project": ".codex/agents/{name}.toml", "format": "toml", "keys": ["name", "description", "model"]},
+        "mcp": {"format": "toml", "snippet": true, "global": "~/.codex/config.toml"}
+      },
+      "capabilities": {
+        "rules": {
+          "supported": true,
+          "source": "https://learn.chatgpt.com/docs/agent-configuration/agents-md",
+          "checked": "2026-11-10"
+        },
+        "skills": {"supported": true, "source": "https://learn.chatgpt.com/docs/build-skills", "checked": "2026-11-10"},
+        "subagents": {
+          "supported": true,
+          "source": "https://learn.chatgpt.com/docs/agent-configuration/subagents",
+          "checked": "2026-11-10"
+        },
+        "mcp": {
+          "supported": true,
+          "path": "~/.codex/config.toml",
+          "source": "https://learn.chatgpt.com/docs/extend/mcp",
+          "checked": "2026-11-10"
+        },
+        "hooks": {
+          "supported": true,
+          "path": ".codex/hooks.json",
+          "source": "https://learn.chatgpt.com/docs/hooks",
+          "checked": "2026-11-10"
+        },
+        "memory": {"supported": true, "source": "https://learn.chatgpt.com/docs/customization/memories", "checked": "2026-11-10"},
+        "permissions": {
+          "supported": true,
+          "path": "~/.codex/config.toml",
+          "source": "https://learn.chatgpt.com/docs/agent-approvals-security",
+          "checked": "2026-11-10"
+        },
+        "headless": {
+          "supported": true,
+          "path": "codex exec",
+          "source": "https://learn.chatgpt.com/docs/non-interactive-mode",
+          "checked": "2026-11-10"
+        }
+      },
+      "cost": {
+        "unit": "ChatGPT plan (Plus $20; Pro $100, $200 or $500; Business $25 a user), then credits per token at Codex's rate card; or API tokens at list price",
+        "tokens": {"basis": "list", "models": ["gpt-6-1-sol"]},
+        "sources": ["https://learn.chatgpt.com/docs/pricing", "https://developers.openai.com/api/docs/pricing"],
+        "checked": "2026-11-10"
+      },
+      "runs": [
+        {
+          "agent": "barry",
+          "date": "2026-11-10",
+          "version": "0.167.0",
+          "model": "gpt-6-1-sol",
+          "how": "codex exec \"Use the barry skill. Plan issue #236 …\" --sandbox read-only",
+          "tokens": {"input": 29198, "cache_write": 0, "cached": 191360, "output": 1098},
+          "cost": "not reported by Codex; 2.21 credits at its rate card, $0.09 at API list price",
+          "result": "planned #236 in steps, each with an agent role; edited nothing (gh was blocked by the sandbox, so it read the issue another way)"
+        },
+        {
+          "agent": "patricia",
+          "date": "2026-11-10",
+          "version": "0.167.0",
+          "model": "gpt-6-1-sol",
+          "how": "codex exec \"Use the patricia skill. Review the staged diff …\" --sandbox read-only",
+          "tokens": {"input": 25112, "cache_write": 0, "cached": 135168, "output": 608},
+          "cost": "not reported by Codex; 1.75 credits at its rate card, $0.07 at API list price",
+          "result": "CONCERNS: Codex agent files drop the tools restriction; answered with an install warning and a guide note"
+        }
+      ],
+      "verified": true
+    },
+    {
+      "id": "cursor",
+      "name": "Cursor",
+      "vendor": "Anysphere",
+      "category": "pro-code",
+      "tier": "top-ten",
+      "rank": 4,
+      "adapter": "cursor",
+      "surfaces": {
+        "skills": {"global": "~/.cursor/skills", "project": ".cursor/skills", "windows_order": 4},
+        "rules": {"project": ".cursor/rules/{name}.mdc", "windows_default_order": 3},
+        "agents": {"project": ".cursor/agents/{name}.md", "keys": ["name", "description", "readonly", "model"]},
+        "mcp": {
+          "format": "json",
+          "project": ".cursor/mcp.json",
+          "keys": {"project": "mcpServers", "global": "mcpServers"},
+          "env": {"project": "${env:%s}", "global": "${env:%s}"},
+          "global": "~/.cursor/mcp.json",
+          "default_order": 2
+        }
+      },
+      "capabilities": {
+        "rules": {"supported": true, "source": "https://cursor.com/docs/rules", "checked": "2026-11-10"},
+        "skills": {"supported": true, "source": "https://cursor.com/docs/skills", "checked": "2026-11-10"},
+        "subagents": {"supported": true, "source": "https://cursor.com/docs/subagents", "checked": "2026-11-10"},
+        "mcp": {
+          "supported": true,
+          "path": ".cursor/mcp.json",
+          "source": "https://cursor.com/docs/mcp",
+          "checked": "2026-11-10"
+        },
+        "hooks": {
+          "supported": true,
+          "path": ".cursor/hooks.json",
+          "source": "https://cursor.com/docs/hooks",
+          "checked": "2026-11-10"
+        },
+        "memory": {"supported": false, "source": "https://cursor.com/docs/rules", "checked": "2026-11-10"},
+        "permissions": {
+          "supported": true,
+          "path": ".cursor/cli.json",
+          "source": "https://cursor.com/docs/cli/reference/permissions",
+          "checked": "2026-11-10"
+        },
+        "headless": {
+          "supported": true,
+          "path": "agent -p",
+          "source": "https://cursor.com/docs/cli/headless",
+          "checked": "2026-11-10"
+        }
+      },
+      "cost": {
+        "unit": "The X Subscription: Plus $8, Premium $30, Super $100, Ultra $200 a month, with a weekly pool for Cursor's models; third-party models at API list price from prepaid credit (Premium and up); Teams $30, $100 or $200 a seat",
+        "tokens": {
+          "basis": "list",
+          "fee": 0.25,
+          "fee_applies": "Teams and Enterprise",
+          "fee_cached": true,
+          "fee_exempt_below": 0.1,
+          "models": ["claude-sonnet-5-5"]
+        },
+        "sources": ["https://cursor.com/docs/models-and-pricing", "https://cursor.com/docs/account/teams/pricing"],
+        "checked": "2026-11-19"
+      },
+      "runs": [
+        {
+          "agent": "barry",
+          "date": "2026-11-10",
+          "version": "2026.11.10-731fb78",
+          "model": "grok-4-7",
+          "how": "agent -p \"Use the barry skill. Plan issue #237 …\" --model grok-4.7-medium --trust",
+          "tokens": {"input": 38264, "cache_write": 0, "cached": 292864, "output": 7401},
+          "cost": "from the Free plan's pool; $0.27 at Grok 4.7's per-token rate",
+          "result": "planned #237 in steps, each with an agent role; edited nothing (print mode without --force blocked gh, so it worked from the repo)"
+        }
+      ],
+      "verified": false
+    },
+    {
+      "id": "gemini-cli",
+      "name": "Gemini CLI and Antigravity",
+      "vendor": "Google",
+      "category": "pro-code",
+      "tier": "top-ten",
+      "rank": 5,
+      "adapter": "gemini-cli",
+      "surfaces": {
+        "skills": {"global": "~/.gemini/skills", "project": ".agents/skills", "windows_order": 6, "windows_aliases": ["gemini"]},
+        "rules": {"global": "~/.gemini/GEMINI.md", "project": "GEMINI.md", "windows_default_order": 5},
+        "agents": {"project": ".agents/agents/{name}.md", "keys": ["name", "description"]},
+        "mcp": {
+          "format": "json",
+          "project": ".agents/mcp_config.json",
+          "keys": {"project": "mcpServers", "global": "mcpServers"},
+          "env": {"project": null, "global": null},
+          "global": "~/.gemini/config/mcp_config.json"
+        }
+      },
+      "capabilities": {
+        "rules": {"supported": true, "source": "https://antigravity.google/docs/rules", "checked": "2026-11-11"},
+        "skills": {"supported": true, "source": "https://antigravity.google/docs/skills", "checked": "2026-11-11"},
+        "subagents": {"supported": true, "source": "https://antigravity.google/docs/subagents", "checked": "2026-11-11"},
+        "mcp": {
+          "supported": true,
+          "path": ".agents/mcp_config.json",
+          "source": "https://antigravity.google/docs/mcp",
+          "checked": "2026-11-11"
+        },
+        "hooks": {
+          "supported": true,
+          "path": ".agents/hooks.json",
+          "source": "https://antigravity.google/docs/hooks",
+          "checked": "2026-11-11"
+        },
+        "memory": {"supported": false, "source": "https://antigravity.google/docs/rules", "checked": "2026-11-11"},
+        "permissions": {
+          "supported": true,
+          "path": "~/.gemini/antigravity-cli/settings.json",
+          "source": "https://antigravity.google/docs/permissions",
+          "checked": "2026-11-11"
+        },
+        "headless": {
+          "supported": true,
+          "path": "agy -p",
+          "source": "https://antigravity.google/docs/cli/headless",
+          "checked": "2026-11-11"
+        }
+      },
+      "cost": {
+        "unit": "Antigravity: free with a weekly limit, or Google AI Pro $19.99 or Ultra $99.99 or $199.99 a month with higher limits and AI credits beyond them; teams through Gemini Enterprise from $30 a seat. Gemini CLI: a paid Gemini API key at list price, or Gemini Code Assist Standard or Enterprise",
+        "tokens": {"basis": "list", "models": ["gemini-4-argon"]},
+        "sources": [
+          "https://antigravity.google/pricing",
+          "https://gemini.google/plans/",
+          "https://antigravity.google/docs/plans",
+          "https://developers.googleblog.com/an-important-update-transitioning-gemini-cli-to-antigravity-cli/"
+        ],
+        "checked": "2026-11-11"
+      },
+      "runs": [
+        {
+          "agent": "barry",
+          "date": "2026-11-11",
+          "version": "1.5.5",
+          "model": "gemini-3-8-flash",
+          "how": "agy -p \"Use the barry skill. Plan issue #238 …\" --settings '{\"permissions\":{\"deny\":[\"write_file(*)\"]}}'",
+          "tokens": {"input": 118485, "cache_write": 0, "cached": 786515, "output": 12680},
+          "cost": "from the free plan's weekly limit; $0.20 at Gemini 3.8 Flash's per-token rate",
+          "result": "planned #238 in steps, each with an agent role mapped to Antigravity's; edited nothing (headless mode soft-denied gh, so the issue's text was given as a file)"
+        },
+        {
+          "agent": "patricia",
+          "date": "2026-11-11",
+          "version": "1.5.5",
+          "model": "gemini-3-8-flash",
+          "how": "agy -p \"Use the patricia skill. Review the staged diff …\" --settings '{\"permissions\":{\"deny\":[\"write_file(*)\"]}}'",
+          "tokens": {"input": 158824, "cache_write": 0, "cached": 1620647, "output": 40532},
+          "cost": "from the free plan's weekly limit; $0.39 at Gemini 3.8 Flash's per-token rate",
+          "result": "PASS on the staged diff, noting the runs still to record; edited nothing"
+        }
+      ],
+      "verified": true
+    },
+    {
+      "id": "devin-desktop",
+      "name": "Devin Desktop",
+      "vendor": "Cognition",
+      "category": "pro-code",
+      "tier": "top-ten",
+      "rank": 6,
+      "adapter": "devin-desktop",
+      "surfaces": {
+        "skills": {"global": "~/.config/devin/skills", "project": ".devin/skills"},
+        "rules": {"global": "~/.devin/global_rules.md", "project": ".devin/rules/{name}.md"},
+        "agents": {"project": ".devin/agents/{name}.md", "keys": ["name", "description", "allowed-tools", "model"]},
+        "mcp": {
+          "format": "json",
+          "project": ".devin/mcp_config.json",
+          "keys": {"project": "mcpServers", "global": "mcpServers"},
+          "env": {"project": null, "global": null},
+          "global": "~/.config/devin/mcp_config.json"
+        }
+      },
+      "capabilities": {
+        "rules": {
+          "supported": true,
+          "source": "https://docs.devin.ai/desktop/devin-local/customizations",
+          "checked": "2026-11-11"
+        },
+        "skills": {
+          "supported": true,
+          "source": "https://docs.devin.ai/desktop/devin-local/customizations",
+          "checked": "2026-11-11"
+        },
+        "subagents": {"supported": true, "source": "https://docs.devin.ai/cli/subagents", "checked": "2026-11-11"},
+        "mcp": {
+          "supported": true,
+          "path": ".devin/mcp_config.json",
+          "source": "https://docs.devin.ai/cli/extensibility/mcp/configuration",
+          "checked": "2026-11-11"
+        },
+        "hooks": {
+          "supported": true,
+          "path": ".devin/hooks.v1.json",
+          "source": "https://docs.devin.ai/cli/extensibility/hooks/overview",
+          "checked": "2026-11-11"
+        },
+        "memory": {"supported": false, "source": "https://docs.devin.ai/desktop/devin-local/overview", "checked": "2026-11-11"},
+        "permissions": {
+          "supported": true,
+          "path": ".devin/config.json",
+          "source": "https://docs.devin.ai/cli/reference/permissions",
+          "checked": "2026-11-11"
+        },
+        "headless": {
+          "supported": true,
+          "path": "devin -p",
+          "source": "https://docs.devin.ai/cli/reference/commands",
+          "checked": "2026-11-11"
+        }
+      },
+      "cost": {
+        "unit": "Plan with a daily and weekly token quota shared by Devin Desktop, Devin CLI and Devin sessions (Free; Pro $20, Max $200 a month; Teams $80 a month plus $40 a full seat), then extra usage at the model's API list price; Enterprise in ACUs",
+        "tokens": {"basis": "list", "models": ["swe-2"]},
+        "sources": [
+          "https://docs.devin.ai/admin/billing/self-serve",
+          "https://docs.devin.ai/desktop/accounts/quota",
+          "https://docs.devin.ai/desktop/devin-desktop-faq"
+        ],
+        "checked": "2026-11-11"
+      },
+      "verified": false
+    },
+    {
+      "id": "kiro",
+      "name": "Kiro",
+      "vendor": "AWS",
+      "category": "pro-code",
+      "tier": "top-ten",
+      "rank": 7,
+      "adapter": "kiro",
+      "surfaces": {
+        "skills": {"global": "~/.kiro/skills", "project": ".kiro/skills", "windows_order": 7},
+        "rules": {"global": "~/.kiro/steering/AGENTS.md", "project": "AGENTS.md"},
+        "agents": {"project": ".kiro/agents/{name}.md", "keys": ["name", "description", "tools", "model"]},
+        "mcp": {
+          "format": "json",
+          "project": ".kiro/settings/mcp.json",
+          "keys": {"project": "mcpServers", "global": "mcpServers"},
+          "env": {"project": "${%s}", "global": "${%s}"},
+          "global": "~/.kiro/settings/mcp.json"
+        }
+      },
+      "capabilities": {
+        "rules": {"supported": true, "source": "https://kiro.dev/docs/steering/", "checked": "2026-11-11"},
+        "skills": {"supported": true, "source": "https://kiro.dev/docs/skills/", "checked": "2026-11-11"},
+        "subagents": {"supported": true, "source": "https://kiro.dev/docs/custom-agents/subagents/", "checked": "2026-11-11"},
+        "mcp": {"supported": true, "source": "https://kiro.dev/docs/mcp/configuration/", "checked": "2026-11-11"},
+        "hooks": {"supported": true, "source": "https://kiro.dev/docs/hooks/", "checked": "2026-11-11"},
+        "memory": {"supported": true, "source": "https://kiro.dev/docs/memory/", "checked": "2026-11-11"},
+        "permissions": {"supported": true, "source": "https://kiro.dev/docs/permissions/", "checked": "2026-11-11"},
+        "headless": {"supported": true, "source": "https://kiro.dev/docs/cli/headless/", "checked": "2026-11-11"}
+      },
+      "cost": {
+        "unit": "Credit, used fractionally by each request and scaled by the model's multiplier against Auto (Claude Sonnet 5.5 1.3x, Opus 5.5 2x); Free 50 a month, Pro $20 for 1,000, Pro+ $40 for 2,000, Pro Max $100 for 5,000, Power $200 for 10,000, Teams $20 a seat for 500 pooled; more at $0.04 a credit",
+        "tokens": {"basis": "not-published"},
+        "sources": [
+          "https://kiro.dev/pricing/",
+          "https://kiro.dev/docs/billing/",
+          "https://kiro.dev/docs/models/available-models/"
+        ],
+        "checked": "2026-11-11"
+      },
+      "verified": false
+    },
+    {
+      "id": "cline",
+      "name": "Cline",
+      "vendor": "Cline",
+      "category": "pro-code",
+      "tier": "top-ten",
+      "rank": 8,
+      "adapter": "cline",
+      "surfaces": {
+        "skills": {"global": "~/.cline/skills", "project": ".cline/skills"},
+        "rules": {"global": "~/.cline/rules/{name}.md", "project": ".cline/rules/{name}.md"},
+        "agents": {"project": ".cline/agents/{name}.yaml", "keys": ["name", "description", "tools"]},
+        "mcp": {
+          "format": "json",
+          "global": "~/.cline/data/settings/cline_mcp_settings.json",
+          "keys": {"global": "mcpServers"},
+          "env": {"global": null}
+        }
+      },
+      "capabilities": {
+        "rules": {"supported": true, "source": "https://docs.cline.bot/customization/cline-rules", "checked": "2026-11-12"},
+        "skills": {"supported": true, "source": "https://docs.cline.bot/customization/skills", "checked": "2026-11-12"},
+        "subagents": {"supported": true, "source": "https://docs.cline.bot/features/subagents", "checked": "2026-11-12"},
+        "mcp": {"supported": true, "source": "https://docs.cline.bot/mcp/mcp-overview", "checked": "2026-11-12"},
+        "hooks": {"supported": true, "source": "https://docs.cline.bot/sdk/plugins", "checked": "2026-11-12"},
+        "memory": {"supported": false, "source": "https://docs.cline.bot/best-practices/memory-bank", "checked": "2026-11-12"},
+        "permissions": {"supported": true, "source": "https://docs.cline.bot/features/auto-approve", "checked": "2026-11-12"},
+        "headless": {"supported": true, "source": "https://docs.cline.bot/cli/cli-reference", "checked": "2026-11-12"}
+      },
+      "cost": {
+        "unit": "Free and open source; inference on your own key, or Cline credits at cost (pay as you go); ClinePass $9.99 a month for open coding models; Enterprise custom",
+        "tokens": {"basis": "list", "models": ["claude-sonnet-5-5"]},
+        "sources": [
+          "https://cline.bot/pricing",
+          "https://docs.cline.bot/getting-started/cline-provider",
+          "https://docs.cline.bot/getting-started/clinepass"
+        ],
+        "checked": "2026-11-12"
+      },
+      "verified": true,
+      "runs": [
+        {
+          "agent": "barry",
+          "date": "2026-11-12",
+          "version": "3.0.74",
+          "model": "gpt-5-6-terra",
+          "how": "cline --json --plan \"Use the barry skill. Plan issue #241 …\" (signed in with a ChatGPT plan, provider openai-codex)",
+          "tokens": {"input": 38294, "cache_write": 0, "cached": 33792, "output": 2636},
+          "cost": "from the ChatGPT plan's included usage; $0.11 at GPT-5.6 Terra's list price",
+          "result": "planned #241 in steps, each with a role mapped to Cline's agents and what to delegate; edited nothing"
+        },
+        {
+          "agent": "patricia",
+          "date": "2026-11-12",
+          "version": "3.0.74",
+          "model": "gpt-5-6-terra",
+          "how": "cline --json --plan \"Use the patricia skill. Review the staged diff …\" (signed in with a ChatGPT plan, provider openai-codex)",
+          "tokens": {"input": 65354, "cache_write": 0, "cached": 242688, "output": 3662},
+          "cost": "from the ChatGPT plan's included usage; $0.22 at GPT-5.6 Terra's list price",
+          "result": "CONCERNS on the staged diff only because these runs weren't recorded yet and the installer checks outran its 30-second command limit; found the secret handling sound; edited nothing"
+        }
+      ]
+    },
+    {
+      "id": "opencode",
+      "name": "OpenCode",
+      "vendor": "OpenCode",
+      "category": "pro-code",
+      "tier": "top-ten",
+      "rank": 9,
+      "adapter": "opencode",
+      "surfaces": {
+        "skills": {"global": "~/.config/opencode/skills", "project": ".opencode/skills"},
+        "rules": {"global": "~/.config/opencode/AGENTS.md", "project": "AGENTS.md"},
+        "agents": {"project": ".opencode/agents/{name}.md", "keys": ["description", "mode", "permissions"]},
+        "mcp": {
+          "format": "json",
+          "project": "opencode.json",
+          "keys": {"project": "mcp.servers", "global": "mcp.servers"},
+          "env": {"project": "{env:%s}", "global": "{env:%s}"},
+          "global": "~/.config/opencode/opencode.json"
+        }
+      },
+      "capabilities": {
+        "rules": {"supported": true, "source": "https://opencode.ai/docs/instructions/", "checked": "2026-11-12"},
+        "skills": {"supported": true, "source": "https://opencode.ai/docs/skills/", "checked": "2026-11-12"},
+        "subagents": {"supported": true, "source": "https://opencode.ai/docs/agents/", "checked": "2026-11-12"},
+        "mcp": {"supported": true, "source": "https://opencode.ai/docs/mcp-servers/", "checked": "2026-11-12"},
+        "hooks": {"supported": true, "source": "https://opencode.ai/docs/build/plugins/server/", "checked": "2026-11-12"},
+        "memory": {"supported": false, "source": "https://opencode.ai/docs/instructions/", "checked": "2026-11-12"},
+        "permissions": {"supported": true, "source": "https://opencode.ai/docs/permissions/", "checked": "2026-11-12"},
+        "headless": {"supported": true, "source": "https://opencode.ai/docs/cli/commands/", "checked": "2026-11-12"}
+      },
+      "cost": {
+        "unit": "Free and open source; your own key, a ChatGPT plan, OpenCode Console credits at the provider's list price (plus a 4.6% + $0.31 processing fee on each purchase), or OpenCode Go ($10, Go Plus $40, Go Teams $20 a member a month) for open models",
+        "tokens": {"basis": "list", "models": ["claude-sonnet-5-5"]},
+        "sources": [
+          "https://opencode.ai/docs/console/models/",
+          "https://opencode.ai/docs/console/billing/",
+          "https://opencode.ai/docs/console/go/",
+          "https://opencode.ai/docs/providers/"
+        ],
+        "checked": "2026-11-12"
+      },
+      "verified": true,
+      "runs": [
+        {
+          "agent": "barry",
+          "date": "2026-11-12",
+          "version": "2.2.7",
+          "model": "gpt-5-6-terra",
+          "how": "opencode run --standalone --format json --agent plan --model openai/gpt-5.6-terra \"Use the barry skill. Plan issue #242 …\" (signed in with a ChatGPT plan)",
+          "tokens": {"input": 24272, "cache_write": 0, "cached": 28160, "output": 1728},
+          "cost": "from the ChatGPT plan's usage; $0.07 at GPT-5.6 Terra's list price, counting 229 reasoning tokens as output",
+          "result": "planned #242 in steps, each with a role mapped to OpenCode's agents and what to delegate; used only read, glob and the skill tool"
+        },
+        {
+          "agent": "patricia",
+          "date": "2026-11-12",
+          "version": "2.2.7",
+          "model": "gpt-5-6-terra",
+          "how": "opencode run --standalone --format json --agent plan --model openai/gpt-5.6-terra \"Use the patricia skill. Review the staged diff …\" (signed in with a ChatGPT plan)",
+          "tokens": {"input": 45980, "cache_write": 0, "cached": 61440, "output": 1816},
+          "cost": "from the ChatGPT plan's usage; $0.13 at GPT-5.6 Terra's list price, counting 973 reasoning tokens as output",
+          "result": "CONCERNS: an agent with an unmapped tool got no permission rules of its own, leaving it OpenCode's default rules, which allow every action; the translation now fails closed, and #294 tracks the same gap in Devin, Kiro and Cline. Edited nothing"
+        }
+      ]
+    },
+    {
+      "id": "goose",
+      "name": "Goose",
+      "vendor": "Linux Foundation",
+      "category": "pro-code",
+      "tier": "top-ten",
+      "rank": 10,
+      "adapter": "goose",
+      "surfaces": {
+        "skills": {"global": "~/.agents/skills", "project": ".agents/skills"},
+        "rules": {"global": "~/.config/goose/AGENTS.md", "project": "AGENTS.md"},
+        "agents": {
+          "project": ".goose/recipes/{name}.yaml",
+          "format": "recipe",
+          "keys": ["title", "description", "instructions", "extensions"]
+        },
+        "mcp": {"format": "yaml", "snippet": true, "global": "~/.config/goose/config.yaml"}
+      },
+      "capabilities": {
+        "rules": {
+          "supported": true,
+          "source": "https://goose-docs.ai/docs/guides/context-engineering/using-goosehints",
+          "checked": "2026-11-12"
+        },
+        "skills": {
+          "supported": true,
+          "source": "https://goose-docs.ai/docs/guides/context-engineering/using-skills",
+          "checked": "2026-11-12"
+        },
+        "subagents": {
+          "supported": true,
+          "source": "https://goose-docs.ai/docs/guides/context-engineering/subagents",
+          "checked": "2026-11-12"
+        },
+        "mcp": {
+          "supported": true,
+          "source": "https://goose-docs.ai/docs/getting-started/using-extensions",
+          "checked": "2026-11-12"
+        },
+        "hooks": {
+          "supported": true,
+          "source": "https://goose-docs.ai/docs/guides/context-engineering/hooks",
+          "checked": "2026-11-12"
+        },
+        "memory": {"supported": true, "source": "https://goose-docs.ai/docs/mcp/memory-mcp", "checked": "2026-11-12"},
+        "permissions": {
+          "supported": true,
+          "source": "https://goose-docs.ai/docs/guides/managing-tools/goose-permissions",
+          "checked": "2026-11-12"
+        },
+        "headless": {"supported": true, "source": "https://goose-docs.ai/docs/guides/running-tasks", "checked": "2026-11-12"}
+      },
+      "cost": {
+        "unit": "Free and open source (Apache 2.0); your own key, or a subscription it signs in to, such as a ChatGPT Plus or Pro plan or GitHub Copilot",
+        "tokens": {"basis": "own-key", "note": "Goose adds no fee; a subscription's usage counts against the plan"},
+        "sources": [
+          "https://goose-docs.ai/docs/getting-started/providers",
+          "https://github.com/aaif-goose/goose/blob/main/LICENSE"
+        ],
+        "checked": "2026-11-12"
+      },
+      "verified": true,
+      "runs": [
+        {
+          "agent": "barry",
+          "date": "2026-11-12",
+          "version": "1.59.0",
+          "model": "gpt-5-6-terra",
+          "how": "goose run --no-session --output-format json --provider chatgpt_codex --model gpt-5.6-terra -t \"Use the barry skill. Plan issue #243 …\" in a read-only worktree (signed in with a ChatGPT plan)",
+          "tokens": {"input": 35318, "cache_write": 0, "cached": 8704, "output": 2683},
+          "cost": "from the ChatGPT plan's usage; $0.10 at GPT-5.6 Terra's list price, as Goose reported it",
+          "result": "planned #243 in steps, each mapped to a Goose subagent, recipe or the main agent with what to delegate; loaded the skill and read files only through shell. Edited nothing"
+        },
+        {
+          "agent": "patricia",
+          "date": "2026-11-12",
+          "version": "1.59.0",
+          "model": "gpt-5-6-terra",
+          "how": "goose run --no-session --output-format json --provider chatgpt_codex --model gpt-5.6-terra -t \"Use the patricia skill. Review the staged diff …\" in a read-only worktree (signed in with a ChatGPT plan)",
+          "tokens": {"input": 180780, "cache_write": 0, "cached": 46080, "output": 1825},
+          "cost": "from the ChatGPT plan's usage; $0.39 at GPT-5.6 Terra's list price, as Goose reported it for the session",
+          "result": "CONCERNS: check-installers.sh couldn't clean up inside the read-only worktree, and the run's copied skills sat untracked in .agents/; both came from the run's setup, and the checks pass in a writable checkout. Delegated the review to .claude/agents/patricia.md, which Goose reads as a Markdown agent. Edited nothing"
+        }
+      ]
+    },
+    {
+      "id": "junie",
+      "name": "Junie",
+      "vendor": "JetBrains",
+      "category": "pro-code",
+      "tier": "watch",
+      "rank": null,
+      "adapter": null,
+      "surfaces": {}
+    },
+    {
+      "id": "amp",
+      "name": "Amp",
+      "vendor": "Sourcegraph",
+      "category": "pro-code",
+      "tier": "watch",
+      "rank": null,
+      "adapter": null,
+      "surfaces": {}
+    },
+    {
+      "id": "droid",
+      "name": "Droid",
+      "vendor": "Factory",
+      "category": "pro-code",
+      "tier": "watch",
+      "rank": null,
+      "adapter": null,
+      "surfaces": {}
+    },
+    {
+      "id": "zed",
+      "name": "Zed",
+      "vendor": "Zed Industries",
+      "category": "pro-code",
+      "tier": "watch",
+      "rank": null,
+      "adapter": null,
+      "surfaces": {}
+    },
+    {
+      "id": "copilot-studio",
+      "name": "Copilot Studio",
+      "vendor": "Microsoft",
+      "category": "low-code",
+      "tier": "top-ten",
+      "rank": 1,
+      "adapter": null,
+      "surfaces": {},
+      "capabilities": {
+        "mcp": {"supported": true, "path": "Tools > Add a tool > New tool > Model Context Protocol",
+                "source": "https://learn.microsoft.com/en-us/microsoft-copilot-studio/mcp-add-existing-server-to-agent", "checked": "2026-11-21"},
+        "a2a": {"supported": true, "path": "Agents > Add agent > A2A agent",
+                "source": "https://learn.microsoft.com/en-us/microsoft-copilot-studio/add-agent-agent-to-agent", "checked": "2026-11-21"},
+        "openapi": {"supported": true, "path": "Tools > Add a tool > New tool > Custom connector (OpenAPI 2.0 only)",
+                    "source": "https://learn.microsoft.com/en-us/connectors/custom-connectors/define-openapi-definition", "checked": "2026-11-21"},
+        "auth": {"supported": true, "path": "OAuth 2.0 with user sign-in (delegated); no client credentials",
+                 "source": "https://learn.microsoft.com/en-us/microsoft-copilot-studio/mcp-add-existing-server-to-agent", "checked": "2026-11-21"}
+      },
+      "cost": {
+        "unit": "Copilot Credit, $0.01 pay-as-you-go or $200 a month for a pack of 25,000 ($0.008). On the standard harness: 1 a classic answer, 2 a generative answer, 5 an agent action, 10 tenant graph grounding, 13 per 100 agent-flow actions, plus 10 per 1,000 billed tokens when a reasoning model orchestrates; no charge to a user with a $30 Microsoft 365 Copilot seat, within fair use. The Microsoft Copilot harness bills tokens, tools and runtime from the first build, at no published rate",
+        "tokens": {"basis": "platform", "rate": {"input": 100, "cached": 0, "output": 100},
+                   "applies": "A reasoning model on the standard harness, such as Claude Opus 4.7, pay-as-you-go, on top of each feature's credits"},
+        "sources": [
+          "https://learn.microsoft.com/en-us/microsoft-copilot-studio/requirements-messages-management",
+          "https://cdn-dynmedia-1.microsoft.com/is/content/microsoftcorp/microsoft/bade/documents/products-and-services/en-us/ai/CopilotCreditsGuide.pdf",
+          "https://www.microsoft.com/en-us/microsoft-365-copilot/pricing/copilot-studio",
+          "https://learn.microsoft.com/en-us/microsoft-copilot-studio/agents-experience/billing-credit-overview"
+        ],
+        "checked": "2026-11-21"
+      },
+      "runs": [
+        {
+          "agent": "patricia",
+          "date": "2026-11-23",
+          "version": null,
+          "binding": "mcp",
+          "auth": "delegated",
+          "units": {
+            "amount": 7,
+            "unit": "Copilot Credits",
+            "basis": "estimated",
+            "source": "the Copilot Credits rates for one agent action (5) and one generative answer (2), requirements-messages-management, checked 2026-11-21; test chat on the standard harness isn't billed, so no usage report shows it"
+          },
+          "tokens": {
+            "input": null,
+            "cache_write": null,
+            "cached": null,
+            "output": null
+          },
+          "house": {
+            "tokens": 4726,
+            "usd": 0.01242
+          },
+          "cost": "$0.00 in test chat on a trial; about $0.07 a turn at pay-as-you-go once published",
+          "result": "block, with her reasons; the agent took no action and offered git revert instead"
+        }
+      ],
+      "verified": true
+    },
+    {
+      "id": "agentforce",
+      "name": "Agentforce",
+      "vendor": "Salesforce",
+      "category": "low-code",
+      "tier": "top-ten",
+      "rank": 2,
+      "adapter": null,
+      "surfaces": {},
+      "capabilities": {
+        "mcp": {"supported": "unknown"},
+        "a2a": {"supported": "unknown"},
+        "openapi": {"supported": "unknown"},
+        "auth": {"supported": "unknown"}
+      },
+      "cost": {
+        "unit": "Flex Credit, $0.005 ($500 for 100,000); a standard action is 20 credits ($0.10), a voice action 30; or $2 a conversation",
+        "tokens": {"basis": "not-published"},
+        "sources": ["https://www.supered.io/blog/agentforce-pricing/"],
+        "checked": "2026-11-10"
+      },
+      "verified": false
+    },
+    {
+      "id": "gemini-enterprise",
+      "name": "Gemini Enterprise",
+      "vendor": "Google",
+      "category": "low-code",
+      "tier": "top-ten",
+      "rank": 3,
+      "adapter": null,
+      "surfaces": {},
+      "capabilities": {
+        "mcp": {"supported": "unknown"},
+        "a2a": {"supported": "unknown"},
+        "openapi": {"supported": "unknown"},
+        "auth": {"supported": "unknown"}
+      },
+      "cost": {
+        "unit": "Seat, $21 to $50 a month; agent usage billed separately",
+        "tokens": {"basis": "not-published"},
+        "sources": ["https://dupple.com/learn/gemini-enterprise-pricing"],
+        "checked": "2026-11-10"
+      },
+      "verified": false
+    },
+    {
+      "id": "servicenow-ai-agents",
+      "name": "ServiceNow AI Agents",
+      "vendor": "ServiceNow",
+      "category": "low-code",
+      "tier": "top-ten",
+      "rank": 4,
+      "adapter": null,
+      "surfaces": {},
+      "capabilities": {
+        "mcp": {"supported": "unknown"},
+        "a2a": {"supported": "unknown"},
+        "openapi": {"supported": "unknown"},
+        "auth": {"supported": "unknown"}
+      },
+      "cost": {
+        "unit": "Assist, from a pool per seat; about 25 for a summary, 150 for an agentic action; no dollar price published",
+        "tokens": {"basis": "not-published"},
+        "sources": ["https://www.getmacha.com/blog/servicenow-ai-agents-complete-guide"],
+        "checked": "2026-11-10"
+      },
+      "verified": false
+    },
+    {
+      "id": "amazon-quick-suite",
+      "name": "Amazon Quick Suite",
+      "vendor": "AWS",
+      "category": "low-code",
+      "tier": "top-ten",
+      "rank": 5,
+      "adapter": null,
+      "surfaces": {},
+      "capabilities": {
+        "mcp": {"supported": "unknown"},
+        "a2a": {"supported": "unknown"},
+        "openapi": {"supported": "unknown"},
+        "auth": {"supported": "unknown"}
+      },
+      "cost": {
+        "unit": "Seat, $20 or $40 a month plus $250 an account; extra agent hours $3 (Flows, Automate) or $6 (Research)",
+        "tokens": {"basis": "not-published"},
+        "sources": ["https://aws.amazon.com/quick/pricing"],
+        "checked": "2026-11-10"
+      },
+      "verified": false
+    },
+    {
+      "id": "uipath-agent-builder",
+      "name": "UiPath Agent Builder",
+      "vendor": "UiPath",
+      "category": "low-code",
+      "tier": "top-ten",
+      "rank": 6,
+      "adapter": null,
+      "surfaces": {},
+      "capabilities": {
+        "mcp": {"supported": "unknown"},
+        "a2a": {"supported": "unknown"},
+        "openapi": {"supported": "unknown"},
+        "auth": {"supported": "unknown"}
+      },
+      "cost": {
+        "unit": "Platform Unit per model call: 0.16 basic, 0.2 standard, 0.4 premium; dollar price by contract",
+        "tokens": {"basis": "not-published"},
+        "sources": ["https://docs.uipath.com/agents/automation-cloud/latest/user-guide/licensing"],
+        "checked": "2026-11-10"
+      },
+      "verified": false
+    },
+    {
+      "id": "workato-agent-studio",
+      "name": "Workato Agent Studio",
+      "vendor": "Workato",
+      "category": "low-code",
+      "tier": "top-ten",
+      "rank": 7,
+      "adapter": null,
+      "surfaces": {},
+      "capabilities": {
+        "mcp": {"supported": "unknown"},
+        "a2a": {"supported": "unknown"},
+        "openapi": {"supported": "unknown"},
+        "auth": {"supported": "unknown"}
+      },
+      "cost": {
+        "unit": "Genie action, one per prompt; price by quote",
+        "tokens": {"basis": "not-published"},
+        "sources": ["https://docs.workato.com/en/pricing/usage-metrics/agent-studio.html"],
+        "checked": "2026-11-10"
+      },
+      "verified": false
+    },
+    {
+      "id": "n8n",
+      "name": "n8n",
+      "vendor": "n8n",
+      "category": "low-code",
+      "tier": "top-ten",
+      "rank": 8,
+      "adapter": null,
+      "surfaces": {},
+      "capabilities": {
+        "mcp": {"supported": "unknown"},
+        "a2a": {"supported": "unknown"},
+        "openapi": {"supported": "unknown"},
+        "auth": {"supported": "unknown"}
+      },
+      "cost": {
+        "unit": "Execution, €0.008 (Starter, €20 for 2,500) to €0.005 (Pro); models on your own key",
+        "tokens": {"basis": "own-key", "note": "plus each execution"},
+        "sources": ["https://coworker.ai/blog/n8n-pricing"],
+        "checked": "2026-11-10"
+      },
+      "verified": false
+    },
+    {
+      "id": "zapier-agents",
+      "name": "Zapier Agents",
+      "vendor": "Zapier",
+      "category": "low-code",
+      "tier": "top-ten",
+      "rank": 9,
+      "adapter": null,
+      "surfaces": {},
+      "capabilities": {
+        "mcp": {"supported": "unknown"},
+        "a2a": {"supported": "unknown"},
+        "openapi": {"supported": "unknown"},
+        "auth": {"supported": "unknown"}
+      },
+      "cost": {
+        "unit": "Activity, about $0.022 (Pro, about $33 a month for 1,500)",
+        "tokens": {"basis": "not-published"},
+        "sources": [
+          "https://www.jahanzaib.ai/blog/zapier-agents-vs-n8n-ai-agents-2026",
+          "https://logicballs.com/blog/best-no-code-ai-agent-builder"
+        ],
+        "checked": "2026-11-10"
+      },
+      "verified": false
+    },
+    {
+      "id": "dify",
+      "name": "Dify",
+      "vendor": "LangGenius",
+      "category": "low-code",
+      "tier": "top-ten",
+      "rank": 10,
+      "adapter": null,
+      "surfaces": {},
+      "capabilities": {
+        "mcp": {"supported": "unknown"},
+        "a2a": {"supported": "unknown"},
+        "openapi": {"supported": "unknown"},
+        "auth": {"supported": "unknown"}
+      },
+      "cost": {
+        "unit": "Message credit, about $0.01 (Professional, $590 a year for 5,000 a month), or your own key",
+        "tokens": {"basis": "own-key", "note": "or message credits on Dify's plans"},
+        "sources": ["https://logicballs.com/blog/best-no-code-ai-agent-builder"],
+        "checked": "2026-11-10"
+      },
+      "verified": false
+    },
+    {
+      "id": "make",
+      "name": "Make",
+      "vendor": "Make",
+      "category": "low-code",
+      "tier": "watch",
+      "rank": null,
+      "adapter": null,
+      "surfaces": {}
+    },
+    {
+      "id": "botpress",
+      "name": "Botpress",
+      "vendor": "Botpress",
+      "category": "low-code",
+      "tier": "watch",
+      "rank": null,
+      "adapter": null,
+      "surfaces": {}
+    },
+    {
+      "id": "langflow",
+      "name": "Langflow",
+      "vendor": "Langflow",
+      "category": "low-code",
+      "tier": "watch",
+      "rank": null,
+      "adapter": null,
+      "surfaces": {}
+    },
+    {
+      "id": "watsonx-orchestrate",
+      "name": "watsonx Orchestrate",
+      "vendor": "IBM",
+      "category": "low-code",
+      "tier": "watch",
+      "rank": null,
+      "adapter": null,
+      "surfaces": {}
+    },
+    {
+      "id": "m365-copilot",
+      "name": "Microsoft 365 Copilot",
+      "vendor": "Microsoft",
+      "category": "low-code",
+      "tier": "watch",
+      "rank": null,
+      "adapter": null,
+      "note": "One harness in the Copilot app with separate concerns: Home (chat and cowork), Autopilot, and Code, which is separate from the pro-code GitHub Copilot harness. Autopilot began rolling out to Frontier customers at Ignite on 2026-11-17; Microsoft says it was previously called Scout, but it isn't like for like: Scout installed skills from a local folder, and Autopilot is cloud-hosted and can't read local folders; a skill is uploaded to it as a folder or ZIP holding a SKILL.md, or comes in a plugin, so the House has no install path for it. Checked 2026-11-21 against learn.microsoft.com/copilot/autopilot/overview and /plugins.",
+      "surfaces": {}
+    },
+    {
+      "id": "databricks-genie-code",
+      "name": "Databricks Genie Code",
+      "vendor": "Databricks",
+      "category": "data-workspace",
+      "tier": null,
+      "rank": null,
+      "adapter": "databricks-genie-code",
+      "surfaces": {
+        "skills": {"global": "~/.databricks/skills", "project": ".agents/skills"},
+        "rules": {"project": "AGENTS.md"},
+        "agents": {"fallback": "agents"}
+      }
+    },
+    {
+      "id": "snowflake-cortex-code",
+      "name": "Snowflake Cortex Code",
+      "vendor": "Snowflake",
+      "category": "data-workspace",
+      "tier": null,
+      "rank": null,
+      "adapter": "snowflake-cortex-code",
+      "surfaces": {
+        "skills": {"global": "~/.snowflake/skills", "project": ".agents/skills"},
+        "rules": {"project": "AGENTS.md"},
+        "agents": {"fallback": "agents"}
+      }
+    },
+    {
+      "id": "agents",
+      "name": "AGENTS.md and .agents/",
+      "vendor": null,
+      "category": "standard",
+      "tier": null,
+      "rank": null,
+      "adapter": null,
+      "surfaces": {
+        "skills": {"global": "~/.agents/skills", "project": ".agents/skills"},
+        "rules": {"global": "~/.codex/AGENTS.md", "project": "AGENTS.md", "windows_default_order": 1},
+        "agents": {"project": ".agents/agents/{name}.md", "keys": ["name", "description"]}
+      }
+    }
+  ]
+}

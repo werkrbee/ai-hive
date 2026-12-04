@@ -4,8 +4,10 @@ Run from servers/a2a with the requirements installed:
   python -m unittest discover -s tests -v
 """
 import asyncio
+import dataclasses
 import datetime
 import json
+import logging
 import sys
 import tempfile
 import time
@@ -22,10 +24,10 @@ from starlette.testclient import TestClient
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE.parent))
 
-from hive_a2a import providers  # noqa: E402
+from hive_a2a import app as app_module, providers, review  # noqa: E402
 from hive_a2a.app import create_app  # noqa: E402
-from hive_a2a.config import REPO_ROOT, ConfigError, load  # noqa: E402
-from hive_a2a.providers import Completion  # noqa: E402
+from hive_a2a.config import REPO_ROOT, ConfigError, Limits, load  # noqa: E402
+from hive_a2a.providers import Completion, Result, Tool, ToolCall, User  # noqa: E402
 
 sys.path.insert(0, str(REPO_ROOT / "hives/knowledge-hive/scripts"))
 sys.dont_write_bytecode = True  # don't leave __pycache__ in another hive
@@ -44,7 +46,8 @@ def token(client=CALLER, key=KEY, kid="k1", **claims):
     return jwt.encode(body, key, algorithm="RS256", headers={"kid": kid})
 
 
-def write_config(root, ceiling=25.0, in_price=3.0, out_price=15.0, api="stub", publisher="Test Labs"):
+def write_config(root, ceiling=25.0, in_price=3.0, out_price=15.0, api="stub", publisher="Test Labs",
+                 delegated=False):
     jwk = json.loads(jwt.algorithms.RSAAlgorithm.to_jwk(KEY.public_key()))
     (root / "jwks.json").write_text(json.dumps({"keys": [{**jwk, "kid": "k1", "use": "sig", "alg": "RS256"}]}))
     (root / "config.toml").write_text(f"""
@@ -64,6 +67,7 @@ jwks_path = "jwks.json"
 token_url = "https://login.example.test/tenant/oauth2/v2.0/token"
 scope = "api://api-app/.default"
 allowed_clients = ["{CALLER}", "{OTHER}"]
+{'delegated_scopes = ["Review.RequestAsUser"]' if delegated else ""}
 
 [model]
 api = "{api}"
@@ -185,7 +189,7 @@ class ServerTest(unittest.TestCase):
                 f"Bearer {token(exp=int(time.time()) - 3600)}": 401,
                 f"Bearer {token(kid='unknown')}": 401,
                 f"Bearer {token(STRANGER)}": 403,
-                f"Bearer {token(scp='Review.Request')}": 403,
+                f"Bearer {token(scp='Review.RequestAsUser')}": 403,
                 f"Bearer {token(idtyp='user')}": 403,
             }
             for header, status in cases.items():
@@ -193,6 +197,178 @@ class ServerTest(unittest.TestCase):
                 self.assertEqual(r.status_code, status, header[:20])
             self.assertEqual(self.rpc(c, "ListTasks", {}).status_code, 200)
         self.assertEqual(self.ledger(), [])
+
+    def test_a_delegated_token_may_ask_for_a_review_only_with_the_scope(self):
+        alice = token(scp="Review.RequestAsUser", sub="pairwise-alice")
+        with self.client(write_config(self.root, delegated=True)) as c:
+            cases = {
+                f"Bearer {alice}": 200,
+                f"Bearer {token(scp='User.Read', sub='pairwise-alice')}": 403,
+                f"Bearer {token(scp='Review.Request', sub='pairwise-alice')}": 403,  # the app role's name
+                f"Bearer {token(STRANGER, scp='Review.RequestAsUser', sub='pairwise-alice')}": 403,
+                f"Bearer {token(scp='Review.RequestAsUser')}": 401,  # no sub, so no user to hold tasks for
+                f"Bearer {token(idtyp='user', sub='pairwise-alice')}": 403,
+            }
+            for header, status in cases.items():
+                self.assertEqual(self.rpc(c, "ListTasks", {}, auth=header).status_code, status, header[-40:])
+            r = self.rpc(c, "SendMessage", message(PROPOSAL), auth=f"Bearer {alice}")
+            task = r.json()["result"]["task"]
+        self.assertEqual(task["status"]["state"], "TASK_STATE_COMPLETED")
+        [entry] = self.ledger()
+        self.assertEqual(entry["client"], CALLER, "a user's reviews count against their platform client")
+        self.assertNotIn("pairwise-alice", json.dumps(entry))
+
+    def test_users_of_one_client_see_only_their_own_tasks(self):
+        alice = f"Bearer {token(scp='Review.RequestAsUser', sub='pairwise-alice')}"
+        bob = f"Bearer {token(scp='Review.RequestAsUser', sub='pairwise-bob')}"
+        app = f"Bearer {token()}"
+        with self.assertLogs("hive_a2a", "DEBUG") as logs, self.client(write_config(self.root, delegated=True)) as c:
+            logging.getLogger("hive_a2a").debug("start")
+            ids = {who: self.rpc(c, "SendMessage", message(PROPOSAL), auth=who).json()["result"]["task"]["id"]
+                   for who in (alice, bob, app)}
+            for who in (alice, bob, app):
+                listed = [t["id"] for t in self.rpc(c, "ListTasks", {}, auth=who).json()["result"]["tasks"]]
+                self.assertEqual(listed, [ids[who]])
+                for other in {alice, bob, app} - {who}:
+                    self.assertEqual(self.rpc(c, "GetTask", {"id": ids[other]}, auth=who).json()["error"]["code"],
+                                     -32001)
+                    self.assertEqual(self.rpc(c, "CancelTask", {"id": ids[other]}, auth=who).json()["error"]["code"],
+                                     -32001)
+        stored = b"".join(p.read_bytes() for p in (self.root / "data").iterdir() if p.is_file())
+        for sub in (b"pairwise-alice", b"pairwise-bob"):
+            self.assertNotIn(sub, stored, "a user is held only as an opaque ID")
+            self.assertFalse([l for l in logs.output if sub.decode() in l], "and isn't logged")
+
+    def test_only_a_review_takes_delegated_tokens(self):
+        write_config(self.root, delegated=True)
+        text = (self.root / "config.toml").read_text().replace('capability = "governance-review"',
+                                                                'capability = "orchestration"')
+        (self.root / "config.toml").write_text(text)
+        with self.assertRaises(ConfigError) as e:
+            load(self.root / "config.toml")
+        self.assertIn("delegated_scopes is for governance-review only", str(e.exception))
+
+    # --- the HTTP+JSON binding and its OpenAPI document -------------------
+
+    def rest(self, client, path, body=None, who=CALLER, auth=None, version="1.0", method="POST"):
+        headers = {"Authorization": auth if auth is not None else f"Bearer {token(who)}"}
+        if version:
+            headers["A2A-Version"] = version
+        return client.request(method, path, json=body, headers=headers)
+
+    def test_card_declares_http_json_beside_jsonrpc(self):
+        with self.client(write_config(self.root)) as c:
+            interfaces = c.get("/.well-known/agent-card.json").json()["supportedInterfaces"]
+        self.assertEqual([(i["protocolBinding"], i["url"], i["protocolVersion"]) for i in interfaces],
+                         [("JSONRPC", "http://localhost/", "1.0"), ("HTTP+JSON", "http://localhost/", "1.0")])
+
+    def test_a_review_over_http_json_matches_one_over_jsonrpc(self):
+        text = json.dumps({"verdict": "block", "reason": "r", "violation": "v"})
+        with self.client(write_config(self.root), provider=Fixed(text)) as c:
+            rpc = self.send(c)["result"]["task"]
+            r = self.rest(c, "/message:send", message(PROPOSAL))
+            self.assertEqual(r.status_code, 200, r.text)
+            task = r.json()["task"]
+            got = self.rest(c, f"/tasks/{task['id']}", method="GET").json()
+            listed = self.rpc(c, "ListTasks", {}).json()["result"]["tasks"]
+        self.assertEqual(r.headers["content-type"], "application/a2a+json")
+        for t in (task, got):
+            self.assertEqual(t["status"]["state"], "TASK_STATE_COMPLETED")
+            self.assertEqual(t["artifacts"][0]["parts"][0]["data"], rpc["artifacts"][0]["parts"][0]["data"])
+        self.assertEqual({t["id"] for t in listed}, {rpc["id"], task["id"]}, "one task store behind both bindings")
+        self.assertEqual([e["taskId"] for e in self.ledger()], [rpc["id"], task["id"]], "and one ledger")
+
+    def test_http_json_refuses_what_jsonrpc_refuses(self):
+        def reason(r):
+            return r.status_code, r.json()["error"]["details"][0]["reason"]
+
+        with self.client(write_config(self.root)) as c:
+            bad = self.rest(c, "/message:send", message([{"data": {"context": "no proposal"}}]))
+            self.assertEqual(reason(bad), (400, "INVALID_PARAMS"))
+            [violations] = [d for d in bad.json()["error"]["details"] if d["@type"].endswith("BadRequest")]
+            self.assertEqual(violations["fieldViolations"], [{"field": "input.proposal", "description": "is required"}])
+            media = self.rest(c, "/message:send", message([{"raw": "AAAA", "mediaType": "image/png"}]))
+            self.assertEqual(reason(media), (400, "CONTENT_TYPE_NOT_SUPPORTED"))
+            unversioned = self.rest(c, "/message:send", message(PROPOSAL), version=None)
+            self.assertEqual(reason(unversioned), (400, "VERSION_NOT_SUPPORTED"), "v0.3 isn't served")
+            streamed = self.rest(c, "/message:stream", message(PROPOSAL))
+            self.assertEqual(reason(streamed), (400, "UNSUPPORTED_OPERATION"), "the card declares no streaming")
+            for header, status in {"": 401, f"Bearer {token(STRANGER)}": 403,
+                                   f"Bearer {token(scp='Review.RequestAsUser', sub='u')}": 403}.items():
+                self.assertEqual(self.rest(c, "/message:send", message(PROPOSAL), auth=header).status_code, status)
+            self.assertEqual(self.rest(c, "/tasks", method="GET", auth="").status_code, 401)
+            self.assertEqual(self.rpc(c, "ListTasks", {}).json()["result"].get("tasks", []), [])
+        self.assertEqual(self.ledger(), [])
+
+    def test_an_auth_refusal_over_http_json_is_a2a_s_rest_error(self):
+        with self.client(write_config(self.root)) as c:
+            for header, (code, status) in {"": (401, "UNAUTHENTICATED"),
+                                           f"Bearer {token(key=WRONG_KEY)}": (401, "UNAUTHENTICATED"),
+                                           f"Bearer {token(STRANGER)}": (403, "PERMISSION_DENIED")}.items():
+                for method, path in (("POST", "/message:send"), ("GET", "/tasks"), ("GET", "/tasks/t1"),
+                                     ("POST", "/tasks/t1:cancel")):
+                    with self.subTest(header=header[:20], path=path):
+                        r = self.rest(c, path, message(PROPOSAL) if method == "POST" else None, auth=header,
+                                      method=method)
+                        self.assertEqual(r.status_code, code)
+                        error = r.json()["error"]
+                        self.assertEqual((error["code"], error["status"]), (code, status))
+                        self.assertTrue(error["message"])
+                        self.assertEqual(error["details"][0]["reason"], status)
+                        self.assertEqual(r.headers.get("www-authenticate") is not None, code == 401)
+            # JSON-RPC's refusals are the server's own, as before.
+            for header, code in {"": 401, f"Bearer {token(STRANGER)}": 403}.items():
+                r = self.rpc(c, "ListTasks", {}, auth=header)
+                self.assertEqual(r.status_code, code)
+                self.assertIsInstance(r.json()["error"], str)
+                self.assertEqual(r.headers.get("www-authenticate"), 'Bearer error="invalid_token"' if code == 401
+                                 else None)
+        self.assertEqual(self.ledger(), [])
+
+    def test_the_ceiling_rejects_over_http_json_as_over_jsonrpc(self):
+        with self.client(write_config(self.root, ceiling=0.001)) as c:
+            rpc = self.send(c)["result"]["task"]
+            task = self.rest(c, "/message:send", message(PROPOSAL)).json()["task"]
+        self.assertEqual(task["status"]["state"], "TASK_STATE_REJECTED")
+        self.assertEqual(task["status"]["message"]["parts"][1]["data"], rpc["status"]["message"]["parts"][1]["data"])
+        self.assertEqual(self.ledger(), [])
+
+    def test_a_user_s_tasks_stay_theirs_over_http_json(self):
+        alice = f"Bearer {token(scp='Review.RequestAsUser', sub='pairwise-alice')}"
+        bob = f"Bearer {token(scp='Review.RequestAsUser', sub='pairwise-bob')}"
+        with self.client(write_config(self.root, delegated=True)) as c:
+            task = self.rest(c, "/message:send", message(PROPOSAL), auth=alice).json()["task"]
+            mine = self.rest(c, f"/tasks/{task['id']}", method="GET", auth=alice)
+            theirs = self.rest(c, f"/tasks/{task['id']}", method="GET", auth=bob)
+            cancel = self.rest(c, f"/tasks/{task['id']}:cancel", auth=bob)
+        self.assertEqual(task["status"]["state"], "TASK_STATE_COMPLETED")
+        self.assertEqual((mine.status_code, theirs.status_code, cancel.status_code), (200, 404, 404))
+
+    def test_the_openapi_document_is_public_and_rendered_from_the_contract(self):
+        spec = app_module._script("openapi")
+        contract = json.loads((REPO_ROOT / "hives/agents-hive/contracts/governance-review/contract.json").read_text())
+        for delegated in (False, True):
+            with self.subTest(delegated=delegated), self.client(write_config(self.root, delegated=delegated)) as c:
+                r = c.get("/openapi.json")
+                self.assertEqual(r.status_code, 200)
+                doc = r.json()
+                self.assertEqual(spec.validate(doc), [])
+                schemas = doc["components"]["schemas"]
+                self.assertEqual(schemas["Input"], spec.schema(contract["inputs"], "inputs"))
+                self.assertEqual(schemas["Output"], spec.schema(contract["output"], "output"))
+                self.assertEqual(schemas["Output"]["properties"]["verdict"]["enum"],
+                                 contract["output"]["properties"]["verdict"]["enum"])
+                self.assertEqual(doc["servers"], [{"url": "http://localhost"}])
+                self.assertEqual(list(doc["paths"]), ["/message:send"])
+                flows = doc["components"]["securitySchemes"]["entra"]["flows"]
+                self.assertEqual(flows["clientCredentials"]["tokenUrl"],
+                                 "https://login.example.test/tenant/oauth2/v2.0/token")
+                if delegated:
+                    self.assertEqual(flows["authorizationCode"]["authorizationUrl"],
+                                     "https://login.example.test/tenant/oauth2/v2.0/authorize")
+                    self.assertEqual(list(flows["authorizationCode"]["scopes"]), ["api://api-app/Review.RequestAsUser"])
+                else:
+                    self.assertNotIn("authorizationCode", flows, "only a server that takes delegated tokens offers it")
 
     # --- the contract ----------------------------------------------------
 
@@ -204,20 +380,22 @@ class ServerTest(unittest.TestCase):
         self.assertEqual(verdict["verdict"], "allow-with-conditions")
         self.assertTrue(verdict["reason"])
         [entry] = self.ledger()
-        self.assertEqual(entry["capability"], "governance-review")
+        self.assertEqual((entry["passport"], entry["capability"]), ("patricia", "governance-review"),
+                         "the entry names the passport it was spent under")
+        self.assertEqual(entry["taskId"], task["id"], "a caller's record of the task can be matched to its cost")
         self.assertEqual((entry["provider"], entry["api"], entry["model"]), ("test labs", "stub", "test-model"))
         self.assertEqual(entry["tokens"], entry["tokenDetail"]["input"] + entry["tokenDetail"]["output"])
         self.assertGreater(entry["usd"], 0)
         problems = []
         check_knowledge.check_ledger(self.root / "data/ledger.jsonl", problems.append)
         self.assertEqual(problems, [], "the ledger must be in knowledge-hive's format")
-        for api in ("", 7):
-            with self.subTest(api=api):
+        for field, value in (("api", ""), ("api", 7), ("taskId", ""), ("passport", ""), ("passport", 6)):
+            with self.subTest(field=field, value=value):
                 bad = self.root / "bad.jsonl"
-                bad.write_text(json.dumps({**entry, "api": api}) + "\n")
+                bad.write_text(json.dumps({**entry, field: value}) + "\n")
                 problems = []
                 check_knowledge.check_ledger(bad, problems.append)
-                self.assertEqual(problems, ["bad.jsonl:1: api must be a non-empty string"])
+                self.assertEqual(problems, [f"bad.jsonl:1: {field} must be a non-empty string"])
 
     def test_text_parts_are_the_proposal(self):
         with self.client(write_config(self.root)) as c:
@@ -270,23 +448,36 @@ class ServerTest(unittest.TestCase):
         with self.client(config, provider=Gate()) as c:
             states = [self.send(c)["result"]["task"]["status"]["state"] for _ in range(6)]
         self.assertIn("TASK_STATE_REJECTED", states)
-        self.assertLessEqual(sum(e["usd"] for e in self.ledger()), 0.05 + 0.5)
+        self.assertLessEqual(sum(e["usd"] for e in self.ledger()), 0.05, "no reservation passes the ceiling")
 
     # --- the ceiling -----------------------------------------------------
 
-    def test_ceiling_refuses_new_reviews_with_a_clear_reason(self):
-        # A stub call costs about $0.004 at these prices, so the first one reaches the ceiling.
-        with self.client(write_config(self.root, ceiling=0.001, in_price=3.0, out_price=15.0)) as c:
+    def test_ceiling_refuses_a_review_that_would_pass_it(self):
+        # The ceiling holds one review's worst case and a little more. A stub call costs about
+        # $0.004 at these prices, so once the first is spent the second's would pass it.
+        config = write_config(self.root, in_price=3.0, out_price=15.0)
+        reserve = review.Reviewer(config, None, providers.create(config.model)).plan(PROPOSAL[0]["data"]).max_usd
+        config = dataclasses.replace(config, monthly_ceiling_usd=round(reserve + 0.001, 6),
+                                     limits=Limits(client_share=1.0))  # the ceiling alone
+        with self.client(config) as c:
             first = self.send(c)["result"]["task"]
             second = self.send(c)["result"]["task"]
         self.assertEqual(first["status"]["state"], "TASK_STATE_COMPLETED")
         self.assertEqual(second["status"]["state"], "TASK_STATE_REJECTED")
         text, data = (p for p in second["status"]["message"]["parts"])
         self.assertIn("monthly spending ceiling", text["text"])
+        self.assertIn("would be passed", text["text"])
         self.assertIn("accepted again on", text["text"])
         self.assertEqual(data["data"]["error"], "monthly-ceiling-reached")
-        self.assertEqual(data["data"]["ceilingUsd"], 0.001)
+        self.assertEqual(data["data"]["ceilingUsd"], config.monthly_ceiling_usd)
+        self.assertAlmostEqual(data["data"]["neededUsd"], reserve)
         self.assertEqual(len(self.ledger()), 1, "a refused review costs nothing")
+
+    def test_ceiling_refuses_a_review_whose_worst_case_alone_would_pass_it(self):
+        with self.client(write_config(self.root, ceiling=0.001)) as c:
+            task = self.send(c)["result"]["task"]
+        self.assertEqual(task["status"]["state"], "TASK_STATE_REJECTED")
+        self.assertEqual(self.ledger(), [])
 
     def test_ceiling_counts_the_ledger_already_on_disk(self):
         config = write_config(self.root, ceiling=1.0)
@@ -341,6 +532,27 @@ class ServerTest(unittest.TestCase):
         self.assertNotIn("signing key", later)  # the same caller's next message carries no history
         self.assertIn("old key", later)
 
+    def test_metadata_a_review_doesnt_read_isnt_stored(self):
+        # Copilot Studio sends the conversation so far in the message's metadata. A review
+        # reads none of it, so none of it is kept with the task.
+        chat = [{"role": "user", "text": "My locker code is 4417-QUARTZ."}]
+        params = message(PROPOSAL)
+        params["message"]["metadata"] = {"copilotstudio.microsoft.com/a2a/chathistory": chat}
+        config = write_config(self.root)
+        provider = Recording(json.dumps({"verdict": "allow", "reason": "r"}))
+        with self.client(config, provider=provider) as c:
+            r = self.rpc(c, "SendMessage", params)
+            self.assertEqual(r.status_code, 200, r.text)
+            task = r.json()["result"]["task"]
+            got = self.rpc(c, "GetTask", {"id": task["id"], "historyLength": 10}).json()["result"]
+        self.assertEqual(task["status"]["state"], "TASK_STATE_COMPLETED")
+        self.assertTrue(got["history"])
+        for m in got["history"]:
+            self.assertNotIn("metadata", m)
+        stored = b"".join(p.read_bytes() for p in config.database.parent.glob(config.database.name + "*"))
+        self.assertNotIn(b"QUARTZ", stored, "the task store never holds it")
+        self.assertNotIn("QUARTZ", provider.calls[0][1], "nor does the model see it")
+
     def test_cancel_stops_a_working_review(self):
         gate = Gate()
         with self.client(write_config(self.root), provider=gate) as c:
@@ -394,6 +606,27 @@ class ServerTest(unittest.TestCase):
         self.assertAlmostEqual(ledger.spent(), 0.4)
         self.assertFalse((self.root / "ledger.jsonl.pending").exists())
         self.assertAlmostEqual(Ledger(path, 25.0).spent(), 0.4, msg="recorded once, not on every start")
+
+    def test_a_run_s_hold_counts_until_released_and_is_never_counted_twice(self):
+        from hive_a2a.ledger import Ledger
+        ledger = Ledger(self.root / "ledger.jsonl", 10.0)
+
+        async def scenario():
+            self.assertIsNone(await ledger.reserve(5, key="run-1"))
+            self.assertIsNotNone(await ledger.reserve(5.5), "5 held and 5.5 more would pass 10")
+            await ledger.start("run-1:turn:t1", {"usd": 1.0, "basis": "estimated"})
+            await ledger.charge("run-1", {"usd": 2.0, "basis": "estimated"}, pending="run-1:turn:t1")
+            self.assertAlmostEqual(ledger.committed(ledger.clock()), 5.0, msg="spent 2, and 3 still held")
+            self.assertFalse((self.root / "ledger.jsonl.pending").exists())
+            self.assertIsNone(await ledger.reserve(5, key="run-2"))
+            self.assertIsNotNone(await ledger.reserve(0.01))
+            await ledger.release("run-1")
+            self.assertAlmostEqual(ledger.committed(ledger.clock()), 7.0)
+            await ledger.hold("run-3", 4.0)  # a run admitted before a restart, held without a check
+            self.assertAlmostEqual(ledger.committed(ledger.clock()), 11.0)
+
+        asyncio.run(scenario())
+        self.assertAlmostEqual(Ledger(self.root / "ledger.jsonl", 10.0).spent(), 2.0, msg="holds aren't spending")
 
     def test_a_shared_ledger_counts_toward_the_ceiling_read_afresh(self):
         from hive_a2a.ledger import Ledger, LedgerError
@@ -542,6 +775,146 @@ class ServerTest(unittest.TestCase):
         self.assertEqual((error.status, error.retry_after, cut.cut_off), (429, 7.0, True))
         error, cut = asyncio.run(run("chat-completions"))
         self.assertEqual((error.status, error.retry_after, cut.cut_off), (503, None, True))
+
+
+    def test_a_turn_sends_its_tools_and_conversation_and_a_review_sends_neither(self):
+        seen = []
+
+        def handle(request):
+            seen.append(json.loads(request.content))
+            if request.url.path.endswith("/v1/messages"):
+                return httpx.Response(200, json={"content": [{"type": "text", "text": "done"}],
+                                                 "usage": {"input_tokens": 11, "output_tokens": 7}})
+            return sse({"choices": [{"delta": {"content": "done"}}]},
+                       {"choices": [], "usage": {"prompt_tokens": 13, "completion_tokens": 5}})
+
+        lookup = Tool("lookup", "Look a player up.", {"type": "object", "properties": {"q": {"type": "string"}}})
+        history = [User("find Sam"),
+                   Completion("Looking.", 5, 3, tool_calls=(ToolCall("call_1", "lookup", {"q": "Sam"}),
+                                                            ToolCall("call_2", "lookup", {"q": "Sammy"}))),
+                   [Result("call_1", "Sam, catcher"), Result("call_2", "no such player", error=True)]]
+
+        async def run(name):
+            config = write_config(self.root, api=name)
+            p = providers.create(config.model, transport=httpx.MockTransport(handle))
+            try:
+                await p.converse("sys", history, [lookup], 100)
+                await p.complete("sys", "user", 100)
+            finally:
+                await p.aclose()
+
+        self.enterContext(unittest.mock.patch.dict("os.environ", {"HIVE_TEST_KEY": "test-key"}))
+        asyncio.run(run("messages"))
+        asyncio.run(run("chat-completions"))
+        m_turn, m_review, c_turn, c_review = seen
+
+        self.assertEqual(m_turn["tools"], [{"name": "lookup", "description": "Look a player up.",
+                                            "input_schema": lookup.parameters}])
+        self.assertEqual(m_turn["messages"], [
+            {"role": "user", "content": "find Sam"},
+            {"role": "assistant", "content": [
+                {"type": "text", "text": "Looking."},
+                {"type": "tool_use", "id": "call_1", "name": "lookup", "input": {"q": "Sam"}},
+                {"type": "tool_use", "id": "call_2", "name": "lookup", "input": {"q": "Sammy"}}]},
+            {"role": "user", "content": [
+                {"type": "tool_result", "tool_use_id": "call_1", "content": "Sam, catcher"},
+                {"type": "tool_result", "tool_use_id": "call_2", "content": "no such player", "is_error": True}]}])
+        self.assertEqual(c_turn["tools"], [{"type": "function", "function": {
+            "name": "lookup", "description": "Look a player up.", "parameters": lookup.parameters}}])
+        self.assertEqual(c_turn["messages"], [
+            {"role": "system", "content": "sys"},
+            {"role": "user", "content": "find Sam"},
+            {"role": "assistant", "content": "Looking.", "tool_calls": [
+                {"id": "call_1", "type": "function", "function": {"name": "lookup", "arguments": '{"q": "Sam"}'}},
+                {"id": "call_2", "type": "function", "function": {"name": "lookup", "arguments": '{"q": "Sammy"}'}}]},
+            {"role": "tool", "tool_call_id": "call_1", "content": "Sam, catcher"},
+            {"role": "tool", "tool_call_id": "call_2", "content": "error: no such player"}])
+        self.assertNotIn("response_format", c_turn)
+
+        # A review is sent as it always was: one prompt, no tools, and JSON mode for chat.
+        self.assertEqual(m_review, {"model": m_review["model"], "max_tokens": 100, "system": "sys",
+                                    "messages": [{"role": "user", "content": "user"}]})
+        self.assertEqual(list(c_review), ["model", "max_completion_tokens", "response_format", "stream",
+                                          "stream_options", "messages"])
+        self.assertEqual(c_review["response_format"], {"type": "json_object"})
+
+    def test_tool_calls_come_back_in_one_shape_and_need_usage(self):
+        # Each case: the Messages reply and the Chat Completions stream for the same turn, then
+        # what both must return, or the error both must raise. Chat streams each call's
+        # arguments in fragments, as Foundry does.
+        m_usage = {"input_tokens": 11, "output_tokens": 7}
+        c_usage = {"choices": [], "usage": {"prompt_tokens": 11, "completion_tokens": 7}}
+        two = (ToolCall("call_1", "lookup", {"q": "Sam"}), ToolCall("call_2", "notify", {}))
+
+        def chat_calls(*deltas):
+            return [{"choices": [{"delta": {"tool_calls": [d]}}]} for d in deltas]
+
+        fragments = chat_calls({"index": 0, "id": "call_1", "type": "function", "function": {"name": "lookup", "arguments": ""}},
+                               {"index": 0, "function": {"arguments": '{"q": '}},
+                               {"index": 0, "function": {"arguments": '"Sam"}'}},
+                               {"index": 1, "id": "call_2", "type": "function", "function": {"name": "notify", "arguments": ""}})
+        m_blocks = [{"type": "tool_use", "id": "call_1", "name": "lookup", "input": {"q": "Sam"}},
+                    {"type": "tool_use", "id": "call_2", "name": "notify", "input": {}}]
+        cases = {
+            "tool calls only": (
+                httpx.Response(200, json={"content": m_blocks, "stop_reason": "tool_use", "usage": m_usage}),
+                sse(*fragments, {"choices": [{"delta": {}, "finish_reason": "tool_calls"}]}, c_usage),
+                ("", two)),
+            "text and tool calls": (
+                httpx.Response(200, json={"content": [{"type": "text", "text": "Checking."}] + m_blocks,
+                                          "usage": m_usage}),
+                sse({"choices": [{"delta": {"content": "Checking."}}]}, *fragments, c_usage),
+                ("Checking.", two)),
+            "text only": (
+                httpx.Response(200, json={"content": [{"type": "text", "text": "Done."}], "usage": m_usage}),
+                sse({"choices": [{"delta": {"content": "Done."}}]}, c_usage),
+                ("Done.", ())),
+            "tool calls without usage": (
+                httpx.Response(200, json={"content": m_blocks}),
+                sse(*fragments),
+                "has no token usage"),
+            "a tool call without an id": (
+                httpx.Response(200, json={"content": [{"type": "tool_use", "name": "lookup", "input": {}}],
+                                          "usage": m_usage}),
+                sse(*chat_calls({"index": 0, "function": {"name": "lookup", "arguments": "{}"}}), c_usage),
+                "tool call without an id"),
+            "arguments that aren't an object": (
+                httpx.Response(200, json={"content": [{"type": "tool_use", "id": "call_1", "name": "lookup",
+                                                       "input": "Sam"}], "usage": m_usage}),
+                sse(*chat_calls({"index": 0, "id": "call_1", "function": {"name": "lookup", "arguments": '{"q": "Sa'}}),
+                    c_usage),
+                "object arguments"),
+        }
+
+        async def call(name, response):
+            config = write_config(self.root, api=name)
+            p = providers.create(config.model, transport=httpx.MockTransport(lambda request: response))
+            try:
+                c = await p.converse("sys", [User("find Sam")], [Tool("lookup", "", {"type": "object"})], 100)
+                return (c.text, c.tool_calls), (c.input_tokens, c.output_tokens)
+            except providers.ProviderError as e:
+                # A reply refused after it was metered still carries what it cost.
+                billed = (e.completion.input_tokens, e.completion.output_tokens) if e.completion else None
+                return str(e), billed
+            finally:
+                await p.aclose()
+
+        self.enterContext(unittest.mock.patch.dict("os.environ", {"HIVE_TEST_KEY": "test-key"}))
+        for case, (m_reply, c_reply, expected) in cases.items():
+            for name, reply in (("messages", m_reply), ("chat-completions", c_reply)):
+                with self.subTest(case=case, api=name):
+                    got, tokens = asyncio.run(call(name, reply))
+                    if isinstance(expected, tuple):
+                        self.assertEqual((got, tokens), (expected, (11, 7)))
+                    else:
+                        self.assertIn(expected, got)
+                        self.assertEqual(tokens, None if "usage" in expected else (11, 7))
+
+    def test_the_stub_converses_without_calling_a_tool(self):
+        config = write_config(self.root)
+        p = providers.create(config.model)
+        c = asyncio.run(p.converse("sys", [User("find Sam")], [Tool("lookup", "", {"type": "object"})], 100))
+        self.assertEqual((c.tool_calls, json.loads(c.text)["verdict"]), ((), "allow-with-conditions"))
 
 
 def sse(*chunks):

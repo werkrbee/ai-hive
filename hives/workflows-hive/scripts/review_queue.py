@@ -5,7 +5,9 @@ The queue holds three kinds of item. An approval is a step a run paused on, an e
 is a question an agent's run asked a person, and drift is what an agent's trust evaluation
 found: the agent below its baseline, or a flag, as its finding says. Each is a JSON file in
 the queue directory. The run record stays the source of truth for an approval or an
-escalation, so answering one answers its run, through the engine in run.py.
+escalation, so answering one answers its run, through the engine in run.py. An approval
+in an open run, an agent's loop, can be answered with direction for what the agent does
+next; denied with direction, the call is declined and the run carries on.
 
 A person answers the queue; an agent never does. So this refuses to answer when it isn't
 attached to an interactive terminal, or when it runs inside an engine run. That isn't a
@@ -18,8 +20,8 @@ module for run.py beside it.)
 Usage:
   python3 scripts/review_queue.py list [--all]
   python3 scripts/review_queue.py show ID
-  python3 scripts/review_queue.py approve ID [--by ACTOR-ID]
-  python3 scripts/review_queue.py deny ID --reason TEXT [--by ACTOR-ID]
+  python3 scripts/review_queue.py approve ID [--direction TEXT] [--by ACTOR-ID]
+  python3 scripts/review_queue.py deny ID --reason TEXT [--direction TEXT] [--by ACTOR-ID]
   python3 scripts/review_queue.py answer ID --text TEXT [--by ACTOR-ID]
 
 ID is an item's ID (sha256:...), or its first 8 or more hex digits. The queue lives in
@@ -64,7 +66,8 @@ def cmd_show(args, e):
 def answer(decision, text_of=lambda args: None, reason_of=lambda args: None):
     def cmd(args, e):
         engine.answering_here("cli")
-        result = e.answer_item(args.id, decision, args.by, reason_of(args), text_of(args), "cli")
+        result = e.answer_item(args.id, decision, args.by, reason_of(args), text_of(args), "cli",
+                               getattr(args, "direction", None))
         if "runId" in result:
             print(json.dumps({k: result[k] for k in ("runId", "status", "pending", "result", "error")}, indent=2))
         else:
@@ -102,6 +105,11 @@ def main():
                        help="Who answered, as an opaque ID (default: $WORKFLOWS_HIVE_ACTOR)")
         if name == "deny":
             p.add_argument("--reason", required=True, help="Why, recorded with the answer")
+        if name in ("approve", "deny"):
+            p.add_argument("--direction", metavar="TEXT",
+                           help="What the agent should do next, given to its model with the call's result; "
+                                "with deny, the call is declined and the run carries on. Only an open run "
+                                "(an agent's loop) takes direction")
         if name == "answer":
             p.add_argument("--text", required=True, help="The answer, recorded in the run for its agent")
     args = ap.parse_args()

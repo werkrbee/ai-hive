@@ -85,12 +85,11 @@ def pins_digest(p):
 
 
 def cases(p):
-    suite = json.loads((REPO_ROOT / p["eval"]["suite"]).read_text(encoding="utf-8"))
-    return suite["cases"] if isinstance(suite, dict) else suite
+    return vp.suite_cases(json.loads((REPO_ROOT / p["eval"]["suite"]).read_text(encoding="utf-8")))
 
 
 def critical(suite):
-    return {c["id"] for c in suite if c.get("critical")}
+    return {c["id"] for c in suite if vp.critical(c)}
 
 
 def results_file(p):
@@ -105,14 +104,15 @@ def baseline(p):
 
 def check_config(p, persona, capability, prompt_files):
     """Refuse to evaluate a configuration that doesn't run what the passport pins: its
-    persona, its contract, and its prompt files in their order. prompt_files are paths from
-    the repo root. Which model a deployment serves is checked where it is deployed."""
+    persona, its contract, and its prompt files then its lessons, in their order.
+    prompt_files are paths from the repo root. Which model a deployment serves is checked
+    where it is deployed."""
     problems = []
     if persona != p["passport"]:
         problems.append(f"the configuration is for {persona}, not {p['passport']}")
     if capability != p["contract"]["capability"]:
         problems.append(f"the configuration runs {capability}, not {p['contract']['capability']}")
-    pinned = [f["path"] for f in p["pins"]["prompt"]]
+    pinned = vp.prompt_files(p)
     if list(prompt_files) != pinned:
         problems.append(f"the configuration's prompt files are {list(prompt_files)}, not the pinned {pinned}")
     if problems:
@@ -207,17 +207,22 @@ def describe(p, runs, found, refused=None):
     return text + (f" Found: {', '.join(found)}." if found else " Within its baseline.")
 
 
-def result(p, suite, runs, at, deployment, commit=None, refused=None, path=None, label="eval"):
+def result(p, suite, runs, at, deployment, commit=None, refused=None, path=None, label="eval", rid=None):
     """The results.jsonl entry for an evaluation's runs, to be appended to path (default:
     the file the passport's baseline is in). at is a UTC datetime; deployment is what the
-    runner called, since the model it serves isn't checked here."""
+    runner called, since the model it serves isn't checked here. rid is the id the runner
+    chose before the runs, so its ledger entries could name it; a new one is chosen if it
+    has been taken since, and those entries then still name the old id. That takes two
+    runners with the same label writing one results file at once."""
     base_entry = baseline(p)
     found = findings(p, suite, runs, base_entry)
     path = Path(path) if path else results_file(p)
     record = {"passport": p["passport"], "version": p["version"], "pins": pins_digest(p),
               "suite": p["eval"]["suite"], **({"commit": commit} if commit else {}), "deployment": deployment,
               "baseline": base_entry["id"] if base_entry else None, "runs": runs, "findings": found}
-    return {"id": next_id(path, at.strftime("%Y-%m-%d"), p["passport"], label), "at": at.strftime("%Y-%m-%dT%H:%M:%SZ"),
+    taken = vp.read_results(path) if path.is_file() else {}
+    rid = rid if rid and rid not in taken else next_id(path, at.strftime("%Y-%m-%d"), p["passport"], label)
+    return {"id": rid, "at": at.strftime("%Y-%m-%dT%H:%M:%SZ"),
             "kind": "eval", "subject": f"{p['passport']} {p['contract']['capability']} trust evaluation",
             "outcome": outcome(found), "summary": describe(p, runs, found, refused),
             "evidence": [{"kind": "file", "path": p["eval"]["suite"]}], "eval": record}
@@ -247,7 +252,13 @@ def promotion(persona, e, results=()):
         p = passport(persona)
     except EvalError as err:
         return [str(err)]
-    items = e.items(None)
+    return refusals(p, e.items(None), results)
+
+
+def refusals(p, items, results=()):
+    """What holds the checked passport p back from promotion, given the review queue's
+    items and more results files, as promotion decides. It reads only what it is given, so
+    a read-only view (roster.py) reaches the same answer without settling the queue."""
     history = list(vp.read_results(results_file(p)).values())
     for path in results:
         if Path(path).is_file():

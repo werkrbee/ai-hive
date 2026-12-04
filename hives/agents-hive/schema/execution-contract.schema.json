@@ -58,7 +58,7 @@
       }
     },
     "fulfilledBy": {
-      "description": "Artifacts in this repo that meet the contract, as paths from the repo root.",
+      "description": "Artifacts that meet the contract. In this repo, paths from the repo root, under hives/; in a product, paths relative to the contract, starting ./ or ../.",
       "type": "array",
       "minItems": 1,
       "items": {
@@ -67,7 +67,7 @@
         "additionalProperties": false,
         "properties": {
           "kind": { "enum": ["skill", "agent"] },
-          "path": { "type": "string", "pattern": "^hives/" }
+          "path": { "type": "string", "pattern": "^(hives/|\\.\\.?/)" }
         }
       }
     }

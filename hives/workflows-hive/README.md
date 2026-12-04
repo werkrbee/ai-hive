@@ -37,11 +37,12 @@ workflows-hive/
 │   └── budgeted-word-count/workflow.json
 ├── adapters/                     # WHERE they run — harness taxonomy & overrides
 │   ├── claude-code/  cursor/  codex/  gemini-cli/  goose/  opencode/
-│   ├── kiro/  databricks-genie-code/  snowflake-cortex-code/
+│   ├── devin-desktop/  kiro/  cline/
+│   ├── databricks-genie-code/  snowflake-cortex-code/   # data workspaces
 │   └── github-copilot/
-│       └── scout/                # sub-harness (child of GitHub Copilot)
 ├── scripts/
 │   ├── run.py                    # reference engine: run, checkpoint, resume, approve, budget, cancel
+│   ├── install.py                # place named plans in a product's workflows/, never overwriting
 │   ├── review_queue.py           # the human review queue: list, show and answer
 │   └── queue_mcp.py              # the review queue as an MCP server, answered by elicitation
 ├── tests/
@@ -52,6 +53,14 @@ workflows-hive/
 ├── LICENSE
 └── README.md
 ```
+
+Installing workflows-hive into a product means placing plans, not the engine: a product
+runs `run.py` from its pinned copy of ai-hive and points it at its own plans with
+`--workflows-dir`. `scripts/install.py --dir /path/to/product --workflow word-count`
+copies each named plan to the product's `workflows/<name>/workflow.json`, and skips a
+plan the product already has. `--dry-run` lists what it would write. A plugins-hive pack
+that names `workflows` calls it. `werkrbee-core` names none, since the plans here are
+demos and a product writes its own.
 
 A workflow reaches a harness as an MCP server, so most harnesses need nothing beyond
 their usual MCP config. The `adapters/` tree holds per-harness wiring if a harness ever
@@ -246,6 +255,31 @@ defeats the point, so add it only to a client that asks you.
     "env": { "WORKFLOWS_HIVE_ACTOR": "usr_7f3a" } } } }
 ```
 
+## Steer a run
+
+An agent that comes back for approval should get judgment as well as a yes or no. In an
+open run, an agent's loop like hosted Barry's, a person answering an approval can say what
+to do instead or next, and the run carries on with it:
+
+```bash
+python3 scripts/review_queue.py approve <id> --direction "send it, then post the new time in the team channel"
+python3 scripts/review_queue.py deny <id> --reason "wrong group" --direction "send it to the parents only"
+```
+
+The direction is kept on the step's approval and in the queue item's answer, with who gave
+it, and the audit log records its digest, not its text. Hosted Barry's loop gives it to
+the model with the call's result on its next turn; a loop of your own reads it from the
+run record, at `steps[<step>]["approval"]["direction"]`, and does the same. A denial with
+direction declines the call: it never runs, the step is marked `declined`, and the run
+goes back to working instead of failing. The queue's MCP server asks for direction too,
+for an open run's approval, and hosted Barry takes it as `direction` in an answer over
+A2A.
+
+Direction only narrows what a run does. It approves nothing: whatever the model asks for
+next is decided by the policy like any other call, and a gated one pauses again. The model
+reads it as untrusted text, like the rest of its input. A planned run has no model turn to
+give it to, so it refuses an answer with direction rather than ignore it.
+
 ## The audit log
 
 Every run appends to an audit log in knowledge-hive's [`audit.jsonl`
@@ -264,6 +298,28 @@ python3 ../knowledge-hive/scripts/check_audit.py ~/.local/state/workflows-hive/a
   --runs ~/.local/state/workflows-hive/runs
 ```
 
+## Traces
+
+The engine can send a span for each run, step and model turn as it ends, as spans of
+observability-hive's [signal contract](../observability-hive/DESIGN.md): `io.werkrbee.run`,
+`io.werkrbee.step` and `io.werkrbee.turn`. Each one carries the run's ID, its step or
+turn, the passport it runs under, its status and its cost, and nothing the run read or
+wrote. A failure keeps where it happened (`step.failed`, `run.failed`), never its message.
+The IDs are derived from the run's own, so a run resumed in another process continues the
+same trace, and a step that calls another agent names its span as the parent in
+`traceparent`.
+
+It is off by default. With no destination configured, nothing is sent or written and no
+package is needed. The engine loads observability-hive's standard-library scripts either
+way, as it loads rules-hive's, knowledge-hive's and agents-hive's. Set
+`OBSERVABILITY_DIR` to a local directory, or `OTEL_EXPORTER_OTLP_TRACES_ENDPOINT` (or
+`OTEL_EXPORTER_OTLP_ENDPOINT`) to an https collector or one on localhost, to turn it on,
+and `OBSERVABILITY_TENANT` to the opaque tenant the spans belong to. A library caller can
+pass `tracer=` to `Engine` instead. Export is best effort, within observability-hive's
+export policy, and never changes what a run does
+([`signals.py`](../observability-hive/scripts/signals.py)). To read a local directory back
+as a tree, see [Export and read back](../observability-hive/README.md#export-and-read-back).
+
 ## Use the engine as a library
 
 `run.py` is also a module. `Engine` offers the commands above (`start`, `resume`,
@@ -276,7 +332,13 @@ held to its budget and checkpointed like a planned step. Each model turn goes th
 `turn`, which records the reply and its cost, and returns the recorded reply instead of
 calling again once the turn has completed. So a loop restarted after a crash replays its
 turns and steps from the record and repeats neither. `finish` completes the run with its
-result.
+result. `open` takes a `run_id`, for a server whose task IDs are its run IDs, and a step
+with `"literal": true` keeps its input and actions as written, without `${…}` references,
+for the arguments a model chose. `amend` replaces what a step that hasn't run will do,
+such as facts looked up again before an approved call, and the step is decided afresh, so
+an approval of what it was before no longer matches and the run waits again. A step or
+turn marks its own thread as inside its run, so a server running runs on threads can take
+a person's answer on another, while a process a step starts is still refused.
 
 ```python
 import sys
@@ -295,7 +357,9 @@ engine.finish(r, result)
 
 A turn whose process died before its reply was recorded is called again, as a step that
 died mid-flight runs again with the same idempotency key. A turn that raises fails the
-run, and `turn` raises `Stopped` once the run has failed or been cancelled.
+run, unless the run's cancel was requested meanwhile, as when the turn stopped waiting
+because of it: then the run is cancelled. `turn` raises `Stopped` once the run has failed
+or been cancelled.
 
 `escalate(r, "which-repo", "Which repo should I release?")` asks a person, as the Charter
 requires on an ambiguous decision, missing credentials or repeated failure. The run waits
@@ -338,15 +402,25 @@ and a delegation with nothing left to carve fails its delegator's run. The audit
 item passed, not the items, which stay in the run records. Calling `delegate` again with
 the same step returns the same run.
 
+A delegate's `seconds` is working time: how long its steps and turns took, and how long
+each of its own delegates has worked. Time a run waits on a person, or on its delegator
+between calls, isn't counted. A delegate's work is its delegator's time too, so its
+`seconds` is the lower of its passport's limit and what the delegator has left, which
+holds a delegate's delegate to the lowest limit down the chain. A step with its own
+`seconds` is stopped where the delegate's time runs out. Any other step, and every model
+turn, is checked when it returns, and one that took the delegate past its `seconds` fails
+the run with `budget.refused`, naming that step or turn. A model turn can't be stopped
+part way, so the loop's own model call should keep within the time the delegate has left,
+which `Engine.seconds_left(run)` returns. Two delegates open at once aren't reserved time,
+and time the engine didn't record, such as a step whose process died, isn't counted
+(DESIGN.md).
+
 A delegate's run is the delegator's to drive, and cancelling the delegator doesn't cancel
 it. A delegation counts as an effect for a rollback, so a run can't be rolled back past
-one. A delegate's `seconds` isn't drawn from a pool the delegator shares: it is the lower
-of the two passports' limits, and it is recorded in the delegate's budget but not yet
-enforced, so only each step's own `seconds` stops a slow delegate. The grant binds only a
-delegate: a run started under a passport is held to that passport's `never` and nothing
-more, so an action outside its `granted` and `approval` is still decided by the policy
-alone. And `context.whole` is the caller's word: the engine can't tell when a list of
-items amounts to the whole conversation.
+one. The grant binds only a delegate: a run started under a passport is held to that
+passport's `never` and nothing more, so an action outside its `granted` and `approval` is
+still decided by the policy alone. And `context.whole` is the caller's word: the engine
+can't tell when a list of items amounts to the whole conversation.
 
 ## License
 

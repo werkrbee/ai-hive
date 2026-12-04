@@ -5,6 +5,7 @@
 !hives/agents-hive/servers/a2a/requirements.txt
 !hives/agents-hive/servers/a2a/hive_a2a
 !hives/agents-hive/scripts/agent_card.py
+!hives/agents-hive/scripts/openapi.py
 !hives/agents-hive/cards
 !hives/agents-hive/contracts
 !hives/agents-hive/agents/charter-review
@@ -22,7 +23,19 @@
 !hives/agents-hive/deploy/azure/audit_blob.py
 !hives/workflows-hive/scripts/run.py
 !hives/knowledge-hive/scripts/check_audit.py
+!hives/observability-hive/scripts/signals.py
+!hives/observability-hive/scripts/check_signals.py
+!hives/observability-hive/scripts/export.py
+!hives/observability-hive/schema
 !hives/rules-hive/scripts/check_policy.py
 !hives/rules-hive/schema
 !hives/rules-hive/rules/queen-charter/policy.json
+!hives/skills-hive/skills/barry/SKILL.md
+!hives/skills-hive/skills/barry/references/fleet.md
+!hives/agents-hive/deploy/azure/eval/goals.json
+!hives/agents-hive/registrations
+!hives/agents-hive/scripts/registrations.py
+!hives/mcp-hive/scripts/server_card.py
+!hives/rules-hive/examples
+!hives/agents-hive/servers/verify-mcp
 **/__pycache__

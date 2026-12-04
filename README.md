@@ -101,6 +101,7 @@ portable artifact worth versioning — and that's what earns a hive:
 | Tools | [`mcp-hive`](hives/mcp-hive) | MCP server configs | ✅ **built** |
 | Actors | [`agents-hive`](hives/agents-hive) | subagent / persona defs | ✅ **built** |
 | Orchestration | [`workflows-hive`](hives/workflows-hive) | durable workflow plans, designed around MCP Tasks | ✅ **built** |
+| Observability | [`observability-hive`](hives/observability-hive) | signal contract on OpenTelemetry and W3C Trace Context, opt-in | 🚧 **contract** |
 
 **Composition & delivery** (not layers, but how the above ship together):
 
@@ -112,6 +113,14 @@ portable artifact worth versioning — and that's what earns a hive:
 Prompts, evals, and hooks intentionally **fold into the cells above** rather than
 standing alone — prompts live inside skills, evals ship beside the skill/agent
 they test, and hooks are per-harness config.
+
+<p align="center">
+  <img src="assets/architecture.svg" alt="ai-hive architecture: humans, Patricia and Barry over the six artifact hives, composed by plugins-hive and projects-hive into products on every harness, with the assurance loop, the opt-in observability-hive and the Azure hosting" width="900">
+</p>
+
+The architecture diagram is drawn from the repo by `scripts/architecture.py`, which reads
+the hives, harnesses and Azure resources it shows, and CI fails when it's out of date. Each
+release stamps its version into it.
 
 ## What earns a hive
 
@@ -175,11 +184,23 @@ status and memory files products used to hand-roll, with templates, a worked lin
 example and a validator.
 → [`hives/knowledge-hive`](hives/knowledge-hive)
 
+### observability-hive — *observability* 🚧
+
+Evidence about the agents, read together: which run, who owns them, how they behave,
+what risks need attention, what they cost and whether accepted outcomes improve. It holds
+one signal contract every producer and reader uses, content-free by default and pinned
+to OpenTelemetry's GenAI conventions and W3C Trace Context. It owns no record: passports,
+run records, the ledger and the audit log stay with their hives. Opt-in; with it off,
+nothing changes. The contract is built; export and views come next
+(`docs/observability.md`).
+→ [`hives/observability-hive`](hives/observability-hive)
+
 ### plugins-hive & projects-hive — *composition*
 
 **`plugins-hive`** ✅ bundles the others into installable packs — one `pack.json`
-and one command fans out to all four hives (its `werkrbee-core` pack ships Barry,
-Patricia, the Charter, core tools, and the review fleet together).
+and one command fans out to the hives it names (its `werkrbee-core` pack ships Barry,
+Patricia, the Charter, core tools, the review fleet, and a `knowledge/` directory
+together).
 → [`hives/plugins-hive`](hives/plugins-hive)
 
 **`projects-hive`** ✅ holds scaffolds that assemble the right hives for a given
@@ -195,11 +216,12 @@ reference implementation):
 - **Harness-agnostic by design** — artifacts are portable; nothing is locked to one agent.
 - **Two axes** — a `<thing>/` tree for *what* the artifact is (portable source of
   truth) and an `adapters/<harness>/` tree for *where* it runs (harness taxonomy
-  and overrides). Sub-harnesses nest one level deeper (e.g. Scout under GitHub
-  Copilot).
+  and overrides). Sub-harnesses nest one level deeper
+  (`adapters/<harness>/<sub-harness>/`).
 - **Product-name directories** in kebab-case (`claude-code`, `github-copilot`,
   `databricks-genie-code`).
-- **Cross-platform install** — a Bash-3.2-safe `install.sh` and a Windows
+- **Cross-platform install** — a Bash-3.2-safe `install.sh` (it reads the harness
+  registry with `python3`) and a Windows
   `install.ps1` (junctions + settings) fan the artifacts into each harness.
 - **Naming** — `<thing>-hive`, all under the `werkrbee` org.
 
@@ -227,6 +249,9 @@ this repository.
 Building a product on the House? [`docs/product-adoption.md`](docs/product-adoption.md)
 covers pinning this repo at a release, installing from the pin, Barry and Patricia's
 roles in a product, the execution contracts and Agent Cards, and calling hosted Patricia.
+To choose where the product's agents run, [`docs/harness-guides.md`](docs/harness-guides.md)
+lists the twenty harnesses the House aligns with, each with its guide, what works in it,
+what it costs and the runs recorded in it.
 
 ## Roadmap
 

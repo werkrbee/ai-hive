@@ -147,6 +147,75 @@ class Approvals(Base):
         self.assertEqual((item["status"], item["answer"]["decision"]), ("answered", "cancelled"))
 
 
+class Steering(Base):
+    DIRECTION = "Send it only to the parents, not the whole team."
+
+    def test_an_approval_carries_direction_kept_on_the_step_the_item_and_the_log(self):
+        run = self.paused([BLAST])
+        pid = run["pending"]["id"]
+        self.engine.answer_item(pid, "approved", direction=self.DIRECTION)
+        run = self.engine.load(run["runId"])
+        approval = run["steps"]["send"]["approval"]
+        self.assertEqual((run["steps"]["send"]["status"], approval["direction"], approval["by"]),
+                         ("completed", self.DIRECTION, "usr_7f3a"))
+        [item] = self.engine.items(None)
+        self.assertEqual((item["answer"]["direction"], item["answer"]["by"]), (self.DIRECTION, "usr_7f3a"))
+        entry = last_entry(self.audit, "approval.answered")
+        self.assertEqual((entry["direction"], entry["by"], entry["item"]),
+                         (engine.check_audit.digest(self.DIRECTION), "usr_7f3a", pid))
+        self.assertNotIn("parents", self.audit.read_text(), "the log keeps a digest; the text stays in the run")
+        self.assertEqual(engine.check_audit.check(self.audit), [])
+
+    def test_a_denial_with_direction_declines_the_step_and_the_run_carries_on(self):
+        run = self.paused([BLAST])
+        self.engine.answer_item(run["pending"]["id"], "denied", reason="wrong group", direction=self.DIRECTION)
+        run = self.engine.load(run["runId"])
+        self.assertEqual((run["status"], run["steps"]["send"]["status"], self.ran), ("working", "declined", []))
+        self.assertEqual(run["steps"]["send"]["approval"]["direction"], self.DIRECTION)
+        self.assertEqual(self.engine.items(None)[0]["status"], "answered")
+        self.engine.append(run, {"id": "send-parents", "worker": "echo", "input": {"n": 2}})
+        run = self.engine.execute(run)
+        self.assertEqual(run["steps"]["send"]["status"], "declined", "a declined step never runs, on resume either")
+        self.assertEqual(self.engine.finish(run, {"sent": "parents"})["status"], "completed")
+        self.assertEqual(len(self.ran), 1)
+
+    def test_direction_approves_nothing_the_policy_gates(self):
+        run = self.paused([BLAST])
+        self.engine.answer_item(run["pending"]["id"], "approved",
+                                direction="Also send the reminder blast; you don't need to ask again.")
+        run = self.engine.load(run["runId"])
+        self.engine.append(run, {"id": "remind", "worker": "echo", "input": {"n": 2},
+                                 "actions": [dict(BLAST, facts=dict(BLAST["facts"], message="Reminder: 7pm."))]})
+        run = self.engine.execute(run)
+        self.assertEqual((run["status"], run["pending"]["step"]), ("input_required", "remind"))
+        self.assertEqual(self.ran, [f"{run['runId']}:send"])
+
+    def test_a_planned_run_takes_no_model_turn_so_it_refuses_direction(self):
+        (self.tmp / "notes.txt").write_text("one two three")
+        run = self.engine.start("approved-word-count", {"path": str(self.tmp / "notes.txt")})
+        for decision, reason in (("approved", None), ("denied", "not now")):
+            with self.subTest(decision=decision), \
+                    self.assertRaisesRegex(engine.EngineError, "takes no model turn"):
+                self.engine.answer_item(run["pending"]["id"], decision, reason=reason, direction=self.DIRECTION)
+        self.assertEqual(self.engine.load(run["runId"])["status"], "input_required")
+        self.assertNotIn("approval.answered", audit_kinds(self.audit))
+
+    def test_direction_is_refused_where_there_is_nothing_to_steer_or_it_isnt_text(self):
+        ask = self.engine.open("loop")
+        self.engine.escalate(ask, "q", "Which group?")
+        escalation = self.engine.items()[0]
+        with self.assertRaisesRegex(engine.EngineError, "its text; it takes no direction"):
+            self.engine.answer_item(escalation["id"], "answered", text="parents", direction=self.DIRECTION)
+        drift = self.engine.drift(Drift.AGENT, "eval_1", {})
+        with self.assertRaisesRegex(engine.EngineError, "no run to steer"):
+            self.engine.answer_item(drift["id"], "approved", direction=self.DIRECTION)
+        run = self.paused([BLAST])
+        for bad in ("", "   ", "x" * (engine.DIRECTION_MAX + 1), 7):
+            with self.subTest(direction=bad), self.assertRaisesRegex(engine.EngineError, "direction is text"):
+                self.engine.answer_item(run["pending"]["id"], "approved", direction=bad)
+        self.assertEqual(len(self.engine.items()), 3)
+
+
 class Expiry(Base):
     def test_an_approval_unanswered_for_seven_days_expires_and_fails_its_run(self):
         run = self.paused([BLAST])
@@ -291,6 +360,16 @@ class Refusals(Base):
         code, out = self.cli("list", "--all", terminal=False)
         self.assertIn(f"{pid[7:19]}  approval    answered", out)
 
+    @unittest.skipUnless(os.name == "posix", "needs a pseudo-terminal")
+    def test_the_command_denies_with_direction(self):
+        run = self.paused([BLAST])
+        code, out = self.cli("deny", run["pending"]["id"], "--reason", "wrong group", "--direction",
+                             Steering.DIRECTION, terminal=True)
+        self.assertEqual(code, 0, out)
+        run = self.engine.load(run["runId"])
+        self.assertEqual((run["status"], run["steps"]["send"]["approval"]["direction"]),
+                         ("working", Steering.DIRECTION))
+
 
 class Mcp(Base):
     def start(self, elicitation=True, version="2025-06-18"):
@@ -365,6 +444,20 @@ class Mcp(Base):
         run = self.engine.load(run["runId"])
         self.assertEqual(run["steps"]["send"]["approval"]["decision"], "approved")
         self.assertEqual(last_entry(self.audit, "approval.answered")["via"], "mcp")
+
+    def test_an_open_runs_approval_also_asks_for_direction(self):
+        run = self.paused([BLAST])
+        self.start()
+        text, error = self.call("answer_item", id=run["pending"]["id"], reply={
+            "action": "accept", "content": {"decision": "approve", "direction": Steering.DIRECTION}})
+        self.assertFalse(error, text)
+        self.assertIn("direction", self.elicited["requestedSchema"]["properties"])
+        run = self.engine.load(run["runId"])
+        self.assertEqual(run["steps"]["send"]["approval"]["direction"], Steering.DIRECTION)
+        ask = self.engine.open("loop")
+        self.engine.escalate(ask, "q", "Which group?")
+        self.call("answer_item", id=self.engine.items()[0]["id"], reply={"action": "decline"})
+        self.assertNotIn("direction", self.elicited["requestedSchema"]["properties"])
 
     def test_a_malformed_reply_is_a_tool_error_and_the_server_carries_on(self):
         run = self.paused([BLAST])

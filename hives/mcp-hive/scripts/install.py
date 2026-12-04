@@ -15,6 +15,13 @@ Usage:
   python3 scripts/install.py --dir /path/to/project
   python3 scripts/install.py --harness cursor --server filesystem --server git
   python3 scripts/install.py --global --harness claude-code
+  python3 scripts/install.py --global --harness github-copilot   # Copilot CLI and VS Code's Copilot Global
+  python3 scripts/install.py --harness gemini-cli                 # Antigravity's .agents/mcp_config.json
+  python3 scripts/install.py --harness devin-desktop              # .devin/mcp_config.json
+  python3 scripts/install.py --harness kiro                       # .kiro/settings/mcp.json
+  python3 scripts/install.py --global --harness cline             # ~/.cline/data/settings/cline_mcp_settings.json
+  python3 scripts/install.py --harness opencode                   # opencode.json, under mcp.servers
+  python3 scripts/install.py --harness goose                      # prints extensions for Goose's config.yaml
   python3 scripts/install.py --server huggingface --dry-run
 """
 import argparse
@@ -29,16 +36,16 @@ REPO_ROOT = Path(__file__).resolve().parent.parent
 SERVERS_DIR = REPO_ROOT / "servers"
 TARGET_SPEC = "2026-07-28"
 
-# harness -> where its JSON MCP config lives and which key holds the servers
-JSON_TARGETS = {
-    "claude-code":    {"project": ".mcp.json",         "global": "~/.claude.json",     "key": "mcpServers"},
-    "cursor":         {"project": ".cursor/mcp.json",  "global": "~/.cursor/mcp.json", "key": "mcpServers"},
-    "github-copilot": {"project": ".vscode/mcp.json",  "global": None,                 "key": "servers"},
-}
-# harnesses whose config isn't JSON — we print a snippet instead
-SNIPPET_TARGETS = {"codex": "toml", "goose": "yaml"}
-# how each JSON harness reads a value from the environment (VS Code prompts via inputs)
-ENV_REF = {"claude-code": "${%s}", "cursor": "${env:%s}", "github-copilot": "${input:%s}"}
+# Import the shared registry from the monorepo, not a second harness catalog.
+sys.path.insert(0, str(REPO_ROOT.parents[1] / "scripts"))
+import harnesses as registry  # noqa: E402
+
+MCP_TARGETS = {h["id"]: h["surfaces"]["mcp"] for h in registry.harnesses(surface="mcp")}
+JSON_TARGETS = {h: {scope: (s[scope], s["keys"][scope]) for scope in registry.SCOPES if scope in s}
+                for h, s in MCP_TARGETS.items() if s["format"] == "json"}
+SNIPPET_TARGETS = {h: s["format"] for h, s in MCP_TARGETS.items() if s.get("snippet")}
+ENV_REF = {(h, scope): s["env"][scope] for h, s in MCP_TARGETS.items() if s["format"] == "json"
+           for scope in registry.SCOPES if scope in s}
 
 
 def load_servers(servers_dir, names):
@@ -98,27 +105,46 @@ def substitute(obj, workspace):
     return obj
 
 
-def json_config(harness, name, spec, workspace):
-    """Return (config, VS Code inputs) for one server in one JSON harness."""
+def json_config(harness, scope, name, spec, workspace):
+    """Return (config, VS Code inputs) for one server in one JSON harness at one scope."""
     if "remote" not in spec:
-        return substitute(spec["config"], workspace), []
+        config = substitute(spec["config"], workspace)
+        if harness == "opencode":  # one command array, and environment rather than env
+            config = {"type": "local", "command": [config["command"], *config.get("args", [])],
+                      **({"environment": config["env"]} if config.get("env") else {})}
+        return config, []
     r = spec["remote"]
-    config = {"url": r["url"]} if harness == "cursor" else {"type": "http", "url": r["url"]}
+    if harness in ("cursor", "devin-desktop", "kiro"):
+        config = {"url": r["url"]}
+    elif harness == "gemini-cli":
+        config = {"serverUrl": r["url"]}  # Antigravity's key; it takes Streamable HTTP only
+    elif harness == "cline":
+        config = {"type": "streamableHttp", "url": r["url"]}  # without type, Cline assumes SSE
+    elif harness == "opencode":
+        config = {"type": "remote", "url": r["url"]}
+    else:
+        config = {"type": "http", "url": r["url"]}
     headers, inputs = {}, []
+    ref = ENV_REF[(harness, scope)]
     for h in r["headers"]:
+        if ref is None and any(kind == "env" for kind, _ in h["parts"]):
+            print(f"  {name}: set header {h['name']} by hand in this file; it needs a value from the environment")
+            continue
         value = ""
         for kind, text in h["parts"]:
-            value += ENV_REF[harness] % text if kind == "env" else text
-            if kind == "env" and harness == "github-copilot":
+            value += ref % text if kind == "env" else text
+            if kind == "env" and (harness, scope) == ("github-copilot", "project"):
                 inputs.append({"type": "promptString", "id": text,
                                "description": f"{h['name']} for {name}", "password": h["secret"]})
         headers[h["name"]] = value
     if headers:
+        if harness == "opencode":
+            config["oauth"] = False  # OpenCode tries OAuth first unless a header carries the credential
         config["headers"] = headers
     return config, inputs
 
 
-def merge_json(harness, path, key, servers, workspace, dry):
+def merge_json(harness, scope, path, key, servers, workspace, dry):
     path = Path(os.path.expanduser(path))
     data = {}
     if path.exists():
@@ -127,10 +153,12 @@ def merge_json(harness, path, key, servers, workspace, dry):
         except json.JSONDecodeError:
             print(f"warning: {path} is not valid JSON; leaving it alone", file=sys.stderr)
             return
-    data.setdefault(key, {})
+    table = data
+    for part in key.split("."):
+        table = table.setdefault(part, {})
     for name, spec in servers.items():
-        config, inputs = json_config(harness, name, spec, workspace)
-        data[key][name] = config
+        config, inputs = json_config(harness, scope, name, spec, workspace)
+        table[name] = config
         if inputs:
             existing = {i.get("id") for i in data.setdefault("inputs", [])}
             data["inputs"] += [i for i in inputs if i["id"] not in existing]
@@ -184,27 +212,35 @@ def print_snippet(fmt, servers, workspace):
                 print(f'env = {json.dumps(c["env"])}')
             print()
     elif fmt == "yaml":
+        # Goose's extensions, for ~/.config/goose/config.yaml. A header reads ${NAME} from the
+        # extension's environment, which env_keys fills from the shell or Goose's secret store.
         print("extensions:")
         for name, spec in servers.items():
             print(f"  {name}:")
+            print(f"    name: {name}")
+            print("    enabled: true")
+            print("    timeout: 300")
             if "remote" in spec:
                 r = spec["remote"]
-                print(f"    name: {name}")
                 print("    type: streamable_http")
                 print(f"    uri: {json.dumps(r['url'])}")
-                static = {h["name"]: "".join(t for _, t in h["parts"])
-                          for h in r["headers"] if all(k == "text" for k, _ in h["parts"])}
-                if static:
-                    print("    headers:")
-                    for k, v in static.items():
-                        print(f"      {json.dumps(k)}: {json.dumps(v)}")
+                headers, keys = {}, []
                 for h in r["headers"]:
-                    if h["name"] not in static:
-                        print(f"    # set header {h['name']} by hand; it needs a value from the environment")
+                    headers[h["name"]] = "".join("${%s}" % t if k == "env" else t for k, t in h["parts"])
+                    keys += [t for k, t in h["parts"] if k == "env" and t not in keys]
+                if headers:
+                    print("    headers:")
+                    for k, v in headers.items():
+                        print(f"      {json.dumps(k)}: {json.dumps(v)}")
+                if keys:
+                    print(f"    env_keys: {json.dumps(keys)}")
                 continue
             c = substitute(spec["config"], workspace)
-            print(f'    cmd: "{c["command"]}"')
+            print("    type: stdio")
+            print(f"    cmd: {json.dumps(c['command'])}")
             print(f"    args: {json.dumps(c.get('args', []))}")
+            if c.get("env"):
+                print(f"    envs: {json.dumps(c['env'])}")
 
 
 def main():
@@ -219,7 +255,8 @@ def main():
     ap.add_argument("--dry-run", action="store_true")
     args = ap.parse_args()
 
-    harnesses = args.harness or ["claude-code", "cursor", "github-copilot"]
+    harnesses = args.harness or sorted((h for h, s in MCP_TARGETS.items() if "default_order" in s),
+                                          key=lambda h: MCP_TARGETS[h]["default_order"])
     servers = load_servers(Path(args.servers_dir), args.server)
     if not servers:
         print("no servers to install", file=sys.stderr)
@@ -229,15 +266,14 @@ def main():
 
     for h in harnesses:
         if h in JSON_TARGETS:
-            t = JSON_TARGETS[h]
-            if args.glob:
-                if not t["global"]:
-                    print(f"skip: {h} has no global MCP config; use project scope", file=sys.stderr)
-                    continue
-                target = t["global"]
-            else:
-                target = os.path.join(args.dir, t["project"])
-            merge_json(h, target, t["key"], servers, workspace, args.dry_run)
+            scope = "global" if args.glob else "project"
+            if scope not in JSON_TARGETS[h]:
+                print(f"skip: {h} has no project MCP config; use --global", file=sys.stderr)
+                continue
+            target, key = JSON_TARGETS[h][scope]
+            if scope == "project":
+                target = os.path.join(args.dir, target)
+            merge_json(h, scope, target, key, servers, workspace, args.dry_run)
         elif h in SNIPPET_TARGETS:
             print_snippet(SNIPPET_TARGETS[h], servers, workspace)
         else:

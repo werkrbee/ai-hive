@@ -20,7 +20,10 @@ its run's last entry. A human's answer or cancel is recorded under an opaque act
 Every pause is also an item in the review queue (review_queue.py), named by an approval ID
 that digests exactly what the human is asked to approve. An answer must come from an
 interactive terminal and from outside any engine run, and a pause unanswered for seven days
-expires, which fails its run.
+expires, which fails its run. In an open run, an answer to an approval can carry direction,
+which the run's loop gives its model with the call's result; a denial with direction
+declines the call and the run carries on. A planned run takes no model turn, so it refuses
+direction.
 
 A person can roll a completed or failed run back to an earlier step (rollback). Each later
 step with an effect outside the system is compensated first, newest first, by the
@@ -64,6 +67,7 @@ import multiprocessing
 import os
 import re
 import sys
+import threading
 import time
 import uuid
 from datetime import datetime, timedelta, timezone
@@ -79,9 +83,11 @@ REQUEST_KEYS = {"action": str, "scope": dict, "trigger": str, "facts": dict}
 DEFAULT_STATE_DIR = Path("~/.local/state/workflows-hive/runs")
 TERMINAL = ("completed", "failed", "cancelled")
 EXPIRY = timedelta(days=7)  # how long an approval or escalation waits for a human
+DIRECTION_MAX = 4000  # characters of direction an answer may carry
 RUN_ENV = "WORKFLOWS_HIVE_RUN"  # set in a step's or turn's environment while it runs
 FINDINGS = ("drift", "unconfirmed-miss", "cost", "not-run")  # what a trust evaluation sends the queue
 REF = re.compile(r"\$\{([^}]+)\}")
+RUN_ID = re.compile(r"[A-Za-z0-9_-]{1,128}")
 
 
 def load_script(hive, name):
@@ -96,6 +102,10 @@ def load_script(hive, name):
 check_policy = load_script("rules-hive", "check_policy")              # check, resolve, decide
 check_audit = load_script("knowledge-hive", "check_audit")            # the audit log's format
 validate_passports = load_script("agents-hive", "validate_passports")  # check, digest
+signals = load_script("observability-hive", "signals")                # spans, off unless configured
+SOURCE_VERSION = os.environ.get("HIVE_SOURCE_VERSION", "local")       # the commit a deployment runs
+SPAN_KINDS = {"run.completed", "run.failed", "run.cancelled", "run.expired", "step.ran", "step.failed",
+              "budget.refused", "turn.completed", "turn.failed"}            # the audit entries that end a span
 CRASH_EXIT = 75
 WAITING_EXIT = 2
 
@@ -290,6 +300,8 @@ def check_step(step, workers, contracts_dir, policy, delegation=False):
     delegation (Engine.delegate) has the delegate worker."""
     if not isinstance(step.get("approval", False), bool):
         raise EngineError(f"step '{step['id']}': approval must be true or false")
+    if not isinstance(step.get("literal", False), bool):
+        raise EngineError(f"step '{step['id']}': literal must be true or false")
     if (step["worker"] == DELEGATE) != delegation:
         raise EngineError(f"step '{step['id']}': only Engine.delegate adds a step that starts a delegate")
     if step["worker"] not in workers and not delegation:
@@ -371,7 +383,32 @@ def call_worker(worker, inp, key, cap):
             return job.get(timeout=cap["seconds"])
         except multiprocessing.TimeoutError:
             unit = "second" if cap["seconds"] == 1 else "seconds"
-            raise OverBudget(f"ran past its budget of {cap['seconds']} {unit}") from None
+            raise OverBudget(f"ran past its budget of {seconds(cap['seconds'])} {unit}") from None
+
+
+def monotonic():
+    """The clock steps and turns are timed by, in seconds; tests can replace it."""
+    return time.monotonic()
+
+
+def took(began):
+    """The seconds since began, a monotonic() reading, to the millisecond."""
+    return round(monotonic() - began, 3)
+
+
+def seconds(figure):
+    """A figure of seconds as text: whole if it is whole, else to the millisecond."""
+    return f"{figure:.0f}" if figure == int(figure) else f"{figure:.3f}".rstrip("0").rstrip(".")
+
+
+def took_seconds(state):
+    """The seconds a step or turn took: as measured, else from its timestamps, as a record
+    written before steps and turns were timed has them, else none."""
+    if "seconds" in state:
+        return state["seconds"]
+    if state.get("startedAt") and state.get("endedAt"):
+        return (parse_time(state["endedAt"]) - parse_time(state["startedAt"])).total_seconds()
+    return 0
 
 
 def over_cost(cost, cap):
@@ -389,7 +426,8 @@ def verdict(policy, step, run):
     """Decide a step's actions with the policy, in order, up to the first one denied: a list
     of (request, decision, deciding rule or None, what a human's approval must present)."""
     decided = []
-    for req in resolve(step.get("actions", []), run):
+    actions = step.get("actions", [])
+    for req in (actions if step.get("literal") else resolve(actions, run)):
         for key, kind in REQUEST_KEYS.items():  # a reference can resolve to the wrong type
             if key in req and not isinstance(req[key], kind):
                 raise BadAction(f"{key} of action {req['action']} resolved to a "
@@ -440,25 +478,47 @@ def approval_id(run, step, inp, reqs, rules, values):
                                "actions": reqs, "rules": rules, "present": values})
 
 
+_inside = threading.local()  # the run this thread is inside, if any
+_marks = {"count": 0, "before": None}  # how many threads are inside a run, and what the environment held
+_marks_lock = threading.Lock()
+
+
 @contextlib.contextmanager
 def marked(run_id):
-    """Mark the environment as inside run_id, for a step's worker or a model turn and any
-    process it starts, so an answer to the queue from there is refused."""
-    before = os.environ.get(RUN_ENV)
-    os.environ[RUN_ENV] = run_id
+    """Mark the thread, and the environment any process it starts inherits, as inside run_id,
+    for a step's worker or a model turn, so an answer to the queue from there is refused.
+
+    The thread is marked on its own, so a server running several runs on threads can still
+    take a person's answer on another thread. The environment is shared by every thread, so
+    it holds a run ID while any thread is inside one, and goes back to what it held before
+    once none is."""
+    with _marks_lock:
+        if _marks["count"] == 0:
+            _marks["before"] = os.environ.get(RUN_ENV)
+        _marks["count"] += 1
+        os.environ[RUN_ENV] = run_id
+    outer, _inside.run = getattr(_inside, "run", None), run_id
     try:
         yield
     finally:
-        if before is None:
-            os.environ.pop(RUN_ENV, None)
-        else:
-            os.environ[RUN_ENV] = before
+        _inside.run = outer
+        with _marks_lock:
+            _marks["count"] -= 1
+            if _marks["count"] == 0:
+                if _marks["before"] is None:
+                    os.environ.pop(RUN_ENV, None)
+                else:
+                    os.environ[RUN_ENV] = _marks["before"]
 
 
 def outside_runs():
-    """Refuse a person's answer from inside an engine run, where only an agent could be."""
-    if os.environ.get(RUN_ENV):
-        raise EngineError(f"refusing to answer from inside run {os.environ[RUN_ENV]}: an agent never "
+    """Refuse a person's answer from inside an engine run, where only an agent could be: on a
+    thread inside one, or in a process an engine run started."""
+    with _marks_lock:
+        inherited = _marks["before"] if _marks["count"] else os.environ.get(RUN_ENV)
+    inside = getattr(_inside, "run", None) or inherited
+    if inside:
+        raise EngineError(f"refusing to answer from inside run {inside}: an agent never "
                           "answers its own queue")
 
 
@@ -492,12 +552,14 @@ class Engine:
     audit is the audit log's path (default: audit.jsonl beside state_dir), queue the review
     queue's directory (default: queue/ beside state_dir), and actor the opaque ID recorded
     for an answer or cancel that names no one else. clock returns the current UTC time, for
-    expiry. log receives each progress line the CLI prints.
+    expiry. log receives each progress line the CLI prints. tracer receives a span for each
+    run, step and turn as it ends (observability-hive's signals.Tracer); by default it comes
+    from the environment, and with nothing configured there is none and nothing is emitted.
     """
 
     def __init__(self, state_dir=DEFAULT_STATE_DIR, workflows_dir=WORKFLOWS_DIR,
                  contracts_dir=CONTRACTS_DIR, workers=None, log=print, audit=None, actor=None,
-                 passports_dir=PASSPORTS_DIR, queue=None, clock=None):
+                 passports_dir=PASSPORTS_DIR, queue=None, clock=None, tracer=False):
         self.state_dir = Path(state_dir).expanduser()
         self.state_dir.mkdir(parents=True, exist_ok=True)
         self.workflows_dir = Path(workflows_dir).expanduser()
@@ -510,6 +572,7 @@ class Engine:
         self.actor = actor
         self.workers = dict(WORKERS if workers is None else workers)
         self.log = log
+        self.tracer = signals.from_env("workflows-hive/engine", SOURCE_VERSION) if tracer is False else tracer
 
     # Records
 
@@ -546,6 +609,54 @@ class Engine:
         entry.update((k, v) for k, v in fields.items() if v is not None)
         written = self.append_audit(entry)
         run["audit"] = {"seq": written["seq"], "hash": written["hash"]}
+        if self.tracer:
+            try:
+                self.trace(run, kind, fields)
+            except Exception:  # best effort: a span never stops the run it describes
+                self.tracer.dropped += 1
+
+    def trace(self, run, kind, fields):
+        """A span for what an audit entry ends: a run, a step or a turn, from the times and
+        cost in its record. IDs come from the run's own, so a resumed run continues its trace
+        and a step's outgoing calls can name its span as their parent. Content-free: no
+        input, output, message or reason goes in."""
+        if kind not in SPAN_KINDS:
+            return
+        t, rid = self.tracer, run["runId"]
+        agent = run.get("agent") or {}
+        corr = {"runId": rid, "agent": agent.get("passport"), "agentVersion": agent.get("version"),
+                "passportSha256": agent.get("sha256")}
+        base = {"gen_ai.agent.name": agent.get("passport"),
+                "gen_ai.agent.version": str(agent["version"]) if agent.get("version") else None}
+        base = {k: v for k, v in base.items() if v is not None}
+        trace, root = t.trace_id(rid), t.span_id(rid)
+
+        def cost(c):
+            return {"io.werkrbee.cost.usd": float(c.get("usd", 0.0)), "io.werkrbee.usage.tokens": int(c.get("tokens", 0))}
+
+        if kind in ("run.completed", "run.failed", "run.cancelled", "run.expired"):
+            t.emit("io.werkrbee.run", trace=trace, span=root, start=run["createdAt"], end=now(), correlation=corr,
+                   attributes={**base, "gen_ai.operation.name": "invoke_agent", **cost(run["cost"])},
+                   error=None if kind == "run.completed" else kind)
+        elif fields.get("step") and kind in ("step.ran", "step.failed", "budget.refused"):
+            state = run["steps"].get(fields["step"]) or {}
+            if kind == "budget.refused" and state.get("status") != "failed":
+                return  # the step ended already, and its span with it
+            end = state.get("endedAt") or now()
+            t.emit("io.werkrbee.step", trace=trace, span=t.span_id(state.get("idempotencyKey", rid)), parent=root,
+                   start=state.get("startedAt") or end, end=end, correlation={**corr, "step": fields["step"]},
+                   attributes={**base, "io.werkrbee.step.status": state.get("status", "failed"),
+                               **cost(state.get("cost", {}))},
+                   error=None if kind == "step.ran" else kind)
+        elif fields.get("turn") and kind in ("turn.completed", "turn.failed"):
+            state = run.get("turns", {}).get(fields["turn"]) or {}
+            n = re.fullmatch(r"t?(\d+)", str(fields["turn"]))
+            end = state.get("endedAt") or now()
+            t.emit("io.werkrbee.turn", trace=trace, span=t.span_id(state.get("idempotencyKey", rid)), parent=root,
+                   start=state.get("startedAt") or end, end=end,
+                   correlation={**corr, "turn": int(n.group(1)) if n else None},
+                   attributes={**base, **cost(state.get("cost", {}))},
+                   error=None if kind == "turn.completed" else kind)
 
     def append_audit(self, entry):
         try:
@@ -679,8 +790,8 @@ class Engine:
         ids = [s["id"] for s in plan["steps"]]
         for i, step in enumerate(plan["steps"]):
             sid = step["id"]
-            if run["steps"][sid]["status"] == "completed":
-                self.log(f"skip  {sid} (completed)")
+            if run["steps"][sid]["status"] in ("completed", "declined"):
+                self.log(f"skip  {sid} ({run['steps'][sid]['status']})")
                 continue
             if self.cancel_requested(run):
                 return run
@@ -707,7 +818,7 @@ class Engine:
         state = run["steps"][sid]
         run["next"] = sid
         try:
-            inp = resolve(step["input"], run)
+            inp = step["input"] if step.get("literal") else resolve(step["input"], run)
         except Exception as e:  # an input that can't be resolved fails the step, as a worker would
             message = f"{type(e).__name__}: {e}"
             state.update(status="failed", endedAt=now())
@@ -738,6 +849,11 @@ class Engine:
         self.save(run)
         self.log(f"run   {sid}")
         cap = step.get("budget", {})
+        left = self.seconds_left(run)
+        delegated = left is not None and "seconds" in cap and left < cap["seconds"]
+        if delegated:
+            cap = dict(cap, seconds=left)  # a timed step stops where its delegate's time runs out
+        began = monotonic()
         try:
             with marked(run["runId"]):
                 if step["worker"] == DELEGATE:
@@ -746,10 +862,14 @@ class Engine:
                     output, cost = call_worker(self.workers[step["worker"]], inp, state["idempotencyKey"], cap)
         except Exception as e:  # a failed step fails the run, with the reason recorded
             message = str(e) if isinstance(e, OverBudget) else f"{type(e).__name__}: {e}"
-            state.update(status="failed", endedAt=now())
+            state.update(status="failed", endedAt=now(), seconds=took(began))
+            if isinstance(e, OverBudget) and delegated:
+                message = (self.over_delegated_budget(run)
+                           or f"ran past the {seconds(left)} seconds it had left (the budget it was delegated)")
             self.audit(run, "budget.refused" if isinstance(e, OverBudget) else "step.failed", step=sid)
             self.log(f"fail  {sid} ({message})")
             return self.end(run, "failed", error={"step": sid, "message": message})
+        state["seconds"] = took(began)
         over = over_cost(cost, cap)
         if over:  # the cost was spent, so it is recorded and counted, but the run stops
             state.update(status="failed", cost=cost, endedAt=now())
@@ -802,7 +922,7 @@ class Engine:
         by = actor_id(by or self.actor)
         steps = {s["id"]: s for s in plan["steps"]}
         later = [sid for sid in ids[ids.index(to) + 1:]
-                 if run["steps"][sid]["status"] not in ("not_started", "rolledBack")]
+                 if run["steps"][sid]["status"] not in ("not_started", "rolledBack", "declined")]
         # A step that failed before its worker started had no effect to compensate.
         effects = [sid for sid in later if has_effect(steps[sid]) and run["steps"][sid]["startedAt"]]
         bare = [sid for sid in effects if "compensate" not in steps[sid]]
@@ -871,14 +991,22 @@ class Engine:
 
     # Open runs
 
-    def open(self, name, inputs=None, policy=CHARTER_POLICY, passport=None):
+    def open(self, name, inputs=None, policy=CHARTER_POLICY, passport=None, run_id=None):
         """Start an open run, under passport if one is named: no steps yet, grown with append
-        and turn, ended with finish."""
+        and turn, ended with finish. run_id names the run, as a server's task ID does, when it
+        is given; it must be new."""
         load_policy(policy)
         if not isinstance(name, str) or not name:
             raise EngineError("an open run needs a name")
+        if run_id is not None:
+            if not isinstance(run_id, str) or not RUN_ID.fullmatch(run_id):
+                raise EngineError(f"a run ID is letters, digits, _ and -, not {run_id!r}")
+            if self.record_path(run_id).exists():
+                raise EngineError(f"run {run_id} already exists")
         plan = {"name": name, "version": 1, "steps": []}
         run = self.new_run(plan, policy, dict(inputs or {}), passport)
+        if run_id is not None:
+            run.update(runId=run_id, steps={})
         run.update(open=True, plan=plan, turns={})
         self.audit(run, "run.started")
         self.save(run)
@@ -894,7 +1022,8 @@ class Engine:
 
     def append(self, run, step, delegation=False):
         """Add a step to an open run. It runs on the next execute, decided, budgeted and
-        checkpointed like a planned step."""
+        checkpointed like a planned step. A step with "literal": true has its input and
+        actions taken as they are, with no ${...} references, for values a model chose."""
         self.working_open_run(run, "grow")
         if not isinstance(step, dict) or not isinstance(step.get("id"), str) or not step["id"] \
                 or not isinstance(step.get("worker"), str) or not isinstance(step.get("input"), dict):
@@ -909,13 +1038,35 @@ class Engine:
         self.save(run)  # the step is durable before it can run
         return run
 
+    def amend(self, run, step_id, inp, actions):
+        """Replace the input and actions of an open run's step that hasn't run yet, such as
+        facts and presented values looked up again before an approved call runs. The step is
+        checked as an appended one is, and decided afresh when it runs, so an approval of what
+        it was before no longer matches and the run waits again."""
+        if not run.get("open"):
+            raise EngineError(f"run {run['runId']} follows the {run['workflow']} plan; only an open run's "
+                              "steps can be amended")
+        if run["status"] not in ("working", "input_required"):
+            raise EngineError(f"run {run['runId']} is {run['status']}; its steps can't be amended")
+        steps = run["plan"]["steps"]
+        i = next((n for n, st in enumerate(steps) if st["id"] == step_id), None)
+        if i is None or run["steps"][step_id]["status"] != "not_started" or steps[i]["worker"] == DELEGATE:
+            raise EngineError(f"run {run['runId']} has no step '{step_id}' waiting to run that can be amended")
+        step = copy.deepcopy(dict(steps[i], input=inp, actions=actions))
+        check_step(step, self.workers, self.contracts_dir, load_policy(run["policy"]))
+        steps[i] = step
+        self.save(run)
+        return run
+
     def turn(self, run, turn_id, call):
         """Take one model turn in an open run, or return the output it already recorded.
 
         call gets the turn's idempotency key and returns (output, cost). A completed turn
         is never called again, so a resumed loop replays its turns from the record. A turn
         whose process died before its reply was recorded is called again. If call raises,
-        the run fails. Raises Stopped when the run has failed or been cancelled.
+        the run fails, unless its cancel was requested meanwhile, as when call gave up
+        waiting because of it: then the run is cancelled. Raises Stopped when the run has
+        failed or been cancelled.
         """
         if run["status"] != "working" or self.cancel_requested(run):
             raise Stopped(run, f"run {run['runId']} is {run['status']}")
@@ -929,17 +1080,20 @@ class Engine:
         run["turns"][turn_id] = state
         self.save(run)
         self.log(f"turn  {turn_id}")
+        began = monotonic()
         try:
             with marked(run["runId"]):
                 output, cost = call(state["idempotencyKey"])
         except Exception as e:
             message = f"{type(e).__name__}: {e}"
-            state.update(status="failed", endedAt=now())
+            state.update(status="failed", endedAt=now(), seconds=took(began))
             self.audit(run, "turn.failed", turn=turn_id)
+            if self.cancel_requested(run):
+                raise Stopped(run, f"run {run['runId']} is cancelled") from e
             self.end(run, "failed", error={"step": None, "turn": turn_id, "message": message})
             self.log(f"fail  turn {turn_id} ({message})")
             raise Stopped(run, message) from e
-        state.update(status="completed", output=output, cost=cost, endedAt=now())
+        state.update(status="completed", output=output, cost=cost, endedAt=now(), seconds=took(began))
         add_cost(run["cost"], cost)
         self.audit(run, "turn.completed", turn=turn_id)
         over = self.over_delegated_budget(run)
@@ -956,7 +1110,7 @@ class Engine:
         if self.cancel_requested(run):
             return run
         self.working_open_run(run, "finish")
-        unfinished = [sid for sid, s in run["steps"].items() if s["status"] != "completed"]
+        unfinished = [sid for sid, s in run["steps"].items() if s["status"] not in ("completed", "declined")]
         if unfinished:
             raise EngineError(f"run {run['runId']} has steps that haven't completed: {', '.join(unfinished)}")
         return self.end(run, "completed", next=None, result=result)
@@ -1000,8 +1154,9 @@ class Engine:
 
         Returns the delegate's run: an open run under the delegate's passport, narrowed by
         this run's grant, with a budget carved out of what this run has left. Returns None
-        while the delegation waits for a person, and the run once it is completed when
-        called again with the same step_id. Raises Stopped when the run has failed or been
+        while the delegation waits for a person, or once a person declined it (the step's
+        approval holds their direction), and the run once it is completed when called again
+        with the same step_id. Raises Stopped when the run has failed or been
         cancelled, a denied delegation among them."""
         if step_id not in run["steps"]:
             self.working_open_run(run, "delegate")
@@ -1074,22 +1229,35 @@ class Engine:
         total["usd"] = round(total["usd"], 6)
         return total
 
+    def worked(self, run):
+        """The seconds run has worked: the time its steps and turns took, and the time each
+        delegate it started has worked, counted down the tree. Waiting on a person or on its
+        delegator isn't work."""
+        total = sum(took_seconds(s) for part in ("steps", "turns") for s in (run.get(part) or {}).values())
+        total += sum(self.worked(self.load(child_id)) for child_id in run.get("delegations", []))
+        return round(total, 3)
+
+    def seconds_left(self, run):
+        """What a delegate's run has left of the seconds it was delegated, or None."""
+        limit = (run.get("budget") or {}).get("seconds")
+        return None if limit is None else max(limit - self.worked(run), 0)
+
     def carve(self, run, passport):
         """The budget for a delegate under passport: each figure of its passport's, cut to
-        what run has left of its own. Time isn't spent from a pool, so seconds is the lower
-        of the two. Raises OverBudget when nothing is left."""
+        what run has left of its own. Time a delegate works is the delegator's time too, so
+        its seconds is what the delegator has left, and a delegate's delegate is held to
+        the lowest limit down the chain. Raises OverBudget when nothing is left."""
         limit = self.budget_of(run) or {}
-        spent = self.spent(run)
-        left = {k: limit[k] - spent[k] for k in ("usd", "tokens") if k in limit}
+        spent = dict(self.spent(run), seconds=self.worked(run))
+        left = {k: limit[k] - spent[k] for k in ("usd", "tokens", "seconds") if k in limit}
         empty = [k for k, v in left.items() if v <= 0]
         if empty:
             raise OverBudget(f"nothing is left of run {run['runId']}'s {' or '.join(empty)} to delegate")
         budget = {}
         for k in ("usd", "tokens", "seconds"):
-            figures = [x for x in (passport["budget"].get(k), limit.get(k) if k == "seconds" else left.get(k))
-                       if x is not None]
+            figures = [x for x in (passport["budget"].get(k), left.get(k)) if x is not None]
             if figures:
-                budget[k] = round(min(figures), 6) if k == "usd" else min(figures)
+                budget[k] = min(figures) if k == "tokens" else round(min(figures), 6 if k == "usd" else 3)
         return budget
 
     def over_delegated_budget(self, run):
@@ -1097,6 +1265,9 @@ class Engine:
         if not run.get("budget"):
             return None
         over = over_cost(self.spent(run), run["budget"])
+        limit = run["budget"].get("seconds")
+        if not over and limit is not None and self.worked(run) > limit:
+            over = f"worked {seconds(self.worked(run))} seconds, over its budget of {seconds(limit)}"
         return f"{over} (the budget it was delegated)" if over else None
 
     # The review queue
@@ -1208,17 +1379,20 @@ class Engine:
             raise EngineError(f"no item {ref} in the queue" if not paths else f"{ref} names more than one item")
         return self.settle(json.loads(paths[0].read_text()))
 
-    def answer_item(self, ref, decision, by=None, reason=None, text=None, via="cli"):
+    def answer_item(self, ref, decision, by=None, reason=None, text=None, via="cli", direction=None):
         """Answer the queue item ref. decision is approved or denied for an approval or
-        drift, and answered (with text) for an escalation."""
+        drift, and answered (with text) for an escalation. An approval in an open run can
+        carry direction (see answer)."""
         outside_runs()
         item = self.item(ref)
         if item["status"] != "open":
             raise EngineError(f"item {item['id']} is {item['status']}; only an open item can be answered")
         if item["kind"] != "drift":
-            return self.answer(item["source"]["runId"], decision, by, reason, item["id"], via, text)
+            return self.answer(item["source"]["runId"], decision, by, reason, item["id"], via, text, direction)
         if decision not in ("approved", "denied"):
             raise EngineError("drift is answered with approve or deny")
+        if direction is not None:
+            raise EngineError("drift has no run to steer, so it takes no direction")
         by, reason = actor_id(by or self.actor), self.reason_for(decision, reason)
         answer = {"decision": decision, "by": by, "at": now(), "via": via, **({"reason": reason} if reason else {})}
         self.append_audit({"kind": "drift.answered", "agent": item["agent"], "item": item["id"],
@@ -1250,11 +1424,18 @@ class Engine:
         self.log(f"resume {run['runId']} at {run['next']}")
         return self.execute(run)
 
-    def answer(self, run_id, decision, by=None, reason=None, item_id=None, via="cli", text=None):
+    def answer(self, run_id, decision, by=None, reason=None, item_id=None, via="cli", text=None, direction=None):
         """Record a person's answer to what a run is waiting on. An approval is approved (the
         step runs) or denied (the run fails); an escalation is answered with text, which its
         open run's loop reads back from escalate. item_id, when given, must be the pending
-        approval ID, so an answer only answers what was shown. Refused from inside a run."""
+        approval ID, so an answer only answers what was shown. Refused from inside a run.
+
+        An approval in an open run can carry direction: what the person wants done, kept on
+        the step's approval for the run's loop to give its model with the call's result. A
+        denial with direction declines the step, which never runs, and the run carries on
+        rather than failing. Direction approves nothing: each step the model asks for next
+        is decided by the policy like any other. A planned run takes no model turn, so it
+        refuses direction rather than ignore it."""
         outside_runs()
         run = self.load(run_id)
         if self.expire_if_due(run):
@@ -1271,8 +1452,16 @@ class Engine:
         if kind == "escalation":
             if decision != "answered" or not isinstance(text, str) or not text.strip():
                 raise EngineError("an escalation is answered with text (review_queue.py answer ID --text ...)")
+            if direction is not None:
+                raise EngineError("an escalation's answer is its text; it takes no direction besides")
         elif decision not in ("approved", "denied"):
             raise EngineError(f"run {run['runId']} is waiting for an approval: approve or deny it")
+        if direction is not None:
+            if not isinstance(direction, str) or not direction.strip() or len(direction) > DIRECTION_MAX:
+                raise EngineError(f"direction is text of 1 to {DIRECTION_MAX} characters")
+            if not run.get("open"):
+                raise EngineError(f"run {run['runId']} follows the {run['workflow']} plan, which takes no model "
+                                  "turn to give direction to; approve or deny it without direction")
         reason = self.reason_for(decision, reason)
         by = actor_id(by or self.actor)
         record = {"decision": decision, "by": by, "at": now(), "via": via}
@@ -1280,6 +1469,8 @@ class Engine:
             record["id"] = pending["id"]
         if reason:
             record["reason"] = reason
+        if direction is not None:
+            record["direction"] = direction
         run["pending"] = None
         if kind == "escalation":
             record["text"] = text
@@ -1292,7 +1483,16 @@ class Engine:
             return run
         sid = pending["step"]
         run["steps"][sid]["approval"] = record
-        self.audit(run, "approval.answered", step=sid, decision=decision, by=by, item=pending.get("id"), via=via)
+        self.audit(run, "approval.answered", step=sid, decision=decision, by=by, item=pending.get("id"), via=via,
+                   direction=check_audit.digest(direction) if direction is not None else None)
+        if decision == "denied" and direction is not None:  # declined: the run carries on without the step
+            run["steps"][sid].update(status="declined", endedAt=now())
+            run["status"] = "working"
+            self.save(run)
+            if pending.get("id"):
+                self.close_item(pending["id"], "answered", record)
+            self.log(f"decline {sid} (with direction)")
+            return self.execute(run)
         if decision == "denied":
             self.log(f"deny  {sid}")
             run = self.end(run, "failed", error={"step": sid, "message": f"approval denied by {by}: {reason}"})
@@ -1306,11 +1506,11 @@ class Engine:
         self.log(f"approve {sid}")
         return self.execute(run)
 
-    def approve(self, run_id, by=None, item_id=None, via="cli"):
-        return self.answer(run_id, "approved", by, None, item_id, via)
+    def approve(self, run_id, by=None, item_id=None, via="cli", direction=None):
+        return self.answer(run_id, "approved", by, None, item_id, via, direction=direction)
 
-    def deny(self, run_id, reason, by=None, item_id=None, via="cli"):
-        return self.answer(run_id, "denied", by, reason, item_id, via)
+    def deny(self, run_id, reason, by=None, item_id=None, via="cli", direction=None):
+        return self.answer(run_id, "denied", by, reason, item_id, via, direction=direction)
 
     def cancel(self, run_id, by=None):
         """Cancel a run. A paused run is cancelled at once. A working one stops before its

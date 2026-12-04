@@ -24,6 +24,7 @@ harness's config, so **Barry** and his fleet share one source of truth for tools
 | [**git**](servers/git/mcp.json) | Inspect and operate on a local git repository |
 | [**fetch**](servers/fetch/mcp.json) | Fetch and convert web pages to text |
 | [**huggingface**](servers/huggingface/mcp.json) | Search and use the Hugging Face Hub (remote, from its Server Card) |
+| [**patricia**](servers/patricia/mcp.json) | Patricia's governance review, hosted by werkrbee (remote, from its Server Card) |
 
 Each server is a small JSON file. A local server carries a `config` in the standard MCP
 shape (`command`, `args`, `env`), and `${WORKSPACE}` is substituted with the target
@@ -54,6 +55,14 @@ An entry points at a card in one of two ways:
   }
 }
 ```
+
+The [patricia](servers/patricia/mcp.json) entry points at its card directly. It is the
+House's own hosted server: one read-only tool, `review`, that returns Patricia's verdict
+on a proposed action against the Charter (`hives/agents-hive/servers/a2a/README.md`, "MCP").
+Only clients werkrbee registers on her allowlist may call it, with an Entra app token, so
+installing it writes the config but doesn't grant access; it is how low-code platforms
+reach the House (`docs/low-code-alignment.md`). Its card has been served by her deployed
+endpoint since 2026-11-13.
 
 The [huggingface](servers/huggingface/mcp.json) entry uses the catalog. At install time,
 `install.py` fetches the catalog and the card over HTTPS (refusing redirects to plain
@@ -115,12 +124,13 @@ mcp-hive/
 │   ├── filesystem/mcp.json
 │   ├── git/mcp.json
 │   ├── fetch/mcp.json
-│   └── huggingface/mcp.json      # remote, via its Server Card
+│   ├── huggingface/mcp.json      # remote, via its Server Card
+│   └── patricia/mcp.json         # remote, the House's hosted review
 ├── adapters/                     # WHERE they run — harness taxonomy & overrides
 │   ├── claude-code/  cursor/  codex/  gemini-cli/  goose/  opencode/
-│   ├── kiro/  databricks-genie-code/  snowflake-cortex-code/
+│   ├── devin-desktop/  kiro/  cline/
+│   ├── databricks-genie-code/  snowflake-cortex-code/   # data workspaces
 │   └── github-copilot/
-│       └── scout/                # sub-harness (child of GitHub Copilot)
 ├── scripts/
 │   ├── install.py                # merge servers into each harness's MCP config
 │   └── server_card.py            # fetch, validate and resolve Server Cards
@@ -159,8 +169,13 @@ python3 scripts/install.py --harness codex --harness goose
 | Claude Code | `.mcp.json` (project) / `~/.claude.json` | `mcpServers` |
 | Cursor | `.cursor/mcp.json` / `~/.cursor/mcp.json` | `mcpServers` |
 | VS Code / GitHub Copilot | `.vscode/mcp.json` | `servers` |
+| Gemini CLI and Antigravity | `.agents/mcp_config.json` / `~/.gemini/config/mcp_config.json` (Antigravity's) | `mcpServers` |
+| Devin Desktop | `.devin/mcp_config.json` / `~/.config/devin/mcp_config.json` | `mcpServers` |
+| Kiro | `.kiro/settings/mcp.json` / `~/.kiro/settings/mcp.json` | `mcpServers` |
+| OpenCode | `opencode.json` / `~/.config/opencode/opencode.json` | `mcp.servers` |
+| Cline | `~/.cline/data/settings/cline_mcp_settings.json` (user-level only; `--global`) | `mcpServers` |
 | Codex | `~/.codex/config.toml` | `[mcp_servers.*]` (snippet) |
-| Goose | Goose config (YAML) | `extensions` (snippet) |
+| Goose | `~/.config/goose/config.yaml` (user-level only) | `extensions` (snippet, headers read `${NAME}` through `env_keys`) |
 
 Paths and keys evolve — confirm against each harness's current docs.
 

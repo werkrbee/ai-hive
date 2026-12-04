@@ -2,8 +2,9 @@
 ceiling, ask the model, check the output, and record what it cost.
 
 Task states, as A2A defines them:
-  rejected   the monthly ceiling is reached (the status message says so and when it
-             resets); nothing is sent to the model
+  rejected   the monthly ceiling, or the caller's allowance under it (limits.py), is
+             reached (the status message says so and when it resets); nothing is sent to
+             the model
   working    the model is reviewing
   completed  the verdict is the task's artifact, a JSON data part
   failed     the model errored, ran past the contract's time budget, or returned
@@ -12,6 +13,13 @@ Task states, as A2A defines them:
 
 Input that doesn't match the contract, or that is too large for the contract's budget,
 never becomes a task: SendMessage returns InvalidParamsError (-32602) with the reasons.
+A message's metadata is dropped before its task is stored, since a review reads none of
+it (keep_metadata), so context a caller attaches, such as a platform's chat history,
+isn't kept.
+
+The same review runs for an MCP tool call (mcp.py): Reviewer.check_value and
+Reviewer.review are shared, so both bindings hold the same contract, budget, ledger and
+ceiling.
 """
 import asyncio
 import json
@@ -28,7 +36,7 @@ from a2a.server.tasks import TaskUpdater
 from a2a.utils.errors import InvalidParamsError
 from a2a.utils.input_mode_validator import validate_input_modes
 
-from . import contract
+from . import contract, limits, telemetry
 from .providers import ProviderError
 
 log = logging.getLogger("hive_a2a")
@@ -44,6 +52,16 @@ class Plan:
     user_prompt: str
     max_output_tokens: int
     max_usd: float
+
+
+@dataclass(frozen=True)
+class Outcome:
+    """How a review ended: rejected (text, and the refusal's JSON as data), failed (text),
+    or completed (the verdict)."""
+    state: str
+    text: str = ""
+    data: dict | None = None
+    verdict: dict | None = None
 
 
 def read_input(message):
@@ -62,6 +80,18 @@ def read_input(message):
     return None, "the message needs a JSON data part with the contract input"
 
 
+def keep_metadata(message, keys=()):
+    """Drop the message's metadata other than keys, before its task stores it. A capability
+    keeps only what it reads: the Charter's trust boundary keeps a caller's other context,
+    such as the chat history a platform attaches, out of the task store."""
+    if not message.HasField("metadata"):
+        return
+    for key in [k for k in message.metadata.fields if k not in keys]:
+        del message.metadata.fields[key]
+    if not message.metadata.fields:
+        message.ClearField("metadata")
+
+
 class Reviewer:
     """Everything a call needs that doesn't change between calls.
 
@@ -71,10 +101,11 @@ class Reviewer:
     earlier message. So a provider's prompt cache can only ever hold the shared prefix,
     and nothing one caller sent reaches another's call."""
 
-    def __init__(self, config, ledger, provider):
+    def __init__(self, config, ledger, provider, tracer=None):
         self.config = config
         self.ledger = ledger
         self.provider = provider
+        self.tracer = tracer  # observability-hive's signals.Tracer, or None: nothing is emitted
         c = config.contract
         for where in ("inputs", "output"):
             problems = contract.supported(c[where], where)
@@ -92,6 +123,10 @@ class Reviewer:
             problem = problem or (None if value else "this contract takes a JSON data part")
         if problem:
             raise InvalidParamsError(message=problem)
+        return self.check_value(value)
+
+    def check_value(self, value):
+        """(value, plan) for contract input already parsed, or raise InvalidParamsError."""
         problems = contract.errors(value, self.config.contract["inputs"])
         if problems:
             raise InvalidParamsError(message="the input doesn't match the contract: " + contract.describe(problems),
@@ -121,45 +156,90 @@ class Reviewer:
             return None
         return Plan(user, max_out, self.config.price(est_input, max_out))
 
-    def entry(self, completion):
+    def entry(self, completion, client=None, task=None):
         """The ledger entry for a call that reported its usage."""
         tokens = completion.input_tokens + completion.output_tokens
         usd = self.config.price(completion.input_tokens, completion.output_tokens)
         if usd > self.config.contract.get("budget", {}).get("usd", math.inf):
             log.warning("a call cost $%.4f, over the contract's per-call budget", usd)
         return {
-            **self._who(),
+            **self._who(client, task),
             "usd": round(usd, 6), "tokens": tokens,
             "tokenDetail": {"input": completion.input_tokens, "output": completion.output_tokens},
             # usd is computed from configured prices, not billed figures
             "basis": "estimated",
         }
 
-    def unmetered(self, usd):
+    def unmetered(self, usd, client=None, task=None):
         """An entry for a call that may have been billed but reported no usage."""
-        return {**self._who(), "usd": round(usd, 6), "basis": "estimated"}
+        return {**self._who(client, task), "usd": round(usd, 6), "basis": "estimated"}
 
-    def _who(self):
-        """What the ledger says about the call: the capability, the model's publisher (lower
-        case, as the ledger recorded it before the API was its own field), the wire API, and
-        the model."""
-        return {"capability": self.config.capability, "provider": self.config.model.publisher.lower(),
-                "api": self.provider.name, "model": self.provider.model}
+    def _who(self, client=None, task=None):
+        """What the ledger says about the call: the passport it runs under (the server's
+        persona), the capability, the model's publisher (lower case, as the ledger recorded
+        it before the API was its own field), the wire API, the model, the client it was made
+        for, which its allowance is counted from, and the A2A task it was made for, so a
+        caller's record of the task can be matched to its cost."""
+        return {"passport": self.config.persona, "capability": self.config.capability,
+                "provider": self.config.model.publisher.lower(), "api": self.provider.name,
+                "model": self.provider.model, **({"client": client} if client else {}),
+                **({"taskId": task} if task else {})}
+
+    def span(self, trace, key, began, completion=None, usd=None, error=None):
+        if self.tracer and trace:
+            try:
+                telemetry.model_span(self.tracer, self.config, self.provider, trace[0], trace[1], key, began,
+                                     telemetry.signals.now(), completion, usd, error)
+            except Exception:  # best effort: a span never changes the review it describes
+                self.tracer.dropped += 1
 
     def verdict(self, text):
         """(output, None), or (None, why the model's reply doesn't meet the contract)."""
-        text = text.strip()
-        if text.startswith("```"):
-            text = text.strip("`").removeprefix("json").strip()
+        return contract.parse_output(text, self.config.contract["output"])
+
+    async def review(self, plan, key, started=None, client=None, task=None, trace=None):
+        """Hold the plan's cost against the ceiling and client's allowance, ask the model,
+        check its reply and record what it cost, under key in the ledger's calls in flight,
+        naming the A2A task it was made for, if any. started() is awaited once the call is
+        about to go out. trace, (trace ID, parent span ID), puts the model call's span in a
+        trace when there is a tracer. Returns an Outcome."""
+        check = limits.allowance(self.config, client) if client else None
+        refusal = await self.ledger.reserve(plan.max_usd, client=client, check=check)
+        if refusal:
+            log.warning("the %s limit is reached; refused %s", refusal.limit, key)
+            return Outcome("rejected", refusal.text(), refusal.data())
+
+        # From here the provider may bill us. Until it reports metered usage, the cost is
+        # taken to be the whole reservation, so a timeout or cancel still counts toward the
+        # ceiling.
+        entry = self.unmetered(plan.max_usd, client, task)
         try:
-            value = json.loads(text)
-        except ValueError:
-            return None, "the reply isn't JSON"
-        schema = self.config.contract["output"]
-        problems = contract.errors(value, schema, "output")
-        if problems:
-            return None, contract.describe(problems)
-        return {k: v for k, v in value.items() if k in schema.get("properties", {})}, None
+            await self.ledger.start(key, entry)
+            if started:
+                await started()
+            budget = self.config.contract.get("budget", {})
+            began = telemetry.signals.now()
+            try:
+                completion = await asyncio.wait_for(
+                    self.provider.complete(self.system, plan.user_prompt, plan.max_output_tokens),
+                    timeout=budget.get("seconds"))
+            except TimeoutError as e:
+                self.span(trace, key, began, error=e)
+                return Outcome("failed", f"The review ran past the contract's {budget['seconds']}-second budget "
+                                         "and was stopped.")
+            except ProviderError as e:
+                entry = self.entry(e.completion, client, task) if e.completion else entry if e.sent else None
+                log.warning("provider error on %s: %s", key, e)
+                self.span(trace, key, began, e.completion, error=e)
+                return Outcome("failed", f"The model provider failed: {e}")
+            entry = self.entry(completion, client, task)
+            self.span(trace, key, began, completion, entry["usd"])
+            verdict, problems = self.verdict(completion.text)
+            if problems:
+                return Outcome("failed", "The model's reply doesn't match the contract's output: " + problems)
+            return Outcome("completed", verdict=verdict)
+        finally:
+            await self.ledger.settle(plan.max_usd, entry, key=key, client=client)
 
 
 def _message(updater, text, data=None):
@@ -186,43 +266,32 @@ class Executor(AgentExecutor):
             await updater.reject(_message(updater, f"Refused: {e.message}"))
             return
 
-        refusal = await r.ledger.reserve(plan.max_usd)
-        if refusal:
-            log.warning("ceiling reached; refused task %s", context.task_id)
-            await updater.reject(_message(updater, refusal.text(), refusal.data()))
-            return
-
-        # From here the provider may bill us. Until it reports metered usage, the cost is
-        # taken to be the whole reservation, so a timeout or cancel still counts toward the
-        # ceiling.
-        entry = r.unmetered(plan.max_usd)
-        try:
-            await r.ledger.start(context.task_id, entry)
-            await updater.start_work()
-            budget = r.config.contract.get("budget", {})
+        user = context.call_context.user if context.call_context else None
+        client = user.user_name if user and user.is_authenticated else None
+        trace, began = None, telemetry.signals.now()
+        if r.tracer:
             try:
-                completion = await asyncio.wait_for(
-                    r.provider.complete(r.system, plan.user_prompt, plan.max_output_tokens),
-                    timeout=budget.get("seconds"))
-            except TimeoutError:
-                await updater.failed(_message(
-                    updater, f"The review ran past the contract's {budget['seconds']}-second budget and was stopped."))
-                return
-            except ProviderError as e:
-                entry = r.entry(e.completion) if e.completion else entry if e.sent else None
-                log.warning("provider error on task %s: %s", context.task_id, e)
-                await updater.failed(_message(updater, f"The model provider failed: {e}"))
-                return
-            entry = r.entry(completion)
-            verdict, problems = r.verdict(completion.text)
-            if problems:
-                await updater.failed(_message(
-                    updater, "The model's reply doesn't match the contract's output: " + problems))
-                return
-            await updater.add_artifact([new_data_part(verdict, "application/json")], name="verdict")
+                headers = context.call_context.state.get("headers") if context.call_context else None
+                trace_id, parent = telemetry.incoming(r.tracer, headers, context.task_id)
+                trace = (trace_id, r.tracer.span_id("task", context.task_id))
+            except Exception:  # best effort: no trace, and the review goes on
+                trace = None
+        outcome = await r.review(plan, context.task_id, started=updater.start_work, client=client,
+                                 task=context.task_id, trace=trace)
+        if trace:
+            state = {"rejected": "rejected", "failed": "failed"}.get(outcome.state, "completed")
+            r.tracer.emit("io.werkrbee.task", trace=trace[0], span=trace[1], parent=parent, start=began,
+                          end=telemetry.signals.now(),
+                          correlation={"agent": r.config.persona, "taskId": context.task_id, "client": client},
+                          attributes={"a2a.task.state": state, "io.werkrbee.capability": r.config.capability},
+                          error=None if state == "completed" else f"task.{state}")
+        if outcome.state == "rejected":
+            await updater.reject(_message(updater, outcome.text, outcome.data))
+        elif outcome.state == "failed":
+            await updater.failed(_message(updater, outcome.text))
+        else:
+            await updater.add_artifact([new_data_part(outcome.verdict, "application/json")], name="verdict")
             await updater.complete()
-        finally:
-            await r.ledger.settle(plan.max_usd, entry, key=context.task_id)
 
     async def cancel(self, context, event_queue):
         if context.task_id is None or context.context_id is None:
@@ -232,7 +301,8 @@ class Executor(AgentExecutor):
 
 class Handler(DefaultRequestHandler):
     """Refuses media types the card doesn't declare (ContentTypeNotSupportedError) and input
-    that doesn't meet the contract (InvalidParamsError) before any task is created."""
+    that doesn't meet the contract (InvalidParamsError) before any task is created, and drops
+    the message's metadata, which a review doesn't read."""
 
     def __init__(self, reviewer, **kwargs):
         super().__init__(**kwargs)
@@ -241,4 +311,5 @@ class Handler(DefaultRequestHandler):
     async def on_message_send(self, params, context):
         validate_input_modes(params.message, self._agent_card)
         self.reviewer.check(params.message)
+        keep_metadata(params.message)
         return await super().on_message_send(params, context)

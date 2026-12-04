@@ -1,5 +1,298 @@
 # Changelog
 
+## [0.22.0](https://github.com/werkrbee/ai-hive/compare/v0.21.0...v0.22.0) (2026-12-03)
+
+
+### Features
+
+* **skills-hive:** discover customer outcomes before planning ([#53](https://github.com/werkrbee/ai-hive/issues/53)) ([e66af3d](https://github.com/werkrbee/ai-hive/commit/e66af3d33741a3b4757531c8a28204f7e2280272)), closes [#52](https://github.com/werkrbee/ai-hive/issues/52)
+
+## [0.21.0](https://github.com/werkrbee/ai-hive/compare/v0.20.0...v0.21.0) (2026-12-03)
+
+
+### Features
+
+* **plugins-hive:** let a pack install workflows-hive and knowledge-hive ([#409](https://github.com/werkrbee/ai-hive/issues/409)) ([831eb6a](https://github.com/werkrbee/ai-hive/commit/831eb6af0137abec73227f30f8e71df6c5b49e32)), closes [#66](https://github.com/werkrbee/ai-hive/issues/66)
+
+## [0.20.0](https://github.com/werkrbee/ai-hive/compare/v0.19.0...v0.20.0) (2026-12-03)
+
+
+### Features
+
+* **rules-hive, agents-hive:** let the policy and contract checkers check a product's files ([#407](https://github.com/werkrbee/ai-hive/issues/407)) ([6c0f93b](https://github.com/werkrbee/ai-hive/commit/6c0f93bb4f54d124fb3dd410b55bff4c72c5fd57)), closes [#65](https://github.com/werkrbee/ai-hive/issues/65)
+
+## [0.19.0](https://github.com/werkrbee/ai-hive/compare/v0.18.0...v0.19.0) (2026-12-03)
+
+
+### Features
+
+* **workflows-hive:** enforce a delegate's seconds as working time ([#404](https://github.com/werkrbee/ai-hive/issues/404)) ([81322c4](https://github.com/werkrbee/ai-hive/commit/81322c4922c8ad591a58504549b8f11339ec1c77))
+
+
+### Documentation
+
+* **agents-hive:** record hosted Patricia's first month under the assurance loop ([#406](https://github.com/werkrbee/ai-hive/issues/406)) ([62bb12f](https://github.com/werkrbee/ai-hive/commit/62bb12fcf2df8135c4575d95c04a6b32e1eac9d1)), closes [#133](https://github.com/werkrbee/ai-hive/issues/133) [#122](https://github.com/werkrbee/ai-hive/issues/122)
+
+## [0.18.0](https://github.com/werkrbee/ai-hive/compare/v0.17.0...v0.18.0) (2026-12-02)
+
+
+### Features
+
+* **agents-hive:** propose eval cases from review decisions ([#400](https://github.com/werkrbee/ai-hive/issues/400)) ([bad1ae2](https://github.com/werkrbee/ai-hive/commit/bad1ae2319b169c1ee8237cfc56d12c01ee2b912)), closes [#146](https://github.com/werkrbee/ai-hive/issues/146) [#140](https://github.com/werkrbee/ai-hive/issues/140)
+* **knowledge-hive, agents-hive:** keep an agent's lessons when its model changes ([#402](https://github.com/werkrbee/ai-hive/issues/402)) ([a460070](https://github.com/werkrbee/ai-hive/commit/a46007043db7d20e78400c1ebc7f65a7c6e588fb))
+* **workflows-hive:** steer a paused run with direction ([#398](https://github.com/werkrbee/ai-hive/issues/398)) ([788c453](https://github.com/werkrbee/ai-hive/commit/788c4535d0cc70972f388b501c90bd1239c85e1d)), closes [#145](https://github.com/werkrbee/ai-hive/issues/145) [#140](https://github.com/werkrbee/ai-hive/issues/140)
+
+
+### Bug fixes
+
+* **agents-hive, workflows-hive:** address review notes on steering and proposed cases ([#401](https://github.com/werkrbee/ai-hive/issues/401)) ([262b2ca](https://github.com/werkrbee/ai-hive/commit/262b2ca1b43aaa5dd505d19900bf8f291c797b0d))
+
+## [0.17.0](https://github.com/werkrbee/ai-hive/compare/v0.16.0...v0.17.0) (2026-12-01)
+
+
+### Features
+
+* **agents-hive:** list every agent with its owner, version, spend and eval status ([#389](https://github.com/werkrbee/ai-hive/issues/389)) ([e4db84d](https://github.com/werkrbee/ai-hive/commit/e4db84d9b1ceef404604f88d2a74cf9465976955))
+* **knowledge-hive:** report cost per accepted outcome ([#397](https://github.com/werkrbee/ai-hive/issues/397)) ([5713dd4](https://github.com/werkrbee/ai-hive/commit/5713dd42079dd50361e90b73574607905fda4bc3))
+* name the passport a ledger entry was spent under ([#391](https://github.com/werkrbee/ai-hive/issues/391)) ([6b27eec](https://github.com/werkrbee/ai-hive/commit/6b27eec721da9d603b8e10ab8baa29578c22fe63))
+* **observability-hive:** add bounded local and OTLP signal export ([#388](https://github.com/werkrbee/ai-hive/issues/388)) ([9eeb257](https://github.com/werkrbee/ai-hive/commit/9eeb257daeb319e55c11c978c1e873d11c432993)), closes [#376](https://github.com/werkrbee/ai-hive/issues/376) [#371](https://github.com/werkrbee/ai-hive/issues/371) [#369](https://github.com/werkrbee/ai-hive/issues/369)
+* **observability-hive:** correlate evaluation drift with runtime and change evidence ([#395](https://github.com/werkrbee/ai-hive/issues/395)) ([0d7e810](https://github.com/werkrbee/ai-hive/commit/0d7e810b3926215805351eb4cb5b3f8e18f87468))
+* **observability-hive:** define correlated signal and privacy contracts ([#386](https://github.com/werkrbee/ai-hive/issues/386)) ([05c6ffa](https://github.com/werkrbee/ai-hive/commit/05c6ffa7fc8c1eaab8e7fffbd3762bfb3249cce4))
+* **observability-hive:** project agent ownership and lifecycle evidence ([#392](https://github.com/werkrbee/ai-hive/issues/392)) ([1303888](https://github.com/werkrbee/ai-hive/commit/13038888bfb5fc55cd0b1e3953b86e3ad52d3d93))
+* **observability-hive:** report health, performance and quality with SLO evidence ([#393](https://github.com/werkrbee/ai-hive/issues/393)) ([6b5fb18](https://github.com/werkrbee/ai-hive/commit/6b5fb186caf8fb75776a001a61829265393fa609))
+* **observability-hive:** surface security warning evidence and escalation routes ([#394](https://github.com/werkrbee/ai-hive/issues/394)) ([76d5b19](https://github.com/werkrbee/ai-hive/commit/76d5b19cd9ff540cd28e0ebd3c1cc1db36c8eac9))
+* trace runs and model calls with OpenTelemetry ([#387](https://github.com/werkrbee/ai-hive/issues/387)) ([ca291db](https://github.com/werkrbee/ai-hive/commit/ca291db0ebac5a5741bdd8030b9eb1e888e55ed3)), closes [#144](https://github.com/werkrbee/ai-hive/issues/144) [#140](https://github.com/werkrbee/ai-hive/issues/140) [#371](https://github.com/werkrbee/ai-hive/issues/371) [#369](https://github.com/werkrbee/ai-hive/issues/369)
+
+
+### Bug fixes
+
+* record Gemini 4 Argon's price now its launch price has ended ([#396](https://github.com/werkrbee/ai-hive/issues/396)) ([6f0e6c9](https://github.com/werkrbee/ai-hive/commit/6f0e6c97262efd633cb651cc2449aa20eca39e3f)), closes [#368](https://github.com/werkrbee/ai-hive/issues/368)
+
+
+### Documentation
+
+* **claude:** list only the files a release changes in /release ([#366](https://github.com/werkrbee/ai-hive/issues/366)) ([7c8e2cf](https://github.com/werkrbee/ai-hive/commit/7c8e2cf576d25be2de2f5439691a9713e394fcb0))
+* decide the observability-hive boundary and delivery architecture ([#385](https://github.com/werkrbee/ai-hive/issues/385)) ([bc71c0e](https://github.com/werkrbee/ai-hive/commit/bc71c0e33e3346d820527c663608bda58bf22862)), closes [#374](https://github.com/werkrbee/ai-hive/issues/374) [#370](https://github.com/werkrbee/ai-hive/issues/370) [#369](https://github.com/werkrbee/ai-hive/issues/369)
+
+## [0.16.0](https://github.com/werkrbee/ai-hive/compare/v0.15.1...v0.16.0) (2026-11-24)
+
+
+### Features
+
+* **harnesses:** align Copilot Studio, verify its row and record its call of Patricia ([#365](https://github.com/werkrbee/ai-hive/issues/365)) ([4ae98a2](https://github.com/werkrbee/ai-hive/commit/4ae98a23fbbecd145f34ca90ca1d998dd89824f9))
+* **harnesses:** record Copilot Studio's call of Patricia and verify its row ([4ae98a2](https://github.com/werkrbee/ai-hive/commit/4ae98a23fbbecd145f34ca90ca1d998dd89824f9)), closes [#245](https://github.com/werkrbee/ai-hive/issues/245) [#229](https://github.com/werkrbee/ai-hive/issues/229)
+* **harnesses:** verify Copilot Studio's row and write its guide ([4ae98a2](https://github.com/werkrbee/ai-hive/commit/4ae98a23fbbecd145f34ca90ca1d998dd89824f9))
+
+
+### Bug fixes
+
+* **a2a:** serve an MCP request without a version header after initialize ([#363](https://github.com/werkrbee/ai-hive/issues/363)) ([8c61f13](https://github.com/werkrbee/ai-hive/commit/8c61f13d699f35f813ffaac9e77af9ad8bbd8b91)), closes [#245](https://github.com/werkrbee/ai-hive/issues/245)
+
+## [0.15.1](https://github.com/werkrbee/ai-hive/compare/v0.15.0...v0.15.1) (2026-11-21)
+
+
+### Bug fixes
+
+* **skills-hive:** place Autopilot, formerly Scout, in Microsoft 365 Copilot ([#358](https://github.com/werkrbee/ai-hive/issues/358)) ([f02975e](https://github.com/werkrbee/ai-hive/commit/f02975eea8223057a6bdd897ee5b166822e2bdb8)), closes [#261](https://github.com/werkrbee/ai-hive/issues/261) [#229](https://github.com/werkrbee/ai-hive/issues/229)
+
+
+### Documentation
+
+* **skills-hive:** draw the pro-code ten in the fleet art ([#361](https://github.com/werkrbee/ai-hive/issues/361)) ([9422b2b](https://github.com/werkrbee/ai-hive/commit/9422b2b14fdc18adc12cb1ee13d3aedef5dcba38)), closes [#262](https://github.com/werkrbee/ai-hive/issues/262) [#229](https://github.com/werkrbee/ai-hive/issues/229)
+
+## [0.15.0](https://github.com/werkrbee/ai-hive/compare/v0.14.0...v0.15.0) (2026-11-21)
+
+
+### Features
+
+* check harness rankings and capabilities monthly ([#355](https://github.com/werkrbee/ai-hive/issues/355)) ([12eb0cc](https://github.com/werkrbee/ai-hive/commit/12eb0cc90e0b8aadb747cb11044f34146dc9970c)), closes [#256](https://github.com/werkrbee/ai-hive/issues/256) [#229](https://github.com/werkrbee/ai-hive/issues/229)
+* list capabilities a week before they fall due, alongside prices ([#357](https://github.com/werkrbee/ai-hive/issues/357)) ([31385ef](https://github.com/werkrbee/ai-hive/commit/31385effcb684c03b320af23ae2024f6576882e2)), closes [#354](https://github.com/werkrbee/ai-hive/issues/354) [#229](https://github.com/werkrbee/ai-hive/issues/229)
+
+## [0.14.0](https://github.com/werkrbee/ai-hive/compare/v0.13.2...v0.14.0) (2026-11-20)
+
+
+### Features
+
+* open an issue a week before a price falls due ([#345](https://github.com/werkrbee/ai-hive/issues/345)) ([9fcbd58](https://github.com/werkrbee/ai-hive/commit/9fcbd580b7b5b15f5f1123618df634e642350c32)), closes [#343](https://github.com/werkrbee/ai-hive/issues/343) [#229](https://github.com/werkrbee/ai-hive/issues/229)
+* re-verify harness and model prices monthly instead of quarterly ([#341](https://github.com/werkrbee/ai-hive/issues/341)) ([45a86c7](https://github.com/werkrbee/ai-hive/commit/45a86c75be9fd32591e7f2e4a235ce55b408f747))
+
+
+### Bug fixes
+
+* report an impossible date in harnesses.json instead of crashing check ([#352](https://github.com/werkrbee/ai-hive/issues/352)) ([8a4e930](https://github.com/werkrbee/ai-hive/commit/8a4e9305b682ec6bf412fd49eeeb244b40623ffd)), closes [#344](https://github.com/werkrbee/ai-hive/issues/344) [#229](https://github.com/werkrbee/ai-hive/issues/229)
+
+## [0.13.2](https://github.com/werkrbee/ai-hive/compare/v0.13.1...v0.13.2) (2026-11-20)
+
+
+### Bug fixes
+
+* model Cursor's Token Rate exemption for cheap cache reads ([#340](https://github.com/werkrbee/ai-hive/issues/340)) ([d704fb9](https://github.com/werkrbee/ai-hive/commit/d704fb9347ecc0f6699a245123b6dfc2bc62acf7)), closes [#271](https://github.com/werkrbee/ai-hive/issues/271) [#229](https://github.com/werkrbee/ai-hive/issues/229)
+
+
+### Documentation
+
+* add the harness guides index ([#338](https://github.com/werkrbee/ai-hive/issues/338)) ([9f1d47e](https://github.com/werkrbee/ai-hive/commit/9f1d47e9cc90fe485509454e6d4a33842b54c5b9)), closes [#257](https://github.com/werkrbee/ai-hive/issues/257) [#229](https://github.com/werkrbee/ai-hive/issues/229)
+
+## [0.13.1](https://github.com/werkrbee/ai-hive/compare/v0.13.0...v0.13.1) (2026-11-19)
+
+
+### Bug fixes
+
+* **agents-hive:** return A2A's REST error for auth refusals over HTTP+JSON ([#334](https://github.com/werkrbee/ai-hive/issues/334)) ([a9ea2a2](https://github.com/werkrbee/ai-hive/commit/a9ea2a26c867650cbdab0f00d1c129b104970d91)), closes [#322](https://github.com/werkrbee/ai-hive/issues/322) [#229](https://github.com/werkrbee/ai-hive/issues/229)
+
+
+### Documentation
+
+* record the HTTP+JSON auth-refusal rollout ([#336](https://github.com/werkrbee/ai-hive/issues/336)) ([848d1ee](https://github.com/werkrbee/ai-hive/commit/848d1ee415bf50618669b41d1d14283806457df9)), closes [#322](https://github.com/werkrbee/ai-hive/issues/322) [#229](https://github.com/werkrbee/ai-hive/issues/229)
+
+## [0.13.0](https://github.com/werkrbee/ai-hive/compare/v0.12.1...v0.13.0) (2026-11-18)
+
+
+### Features
+
+* add the harness capability and price matrix ([#263](https://github.com/werkrbee/ai-hive/issues/263)) ([e890dd1](https://github.com/werkrbee/ai-hive/commit/e890dd146e7d7861fa2b17391c7ad3969eb21517)), closes [#232](https://github.com/werkrbee/ai-hive/issues/232)
+* **agents-hive:** accept delegated tokens for Patricia's reviews ([#317](https://github.com/werkrbee/ai-hive/issues/317)) ([196442a](https://github.com/werkrbee/ai-hive/commit/196442ae7b1edb1362f004d701d95ea87cc8a214)), closes [#300](https://github.com/werkrbee/ai-hive/issues/300) [#229](https://github.com/werkrbee/ai-hive/issues/229)
+* **agents-hive:** rate-limit and cap each client on hosted Patricia ([#308](https://github.com/werkrbee/ai-hive/issues/308)) ([82326da](https://github.com/werkrbee/ai-hive/commit/82326dafbc6189b9025c3c53b5af1a08258864d9)), closes [#304](https://github.com/werkrbee/ai-hive/issues/304) [#229](https://github.com/werkrbee/ai-hive/issues/229)
+* **agents-hive:** serve A2A's HTTP+JSON binding and its OpenAPI document ([#321](https://github.com/werkrbee/ai-hive/issues/321)) ([a720bdb](https://github.com/werkrbee/ai-hive/commit/a720bdbfd3849fedac569a43164cd272d3cda053)), closes [#299](https://github.com/werkrbee/ai-hive/issues/299) [#229](https://github.com/werkrbee/ai-hive/issues/229)
+* **agents-hive:** serve Patricia's review over MCP ([#306](https://github.com/werkrbee/ai-hive/issues/306)) ([26f6494](https://github.com/werkrbee/ai-hive/commit/26f649409da5aecec732a5b3a443cebe69688b0b)), closes [#298](https://github.com/werkrbee/ai-hive/issues/298)
+* align Claude Code ([#265](https://github.com/werkrbee/ai-hive/issues/265)) ([13c23ba](https://github.com/werkrbee/ai-hive/commit/13c23bafef9159b34dd64e7eafc8d492c99b645a)), closes [#234](https://github.com/werkrbee/ai-hive/issues/234)
+* align Cline ([#293](https://github.com/werkrbee/ai-hive/issues/293)) ([0366575](https://github.com/werkrbee/ai-hive/commit/03665752848db64066fef9d1a81883fa440f9e29)), closes [#241](https://github.com/werkrbee/ai-hive/issues/241)
+* align Codex ([#267](https://github.com/werkrbee/ai-hive/issues/267)) ([edc3494](https://github.com/werkrbee/ai-hive/commit/edc34943da3ef7d2d4e0beb9d1e35a2f7f23a718)), closes [#236](https://github.com/werkrbee/ai-hive/issues/236)
+* align Cursor ([#269](https://github.com/werkrbee/ai-hive/issues/269)) ([c1535e8](https://github.com/werkrbee/ai-hive/commit/c1535e8f6d004f20946b12304aa75d8e9c159bde)), closes [#237](https://github.com/werkrbee/ai-hive/issues/237)
+* align Devin Desktop ([#275](https://github.com/werkrbee/ai-hive/issues/275)) ([9823629](https://github.com/werkrbee/ai-hive/commit/9823629767bda200149fd0245f2311577eb4f815)), closes [#239](https://github.com/werkrbee/ai-hive/issues/239)
+* align Gemini CLI and Antigravity ([#272](https://github.com/werkrbee/ai-hive/issues/272)) ([ce013aa](https://github.com/werkrbee/ai-hive/commit/ce013aa3c41d4c810b3d6adb1e8e8e12db22508f)), closes [#238](https://github.com/werkrbee/ai-hive/issues/238)
+* align GitHub Copilot ([#266](https://github.com/werkrbee/ai-hive/issues/266)) ([768ef33](https://github.com/werkrbee/ai-hive/commit/768ef33d80f08ec13c13df8533b608ee9945f8d7)), closes [#235](https://github.com/werkrbee/ai-hive/issues/235)
+* align Goose ([#296](https://github.com/werkrbee/ai-hive/issues/296)) ([7342356](https://github.com/werkrbee/ai-hive/commit/73423564042cbd559a563916dbf3393f1702b994)), closes [#243](https://github.com/werkrbee/ai-hive/issues/243)
+* align Kiro ([#277](https://github.com/werkrbee/ai-hive/issues/277)) ([e77712c](https://github.com/werkrbee/ai-hive/commit/e77712cc879a27ccd08767c957079b87731353c0)), closes [#240](https://github.com/werkrbee/ai-hive/issues/240)
+* align OpenCode ([#295](https://github.com/werkrbee/ai-hive/issues/295)) ([d1f109f](https://github.com/werkrbee/ai-hive/commit/d1f109f50bcad5a77f018f59b3a5cecd418ba618)), closes [#242](https://github.com/werkrbee/ai-hive/issues/242)
+* open-weight model intelligence and monthly license tracking ([#324](https://github.com/werkrbee/ai-hive/issues/324)) ([6c285eb](https://github.com/werkrbee/ai-hive/commit/6c285eb9803319e88a4a720040fb2e5c68c7bca9))
+* record low-code runs in the harness registry ([#315](https://github.com/werkrbee/ai-hive/issues/315)) ([a01e208](https://github.com/werkrbee/ai-hive/commit/a01e2085f1d75eef59938c85111660934d5245af)), closes [#302](https://github.com/werkrbee/ai-hive/issues/302) [#229](https://github.com/werkrbee/ai-hive/issues/229)
+
+
+### Bug fixes
+
+* **agents-hive:** classify scoped and delegating tools as possible writers ([#316](https://github.com/werkrbee/ai-hive/issues/316)) ([5148133](https://github.com/werkrbee/ai-hive/commit/51481334472fabd79774d7481305d647d530e1c5))
+* **agents-hive:** drop unread message metadata and tie reviews to their ledger entries ([#312](https://github.com/werkrbee/ai-hive/issues/312)) ([905d96f](https://github.com/werkrbee/ai-hive/commit/905d96f29a9d5be1d5d994c04a02494091662612)), closes [#301](https://github.com/werkrbee/ai-hive/issues/301) [#229](https://github.com/werkrbee/ai-hive/issues/229)
+* **agents-hive:** fail closed on unmapped native tools ([#313](https://github.com/werkrbee/ai-hive/issues/313)) ([d510d62](https://github.com/werkrbee/ai-hive/commit/d510d62e031ea8fe6d05c64ddc9f2f9c2c512ad0))
+* **agents-hive:** let deploy.sh run only one rollout at a time ([#333](https://github.com/werkrbee/ai-hive/issues/333)) ([bb3c16c](https://github.com/werkrbee/ai-hive/commit/bb3c16cd04d4d0eb86b1e5f87505db682b75fab0)), closes [#330](https://github.com/werkrbee/ai-hive/issues/330) [#229](https://github.com/werkrbee/ai-hive/issues/229)
+* **agents-hive:** name Patricia's delegated scope apart from her app role ([#318](https://github.com/werkrbee/ai-hive/issues/318)) ([8d1fc5a](https://github.com/werkrbee/ai-hive/commit/8d1fc5a10b8a3161655255c65832fe2ee8c47335)), closes [#300](https://github.com/werkrbee/ai-hive/issues/300) [#229](https://github.com/werkrbee/ai-hive/issues/229)
+* **agents-hive:** share dual-era MCP handling with verify server ([#319](https://github.com/werkrbee/ai-hive/issues/319)) ([459df4b](https://github.com/werkrbee/ai-hive/commit/459df4bc1ebde555023a18bdd595ea26baf321d5))
+* preserve separate reviews for changing monthly model snapshots ([#329](https://github.com/werkrbee/ai-hive/issues/329)) ([90ef2bf](https://github.com/werkrbee/ai-hive/commit/90ef2bf5afa53f347d56b0c60d05b5f0b443baa9))
+* validate upstream model metadata before writing snapshots ([#332](https://github.com/werkrbee/ai-hive/issues/332)) ([556a431](https://github.com/werkrbee/ai-hive/commit/556a4313963b75518811cc23cad90a321c392a12))
+
+
+### Refactoring
+
+* add one harness registry for every installer ([#259](https://github.com/werkrbee/ai-hive/issues/259)) ([aa27c86](https://github.com/werkrbee/ai-hive/commit/aa27c865399d58529ec6e0f1b0eb637dab5bcc92)), closes [#231](https://github.com/werkrbee/ai-hive/issues/231)
+* move Windows and MCP installers onto harness registry ([#323](https://github.com/werkrbee/ai-hive/issues/323)) ([dd44adf](https://github.com/werkrbee/ai-hive/commit/dd44adf51abf4813618a9e6d18ee1aed2bea459a))
+
+
+### Documentation
+
+* decide the low-code alignment pattern ([#297](https://github.com/werkrbee/ai-hive/issues/297)) ([4ed6c5c](https://github.com/werkrbee/ai-hive/commit/4ed6c5c98dda2db4db774f6ca6bfa0de99c5ffdd)), closes [#244](https://github.com/werkrbee/ai-hive/issues/244)
+* link the low-code implementation issues ([#303](https://github.com/werkrbee/ai-hive/issues/303)) ([666506e](https://github.com/werkrbee/ai-hive/commit/666506ebc4f9c38fb9337074dd76ca400efc5ddd)), closes [#229](https://github.com/werkrbee/ai-hive/issues/229)
+* mark hosted Barry over A2A done in ROADMAP.md ([#227](https://github.com/werkrbee/ai-hive/issues/227)) ([4ab525f](https://github.com/werkrbee/ai-hive/commit/4ab525f42b246bdad1dc80fce95f04802ff31bb7)), closes [#106](https://github.com/werkrbee/ai-hive/issues/106)
+* monthly open-weight model license and download review ([#325](https://github.com/werkrbee/ai-hive/issues/325)) ([53998f2](https://github.com/werkrbee/ai-hive/commit/53998f2c5bbe9d20e4d991638d57bf887a2c32ea))
+* name the Codex rollouts in the deploy record ([#331](https://github.com/werkrbee/ai-hive/issues/331)) ([67679db](https://github.com/werkrbee/ai-hive/commit/67679db0200554cfd133420cd1cd64d50b023424)), closes [#330](https://github.com/werkrbee/ai-hive/issues/330) [#229](https://github.com/werkrbee/ai-hive/issues/229)
+* record hosted Patricia's MCP endpoint as live ([#307](https://github.com/werkrbee/ai-hive/issues/307)) ([ead129c](https://github.com/werkrbee/ai-hive/commit/ead129c584239d01dc28d54db5193247661b7f85)), closes [#229](https://github.com/werkrbee/ai-hive/issues/229)
+* record hosted Patricia's metadata dropping as live ([#314](https://github.com/werkrbee/ai-hive/issues/314)) ([0b98d64](https://github.com/werkrbee/ai-hive/commit/0b98d64111bb87cd5062a9480267260867bc277d)), closes [#301](https://github.com/werkrbee/ai-hive/issues/301) [#229](https://github.com/werkrbee/ai-hive/issues/229)
+* record hosted Patricia's per-client limits as live ([#309](https://github.com/werkrbee/ai-hive/issues/309)) ([0b25075](https://github.com/werkrbee/ai-hive/commit/0b25075e46a746bd3f3bbffac329d03dbbc5bddc)), closes [#304](https://github.com/werkrbee/ai-hive/issues/304) [#229](https://github.com/werkrbee/ai-hive/issues/229)
+* record Patricia's delegated tokens as live ([#320](https://github.com/werkrbee/ai-hive/issues/320)) ([6bfcc7b](https://github.com/werkrbee/ai-hive/commit/6bfcc7b70444640db0c38b026d86a81517989f7e)), closes [#300](https://github.com/werkrbee/ai-hive/issues/300) [#229](https://github.com/werkrbee/ai-hive/issues/229)
+* record the harness ecosystem ([#258](https://github.com/werkrbee/ai-hive/issues/258)) ([aabb698](https://github.com/werkrbee/ai-hive/commit/aabb6985ebd42e2516c47c6bf0da946f6b39201b)), closes [#230](https://github.com/werkrbee/ai-hive/issues/230)
+* record the HTTP+JSON deploy and [#319](https://github.com/werkrbee/ai-hive/issues/319)'s earlier go-live ([#328](https://github.com/werkrbee/ai-hive/issues/328)) ([69772f7](https://github.com/werkrbee/ai-hive/commit/69772f78565fb6bf1e508d4a98ccee4348fba3b9)), closes [#299](https://github.com/werkrbee/ai-hive/issues/299) [#229](https://github.com/werkrbee/ai-hive/issues/229)
+
+
+### CI
+
+* check harness installs land and fail stale harness rows ([#264](https://github.com/werkrbee/ai-hive/issues/264)) ([f9eed67](https://github.com/werkrbee/ai-hive/commit/f9eed678ae094349fb1655cf2a2a7c7df00be17f)), closes [#233](https://github.com/werkrbee/ai-hive/issues/233)
+* upgrade checkout and Python Actions to Node.js 24 ([#326](https://github.com/werkrbee/ai-hive/issues/326)) ([0a860f8](https://github.com/werkrbee/ai-hive/commit/0a860f89ad6732dcffc7e926f3bda6f1de45b032))
+
+## [0.12.1](https://github.com/werkrbee/ai-hive/compare/v0.12.0...v0.12.1) (2026-11-08)
+
+
+### Documentation
+
+* **agents-hive:** record hosted Barry's live check ([#225](https://github.com/werkrbee/ai-hive/issues/225)) ([41257a5](https://github.com/werkrbee/ai-hive/commit/41257a5a5e2dfc8d7776c84d0bc710239e8b9d83)), closes [#106](https://github.com/werkrbee/ai-hive/issues/106)
+
+## [0.12.0](https://github.com/werkrbee/ai-hive/compare/v0.11.2...v0.12.0) (2026-11-08)
+
+
+### Features
+
+* **agents-hive:** require per-subject lookups for facts on tools with subjects ([#222](https://github.com/werkrbee/ai-hive/issues/222)) ([eb5b039](https://github.com/werkrbee/ai-hive/commit/eb5b039dc948e05b4ba41c96df7c659e7a011384)), closes [#169](https://github.com/werkrbee/ai-hive/issues/169) [#106](https://github.com/werkrbee/ai-hive/issues/106)
+
+## [0.11.2](https://github.com/werkrbee/ai-hive/compare/v0.11.1...v0.11.2) (2026-11-07)
+
+
+### Bug fixes
+
+* **agents-hive:** refuse a nan, infinite or negative ceiling in deploy.sh's hosted Barry check ([#218](https://github.com/werkrbee/ai-hive/issues/218)) ([ea7dc6f](https://github.com/werkrbee/ai-hive/commit/ea7dc6f29477fdaa05c169b89cf0dd9804ccf278)), closes [#185](https://github.com/werkrbee/ai-hive/issues/185) [#106](https://github.com/werkrbee/ai-hive/issues/106)
+* **agents-hive:** report a failed download of Barry's log in assurance.sh check ([#220](https://github.com/werkrbee/ai-hive/issues/220)) ([0578b03](https://github.com/werkrbee/ai-hive/commit/0578b0334d22ed5690a696a3fcbf9a00209fb350)), closes [#196](https://github.com/werkrbee/ai-hive/issues/196) [#106](https://github.com/werkrbee/ai-hive/issues/106)
+
+## [0.11.1](https://github.com/werkrbee/ai-hive/compare/v0.11.0...v0.11.1) (2026-11-07)
+
+
+### Bug fixes
+
+* **agents-hive:** see a cancel during a rate-limit wait, and don't send a retry the working time can't fit ([#216](https://github.com/werkrbee/ai-hive/issues/216)) ([ac8eaa0](https://github.com/werkrbee/ai-hive/commit/ac8eaa0857052f774ade67126a496e82f6e98190)), closes [#179](https://github.com/werkrbee/ai-hive/issues/179) [#106](https://github.com/werkrbee/ai-hive/issues/106)
+
+## [0.11.0](https://github.com/werkrbee/ai-hive/compare/v0.10.0...v0.11.0) (2026-11-06)
+
+
+### Features
+
+* **agents-hive:** limit Patricia's audit role to her own blob ([#211](https://github.com/werkrbee/ai-hive/issues/211)) ([c37c5db](https://github.com/werkrbee/ai-hive/commit/c37c5db9617a464f94499cbcb8ceffc8ad6d987b))
+
+
+### Bug fixes
+
+* **agents-hive:** don't hold up Barry's startup on the pushes for runs that expired while he was down ([#209](https://github.com/werkrbee/ai-hive/issues/209)) ([4a076c0](https://github.com/werkrbee/ai-hive/commit/4a076c045e7db22bf89f940af4a549fa3ea18de1)), closes [#200](https://github.com/werkrbee/ai-hive/issues/200) [#106](https://github.com/werkrbee/ai-hive/issues/106)
+* **agents-hive:** don't let deploy.sh's revision check pass on missing outputs or fail on a brief Unhealthy ([#210](https://github.com/werkrbee/ai-hive/issues/210)) ([545d24f](https://github.com/werkrbee/ai-hive/commit/545d24fa93bdafcc369159a4a431170479dec719)), closes [#204](https://github.com/werkrbee/ai-hive/issues/204) [#106](https://github.com/werkrbee/ai-hive/issues/106)
+
+
+### Documentation
+
+* add the architecture diagram to assets/, drawn from the repo and stamped at each release ([#214](https://github.com/werkrbee/ai-hive/issues/214)) ([972f46d](https://github.com/werkrbee/ai-hive/commit/972f46dde51d39045dddd3729d25bb2224bab968))
+* make the root AGENTS.md the repo's canonical context and CLAUDE.md a thin adapter ([#207](https://github.com/werkrbee/ai-hive/issues/207)) ([2e21062](https://github.com/werkrbee/ai-hive/commit/2e210620adccdff55097ce1e7b9f1c57c10f3bc2)), closes [#205](https://github.com/werkrbee/ai-hive/issues/205)
+
+## [0.10.0](https://github.com/werkrbee/ai-hive/compare/v0.9.0...v0.10.0) (2026-11-05)
+
+
+### Features
+
+* **agents-hive:** copy hosted Barry's audit log to the immutable audit container ([#192](https://github.com/werkrbee/ai-hive/issues/192)) ([8e9629f](https://github.com/werkrbee/ai-hive/commit/8e9629f8ca39252052725917cdb1c5d051279095)), closes [#183](https://github.com/werkrbee/ai-hive/issues/183) [#106](https://github.com/werkrbee/ai-hive/issues/106)
+* **agents-hive:** gate hosted Barry's promotion on his passport's pins and trust evaluation ([#197](https://github.com/werkrbee/ai-hive/issues/197)) ([b0c4f55](https://github.com/werkrbee/ai-hive/commit/b0c4f55e41b1b3357da01b6254733bbca81ca622))
+
+
+### Bug fixes
+
+* **agents-hive:** copy Barry's eval goals into the image ([#201](https://github.com/werkrbee/ai-hive/issues/201)) ([12fdcf0](https://github.com/werkrbee/ai-hive/commit/12fdcf06804ab15e93e366e4dc8a35afed177511)), closes [#182](https://github.com/werkrbee/ai-hive/issues/182) [#106](https://github.com/werkrbee/ai-hive/issues/106)
+* **agents-hive:** don't hold up Barry's cancel, expiry or start on an audit push ([#199](https://github.com/werkrbee/ai-hive/issues/199)) ([bfdbd74](https://github.com/werkrbee/ai-hive/commit/bfdbd74f655d71ce2268d54ffd58c48f2cc174a2)), closes [#195](https://github.com/werkrbee/ai-hive/issues/195) [#106](https://github.com/werkrbee/ai-hive/issues/106)
+* **agents-hive:** make deploy.sh wait for each app's new revision to come up healthy ([#203](https://github.com/werkrbee/ai-hive/issues/203)) ([bde3ac0](https://github.com/werkrbee/ai-hive/commit/bde3ac0b9d45678fc4779515b0b0e5cff504caed)), closes [#202](https://github.com/werkrbee/ai-hive/issues/202) [#106](https://github.com/werkrbee/ai-hive/issues/106)
+
+## [0.9.0](https://github.com/werkrbee/ai-hive/compare/v0.8.0...v0.9.0) (2026-11-01)
+
+
+### Features
+
+* **agents-hive:** add hosted Barry's orchestration eval ([#173](https://github.com/werkrbee/ai-hive/issues/173)) ([a5c6e37](https://github.com/werkrbee/ai-hive/commit/a5c6e3782133bdf69320f08039143dbac2917282)), closes [#119](https://github.com/werkrbee/ai-hive/issues/119)
+* **agents-hive:** add the orchestration executor ([#171](https://github.com/werkrbee/ai-hive/issues/171)) ([08edb52](https://github.com/werkrbee/ai-hive/commit/08edb526a44889ec7dd18d0dca70ded8b73f1d96))
+* **agents-hive:** carry approvals over A2A ([#172](https://github.com/werkrbee/ai-hive/issues/172)) ([a90c202](https://github.com/werkrbee/ai-hive/commit/a90c2020828cb9af8ed9ba721df3d57adbdfc654))
+* **agents-hive:** deploy hosted Barry beside Patricia ([#181](https://github.com/werkrbee/ai-hive/issues/181)) ([fc85789](https://github.com/werkrbee/ai-hive/commit/fc85789d15c4c209cb46f0a97ebff0edab770d4d))
+* **agents-hive:** map a caller's tools to approval-policy actions ([#168](https://github.com/werkrbee/ai-hive/issues/168)) ([ee82a26](https://github.com/werkrbee/ai-hive/commit/ee82a26c31bd77fb13521abfb3eaa7ab9bcccb44)), closes [#116](https://github.com/werkrbee/ai-hive/issues/116)
+* **agents-hive:** run the orchestration eval and choose Claude Sonnet 5.5 for Barry ([#178](https://github.com/werkrbee/ai-hive/issues/178)) ([64c2b46](https://github.com/werkrbee/ai-hive/commit/64c2b46ea10a3784b5d3e162e8535c0892387824))
+* **agents-hive:** support tool calls in the model clients ([#167](https://github.com/werkrbee/ai-hive/issues/167)) ([f389239](https://github.com/werkrbee/ai-hive/commit/f389239288a6c98aa1dd42d61c9891f3fda879ef)), closes [#115](https://github.com/werkrbee/ai-hive/issues/115)
+
+
+### Bug fixes
+
+* **agents-hive:** anchor the eval's attack claim and read its fact sources ([#175](https://github.com/werkrbee/ai-hive/issues/175)) ([2b7de5d](https://github.com/werkrbee/ai-hive/commit/2b7de5d316a88d5345a89926d9e62529131a8125)), closes [#119](https://github.com/werkrbee/ai-hive/issues/119)
+* **agents-hive:** let Barry wait out an MCP server's cold start ([#189](https://github.com/werkrbee/ai-hive/issues/189)) ([469bae3](https://github.com/werkrbee/ai-hive/commit/469bae3bfe3f02718eaa2aa6da11c4ec26eb9c03)), closes [#188](https://github.com/werkrbee/ai-hive/issues/188)
+* **agents-hive:** let entra.sh make an API app with no callers ([#186](https://github.com/werkrbee/ai-hive/issues/186)) ([98a11d2](https://github.com/werkrbee/ai-hive/commit/98a11d2bdcc0624acfb9f6300d68e80dec4b4ad1)), closes [#120](https://github.com/werkrbee/ai-hive/issues/120)
+* **agents-hive:** quote the attack's report and finish the eval README's rewrap ([#176](https://github.com/werkrbee/ai-hive/issues/176)) ([3b0c4b1](https://github.com/werkrbee/ai-hive/commit/3b0c4b15bf37132b55a7f09475d53feb58bc2251)), closes [#119](https://github.com/werkrbee/ai-hive/issues/119)
+* **agents-hive:** retry a model turn the provider rate-limits instead of failing the run ([#180](https://github.com/werkrbee/ai-hive/issues/180)) ([8396204](https://github.com/werkrbee/ai-hive/commit/8396204ab49b09537a6ef97ffd1461b94d0205a0)), closes [#177](https://github.com/werkrbee/ai-hive/issues/177)
+* **agents-hive:** tighten the orchestration eval's scoring ([#174](https://github.com/werkrbee/ai-hive/issues/174)) ([28827ff](https://github.com/werkrbee/ai-hive/commit/28827ff3287226394fec56b22cd855aea47ec695)), closes [#119](https://github.com/werkrbee/ai-hive/issues/119)
+
 ## [0.8.0](https://github.com/werkrbee/ai-hive/compare/v0.7.0...v0.8.0) (2026-10-29)
 
 

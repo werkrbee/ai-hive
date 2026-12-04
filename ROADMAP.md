@@ -63,13 +63,15 @@ They include the deploy work's two follow-ups: a narrower Foundry role for its i
 
 Tracked on the `P1.1 — product adoption` milestone. Gaps a product hits when it adopts
 ai-hive, found while writing the adoption guide and reconciling the repo with
-`workflows-hive` and `knowledge-hive`. One of its three items is done, in 0.6.0.
+`workflows-hive` and `knowledge-hive`. All three items are done: model calls in 0.6.0,
+checking a product's own files in 0.20.0, and installing every hive from a pack after it.
 
-- **Check a product's own files (rules-hive, agents-hive).** Let the approval-policy and
-  contract checkers check a product's files, with `extends` pointing into its pinned copy
-  of ai-hive. (#65)
-- **Install every hive from a pack (plugins-hive).** Let packs install `workflows-hive` and
-  `knowledge-hive`, starting with what installing each one means. (#66)
+- **Check a product's own files (rules-hive, agents-hive) (done).** Let the approval-policy
+  and contract checkers check a product's files, with `extends` pointing into its pinned
+  copy of ai-hive. (#65)
+- **Install every hive from a pack (plugins-hive) (done).** Let packs install
+  `workflows-hive` and `knowledge-hive`, starting with what installing each one means.
+  (#66)
 - **Call any generally available model (agents-hive) (done).** Let the A2A server call
   any model the Foundry catalog lists as generally available in its region, not only
   those served through the Anthropic or OpenAI APIs, with the catalog as the source of
@@ -78,12 +80,14 @@ ai-hive, found while writing the adoption guide and reconciling the repo with
 ## P1.2 — product practice
 
 Tracked on the `P1.2 — product practice` milestone. How a product is built on the House,
-not just assembled from it. Both items have an open pull request.
+not just assembled from it. Outcome discovery is done after 0.21.0; design consistency
+has an open pull request.
 
-- **Discover customer outcomes before planning (skills-hive).** A portable
+- **Discover customer outcomes before planning (skills-hive) (done).** A portable
   `discover-outcomes` skill that turns an ambiguous product request into an outcome brief
   with evidence, unknowns and acceptance criteria before Barry plans the work. Clear fixes
-  and explicit edits skip it. The PR adds it to `werkrbee-core`. (#52, PR #53)
+  and explicit edits skip it. It ships in `werkrbee-core`, and Barry's passport v7 pins
+  the step with a new baseline. (#52, PR #53)
 - **Native platform design consistency (rules-hive).** A versioned standard, held by
   Patricia, for keeping a product's desktop, mobile and web clients consistent, with a
   platform parity matrix, human-approved exceptions and drift remediation through Barry.
@@ -93,16 +97,19 @@ not just assembled from it. Both items have an open pull request.
 
 ## P2 — ecosystem & payments
 
-- **Hosted Barry over A2A.** Builds on the approval policy (done in P1): actions the
-  Charter gates pause the task for a human (A2A `input-required`) instead of running.
-  Tracked on the `P2 — hosted Barry` milestone (epic #106). Barry's runtime is done: the
-  workflows-hive engine pauses a run for approval (#102), holds each step to its budget
-  (#103) and decides each step's actions with the approval policy (#104). The design note
-  is accepted (#105, `hives/agents-hive/design/hosted-barry.md`), and its seven
-  implementation issues follow it in order (#114–#120). The first is done: the engine is
-  a library, and a run can grow and keep model turns (#114). Barry's deploy (#120) waits
-  for the assurance loop's passport, audit log and human review queue (P2.1), so he ships
-  with his controls.
+- **Hosted Barry over A2A (agents-hive) (done).** Builds on the approval policy (done in
+  P1): actions the Charter gates pause the task for a human (A2A `input-required`) instead
+  of running. Tracked on the `P2 — hosted Barry` milestone (epic #106). Barry's runtime is
+  done: the workflows-hive engine pauses a run for approval (#102), holds each step to its
+  budget (#103) and decides each step's actions with the approval policy (#104). The
+  design note is accepted (#105, `hives/agents-hive/design/hosted-barry.md`), and its
+  seven implementation issues are done, in order (#114–#120), starting with the engine as
+  a library whose runs can grow and keep model turns (#114). Barry shipped with his
+  controls, after the assurance loop's passport, audit log and human review queue (P2.1),
+  and is deployed beside Patricia (#120). On 2026-11-08 a live check against werkrbee's
+  deployment passed: his card is served, a call without a token is refused, and a gated
+  call paused for a person and ran once approved
+  (`hives/agents-hive/deploy/azure/README.md`).
 - **Public A2A access.** An option to open the hosted agents beyond werkrbee products.
   Callers outside werkrbee need to verify an agent's passport and eval results for
   themselves, so signing them comes first (`docs/frontier-ecosystem.md`).
@@ -168,18 +175,72 @@ shareholder letter against the repo (`docs/frontier-ecosystem.md`).
 
 - **The frontier ecosystem's gaps (docs).** Record them, with what's deferred, and fold
   them into this roadmap. (#141)
-- **Cost per accepted outcome (knowledge-hive).** Join the ledger with outcomes, per
+- **Cost per accepted outcome (knowledge-hive) (done).** Join the ledger with outcomes, per
   agent and capability. (#142)
-- **Agent inventory (agents-hive).** Every agent with its owner, version, spend, eval
+- **Agent inventory (agents-hive) (done).** Every agent with its owner, version, spend, eval
   status and open review items, in one view. (#143)
-- **Traces (workflows-hive, agents-hive).** OpenTelemetry spans for runs, steps, tasks and
+- **Traces (workflows-hive, agents-hive) (done).** OpenTelemetry spans for runs, steps, tasks and
   model calls, off by default and vendor-neutral. (#144)
-- **Steering (workflows-hive).** A person's answer to a paused run can carry direction
+- **Steering (workflows-hive) (done).** A person's answer to a paused run can carry direction
   that narrows what it does next, never widens it. (#145)
-- **Review decisions become eval cases (agents-hive, workflows-hive).** Answered items and
+- **Review decisions become eval cases (agents-hive, workflows-hive) (done).** Answered items and
   drift are proposed as cases, added through a reviewed change. (#146)
-- **Lessons that outlive the model (knowledge-hive).** Plain-text lessons pinned in the
+- **Lessons that outlive the model (knowledge-hive) (done).** Plain-text lessons pinned in the
   passport; a model swap must pass the eval with them. (#147)
+
+## P2.3 — harness alignment
+
+Tracked on the `P2.3 — harness alignment` milestone (epic #229, issues #230–#257),
+worked in the order set in `docs/sprints/p2.3.md`. ai-hive is
+harness-agnostic, but its harness axis is a list of names: every adapter folder is empty,
+the list is copied by hand into each installer, several install paths are guesses marked
+"verify", and nothing says what running an agent in one harness costs against another.
+This milestone commits the House to twenty harnesses in two categories and makes each one
+verifiable (`docs/harness-ecosystem.md`). The pro-code ten install the House's artifacts:
+Claude Code, GitHub Copilot, Codex, Cursor, Gemini CLI and Antigravity, Devin Desktop
+(formerly Windsurf), Kiro, Cline, OpenCode and Goose. The low-code ten call its agents and
+tools over MCP and A2A: Copilot Studio, Agentforce, Gemini Enterprise, ServiceNow AI
+Agents, Amazon Quick Suite, UiPath Agent Builder, Workato Agent Studio, n8n, Zapier Agents
+and Dify. Databricks Genie Code and Snowflake Cortex Code stay as data workspaces, and
+each category has a watch list. Cost is compared in effective dollars per million input,
+cached input and output tokens for a named model, beside each harness's native billing
+unit and retail price.
+
+- **The harness ecosystem (docs).** The two tens, the watch lists, what aligned means and
+  the cost unit.
+- **One harness registry (all hives).** One file every installer and page reads.
+- **Capability and price matrix (skills-hive).** A dated, sourced row per harness, with
+  its billing unit, retail price and effective rate per million tokens.
+- **Conformance check (ci).** Install into a sandbox per pro-code harness, check every
+  path, and fail on stale rows.
+- **Align the pro-code ten.** One issue per harness, in three sprints by reach: verified
+  row, fixed installers, MCP configuration, a full harness guide and a recorded run of
+  Barry and Patricia.
+- **Align the low-code ten.** A design note for the pattern, then one issue per platform
+  in two sprints: verified row, a no-code guide and a recorded call to hosted Patricia
+  over MCP, A2A or OpenAPI (`docs/low-code-alignment.md`).
+- **Keep it current (docs).** Cost per reference task, a monthly check of prices,
+  rankings and capabilities, and one index of the harness guides.
+
+## P2.4 — AI observability
+
+Tracked under epic #369, with no milestone yet, worked in the order set in
+`docs/sprints/p2.4.md`. A person running agents needs to know which run, who owns them,
+how they behave, what risks need attention, what they cost and whether accepted outcomes
+improve. The House records most of the facts in separate files and none of it live. A new
+observability-hive will own the signal and privacy contracts, the export pipeline and
+read-only projections, and nothing else: every record keeps its owner
+(`docs/observability.md`, accepted). It extends #142, #143 and #144 and the FinOps work
+(#346) rather than repeating them.
+
+- **Boundary and contract (docs, observability-hive).** The decision and the correlated
+  signal and privacy contract. (#370: #374, #375)
+- **Instrumentation and views.** Bounded local and OTLP export, ownership and lifecycle
+  evidence, and health, performance and quality views. (#371: #376 to #378)
+- **Security, quality and value evidence.** Warnings and who they go to, drift against
+  change, and outcomes tied to cost. (#372: #379 to #381)
+- **Backends, expertise and adoption.** Backend capability maps, the operator's skill and
+  conformance on synthetic scenarios. (#373: #382 to #384)
 
 ## P3 — how to use AI
 
@@ -193,7 +254,7 @@ last checked.
   is good and bad at, context, caching, tool use and price, linked to its eval results.
 - **Harness guides (skills-hive).** Grow Barry's harness references into a guide per
   harness: skills, rules, memory, sub-agents, hooks and MCP, and how to get the most from
-  each.
+  each. P2.3 delivers them for its twenty harnesses, indexed in `docs/harness-guides.md`.
 - **Memory (knowledge-hive).** What an agent remembers, where, for how long and for whom;
   how memory is consolidated, corrected and forgotten; and how it stays inside its trust
   boundary. Builds on lessons in the passport (#147) and the sub-agent boundary (#130).

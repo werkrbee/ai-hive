@@ -20,11 +20,18 @@ never lets a request escape a prohibition. Facts compare strictly: 1 is not true
 A policy's own entries come before those of the policy it extends, so the most specific
 rule is the one reported.
 
+With no paths it checks this repo's policies. Given paths, it checks those instead, so a
+product that pins ai-hive can check its own policies. A product's policy names the policy
+it extends relative to itself (starting ./ or ../), which can reach the Charter's policy
+in the pinned copy; a policy in this repo names it from the repo root, under hives/.
+
 Standard library only.
 
 Usage:
   python3 scripts/check_policy.py
+  python3 ai-hive/hives/rules-hive/scripts/check_policy.py policies/*/policy.json
 """
+import argparse
 import json
 import re
 import sys
@@ -49,11 +56,25 @@ class PolicyError(Exception):
     pass
 
 
+def in_repo(path):
+    return REPO_ROOT in path.resolve().parents
+
+
+def shown(path):
+    """A path as messages name it: from the repo root, else from the working directory."""
+    for base in (REPO_ROOT, Path.cwd().resolve()):
+        try:
+            return path.resolve().relative_to(base).as_posix()
+        except ValueError:
+            pass
+    return str(path.resolve())
+
+
 def load(path):
     try:
         return json.loads(path.read_text())
     except ValueError as e:
-        raise PolicyError(f"{path.relative_to(REPO_ROOT)}: not valid JSON: {e}")
+        raise PolicyError(f"{shown(path)}: not valid JSON: {e}")
 
 
 def unknown(obj, allowed, where, err):
@@ -185,20 +206,37 @@ def check(path):
     return errors
 
 
+def extended(path, ext):
+    """The policy file that path's extends names. A policy in this repo names it from the
+    repo root, under hives/; a product's policy names it relative to itself."""
+    rel = shown(path)
+    if in_repo(path):
+        if not ext.startswith("hives/"):
+            raise PolicyError(f"{rel}: extends {ext}: must be a path from the repo root, under hives/")
+        target = (REPO_ROOT / ext).resolve()
+        if REPO_ROOT not in target.parents or not target.is_file():
+            raise PolicyError(f"{rel}: extends {ext}: no such policy in the repo")
+        return target
+    if not ext.startswith(("./", "../")):
+        raise PolicyError(f"{rel}: extends {ext}: a product's policy names the policy it extends "
+                          "relative to itself, starting ./ or ../")
+    target = (path.parent / ext).resolve()
+    if not target.is_file():
+        raise PolicyError(f"{rel}: extends {ext}: no such policy")
+    return target
+
+
 def resolve(path, seen=()):
     """The merged policy for path: its own entries plus everything it extends."""
-    rel = path.relative_to(REPO_ROOT)
+    path = path.resolve()
+    rel = shown(path)
     if path in seen:
         raise PolicyError(f"{rel}: extends loops back to itself")
     p = load(path)
     merged = {"actions": {}, "prohibitions": [], "mandates": []}
     ext = p.get("extends")
     if ext:
-        if not ext.startswith("hives/"):
-            raise PolicyError(f"{rel}: extends {ext}: must be a path from the repo root, under hives/")
-        target = (REPO_ROOT / ext).resolve()
-        if REPO_ROOT not in target.parents or not target.is_file():
-            raise PolicyError(f"{rel}: extends {ext}: no such policy in the repo")
+        target = extended(path, ext)
         problems = check(target)
         if problems:
             raise PolicyError(f"{rel}: extends {ext}, which is invalid ({problems[0]})")
@@ -320,14 +358,24 @@ def run_cases(path, merged):
     return errors
 
 
-def main():
-    paths = sorted(HIVE.glob("rules/*/policy.json")) + sorted(HIVE.glob("examples/*/policy.json"))
+def main(argv=None):
+    parser = argparse.ArgumentParser(description="Check approval policies and their cases.")
+    parser.add_argument("paths", nargs="*", metavar="policy.json",
+                        help="a product's policies to check instead of this repo's")
+    args = parser.parse_args(argv)
+    if args.paths:
+        paths = [Path(p) for p in args.paths]
+        for path in paths:
+            if not path.is_file():
+                parser.error(f"no such policy file: {path}")
+    else:
+        paths = sorted(HIVE.glob("rules/*/policy.json")) + sorted(HIVE.glob("examples/*/policy.json"))
     if not paths:
         print("FAIL  no approval policies found")
         return 1
     fail, cases = 0, 0
     for path in paths:
-        rel = path.relative_to(REPO_ROOT)
+        rel = shown(path)
         try:
             errors = check(path)
             if not errors:

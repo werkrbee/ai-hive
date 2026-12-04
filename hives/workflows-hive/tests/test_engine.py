@@ -9,8 +9,10 @@ import subprocess
 import sys
 import tempfile
 import textwrap
+import time
 import unittest
 from pathlib import Path
+from unittest import mock
 
 SCRIPTS = Path(__file__).resolve().parent.parent / "scripts"
 sys.path.insert(0, str(SCRIPTS))
@@ -161,6 +163,34 @@ class OpenRuns(Base):
         with self.assertRaisesRegex(engine.EngineError, "haven't completed: a"):
             e.finish(run, None)
 
+    def test_an_open_run_can_be_named_once(self):
+        e = self.engine
+        run = e.open("loop", run_id="9f1c2d3e-task")
+        self.assertEqual(run["runId"], "9f1c2d3e-task")
+        self.assertEqual(e.load("9f1c2d3e-task")["status"], "working")
+        e.append(run, {"id": "a", "worker": "echo", "input": {}})
+        self.assertEqual(e.load("9f1c2d3e-task")["steps"]["a"]["idempotencyKey"], "9f1c2d3e-task:a")
+        with self.assertRaisesRegex(engine.EngineError, "already exists"):
+            e.open("loop", run_id="9f1c2d3e-task")
+        for bad in ("../escape", "", "a b", 7):
+            with self.subTest(bad), self.assertRaisesRegex(engine.EngineError, "a run ID is"):
+                e.open("loop", run_id=bad)
+
+    def test_a_literal_step_takes_its_input_and_actions_as_they_are(self):
+        e = self.engine
+        run = e.open("loop", {"secret": "from the inputs"})
+        # As references, these would read the run's inputs, or fail on a step that doesn't exist.
+        text = "${inputs.secret} and ${steps.missing.output}"
+        e.append(run, {"id": "a", "worker": "echo", "literal": True, "input": {"text": text},
+                       "actions": [{"action": "fs.read", "scope": {"path": "${steps.missing.output}"}}]})
+        run = e.execute(run)
+        self.assertEqual(run["status"], "working")
+        self.assertEqual(run["steps"]["a"]["output"], {"text": text})
+        e.append(run, {"id": "b", "worker": "echo", "input": {"text": text}})
+        self.assertEqual(e.execute(run)["status"], "failed", "without literal, the references resolve")
+        with self.assertRaisesRegex(engine.EngineError, "literal must be true or false"):
+            e.append(e.open("loop"), {"id": "b", "worker": "echo", "input": {}, "literal": "yes"})
+
 
 class Turns(Base):
     def test_a_completed_turn_is_never_called_again(self):
@@ -184,6 +214,21 @@ class Turns(Base):
         self.assertEqual(e.load(run["runId"])["error"]["turn"], "t1")
         with self.assertRaises(engine.Stopped):
             e.turn(run, "t2", self.model("late"))
+
+    def test_a_turn_that_raises_after_a_cancel_cancels_the_run(self):
+        e = self.engine
+        run = e.open("loop")
+
+        def gave_up(_key):  # as a turn does that stops waiting when it sees the cancel
+            e.cancel(run["runId"], by="ci")
+            raise RuntimeError("stopped waiting: the run's cancel was requested")
+        with self.assertRaises(engine.Stopped) as stopped:
+            e.turn(run, "t1", gave_up)
+        self.assertEqual(stopped.exception.run["status"], "cancelled")
+        saved = e.load(run["runId"])
+        self.assertEqual((saved["status"], saved["turns"]["t1"]["status"]), ("cancelled", "failed"))
+        self.assertEqual(saved["error"]["message"], "cancelled by ci")
+        self.assertEqual(kinds(self, run["runId"])[1:], [("turn.failed", "t1", None), ("run.cancelled", None, None)])
 
     def test_turns_and_steps_add_to_the_run_cost(self):
         e = self.engine
@@ -595,6 +640,102 @@ class Delegation(Base):
         self.assertEqual((refused[-1]["runId"], refused[-1]["turn"]), (child["runId"], "look"))
         self.assertEqual(e.load(child["runId"])["status"], "failed")
 
+    def slow(self, seconds, reply="done"):
+        """A stub model turn that takes seconds, on the clock the engine times turns by."""
+        def call(key):
+            self.clock += seconds
+            return reply, {"usd": 0.0, "tokens": 0}
+        return call
+
+    def timed(self):
+        """Time turns on self.clock, which only a slow turn moves."""
+        self.clock = 1000.0
+        patch = mock.patch.object(engine, "monotonic", lambda: self.clock)
+        patch.start()
+        self.addCleanup(patch.stop)
+
+    def test_a_delegate_stops_at_the_seconds_it_was_delegated(self):
+        self.timed()
+        e = self.engine
+        child = e.delegate(e.open("loop", passport="barry"), "map", "explore", [])
+        self.assertEqual(child["budget"]["seconds"], 600)
+        e.turn(child, "look", self.slow(400))
+        with self.assertRaisesRegex(engine.Stopped, r"worked 650 seconds, over its budget of 600 "
+                                                    r"\(the budget it was delegated\)"):
+            e.turn(child, "again", self.slow(250))
+        refused = [x for x in entries(self) if x["kind"] == "budget.refused"]
+        self.assertEqual((refused[-1]["runId"], refused[-1]["turn"]), (child["runId"], "again"))
+        child = e.load(child["runId"])
+        self.assertEqual((child["status"], child["error"]["turn"]), ("failed", "again"))
+
+    def test_a_delegates_slow_step_is_stopped_where_its_seconds_run_out(self):
+        e = self.passports(budget={"usd": 5, "tokens": 2000000, "seconds": 1})
+        child = e.delegate(e.open("loop", passport="barry"), "map", "explore", [])
+        self.assertEqual(child["budget"]["seconds"], 1)
+        e.append(child, {"id": "slow", "worker": "wait", "input": {"seconds": 30}, "budget": {"seconds": 30},
+                         "actions": [{"action": "fs.read"}]})
+        started = time.monotonic()
+        child = e.execute(child)
+        self.assertLess(time.monotonic() - started, 20, "the step was stopped, not waited out")
+        self.assertEqual((child["status"], child["error"]["step"]), ("failed", "slow"))
+        self.assertIn("(the budget it was delegated)", child["error"]["message"])
+        refused = [x for x in entries(self) if x["kind"] == "budget.refused"]
+        self.assertEqual((refused[-1]["runId"], refused[-1]["step"]), (child["runId"], "slow"))
+
+    def test_a_delegate_that_finishes_inside_its_seconds_completes_and_its_time_is_its_delegators(self):
+        self.timed()
+        e = self.passports(budget={"usd": 5, "tokens": 2000000, "seconds": 900})
+        run = e.open("loop", passport="barry")
+        e.turn(run, "plan", self.slow(100))
+        first = e.delegate(run, "map", "explore", [])
+        self.assertEqual(first["budget"]["seconds"], 600, "the lower of its passport's and what is left")
+        e.turn(first, "look", self.slow(500))
+        self.assertEqual(e.finish(first, "found it")["status"], "completed")
+        run = e.load(run["runId"])
+        self.assertEqual(e.worked(run), 600)
+        second = e.delegate(run, "review", "code-review", [])
+        self.assertEqual(second["budget"]["seconds"], 300, "what Barry has left after the first delegate's time")
+        e.turn(second, "read", self.slow(300))
+        with self.assertRaisesRegex(engine.Stopped, "nothing is left of run .*'s seconds to delegate"):
+            e.delegate(e.load(run["runId"]), "audit", "security-review", [])
+
+    def test_a_record_written_before_steps_were_timed_counts_from_its_timestamps(self):
+        e = self.engine
+        child = e.delegate(e.open("loop", passport="barry"), "map", "explore", [])
+        child["turns"]["old"] = {"status": "completed", "output": "x", "cost": {"usd": 0.0, "tokens": 0},
+                                 "startedAt": "2030-01-15T10:00:00Z", "endedAt": "2030-01-15T10:07:30Z"}
+        child["turns"]["died"] = {"status": "working", "output": None, "cost": {"usd": 0.0, "tokens": 0},
+                                  "startedAt": "2030-01-15T10:08:00Z", "endedAt": None}
+        self.assertEqual(e.worked(child), 450, "a turn that died part way counts nothing")
+        self.assertEqual(e.seconds_left(child), 150)
+
+    def test_seconds_read_whole_or_to_the_millisecond(self):
+        self.assertEqual([engine.seconds(x) for x in (600, 650.0, 1234567, 0.25, 12.3456, 0.0004)],
+                         ["600", "650", "1234567", "0.25", "12.346", "0"])
+
+    def test_a_delegates_delegate_is_held_to_the_lowest_limit_down_the_chain(self):
+        self.timed()
+        e = self.passports(budget={"usd": 5, "tokens": 2000000, "seconds": 300})
+        path = e.passports_dir / "explore" / "passport.json"  # here explore may delegate to code-review
+        explore = json.loads(path.read_text())
+        explore["delegates"] = ["code-review"]
+        explore["permissions"]["never"].remove("agent.delegate")
+        explore["permissions"]["granted"].append("agent.delegate")
+        path.write_text(json.dumps(explore))
+        check = engine.validate_passports.check  # which its contract doesn't allow, so skip only its check
+        patch = mock.patch.object(engine.validate_passports, "check", lambda p: [] if Path(p) == path else check(p))
+        patch.start()
+        self.addCleanup(patch.stop)
+        run = e.open("loop", passport="barry")
+        child = e.delegate(run, "map", "explore", [])
+        self.assertEqual(child["budget"]["seconds"], 300, "Barry's limit, below explore's 600")
+        e.turn(child, "look", self.slow(100))
+        grandchild = e.delegate(child, "review", "code-review", [])
+        self.assertEqual(grandchild["budget"]["seconds"], 200, "what explore has left of Barry's 300")
+        with self.assertRaisesRegex(engine.Stopped, "over its budget of 200"):
+            e.turn(grandchild, "read", self.slow(250))
+        self.assertEqual(e.worked(e.load(run["runId"])), 350, "Barry's time counts both delegates' work")
+
 
 class Actors(Base):
     def paused(self):
@@ -619,6 +760,51 @@ class Actors(Base):
         e = engine.Engine(self.tmp / "runs", workers=self.workers, log=lambda *a: None, actor="usr_7f3a")
         run = e.approve(run["runId"])
         self.assertEqual(run["steps"]["gate"]["approval"]["by"], "usr_7f3a")
+
+    def test_a_run_on_another_thread_doesnt_stop_an_answer_here(self):
+        import os
+        import threading
+        run = self.paused()
+        inside, done, refused = threading.Event(), threading.Event(), []
+
+        def other_run():
+            with engine.marked("run_other"):
+                inside.set()
+                try:
+                    engine.outside_runs()
+                except engine.EngineError as e:
+                    refused.append(str(e))
+                done.wait(5)
+
+        t = threading.Thread(target=other_run)
+        t.start()
+        inside.wait(5)
+        try:
+            self.assertEqual(os.environ.get(engine.RUN_ENV), "run_other", "a process it starts is still marked")
+            self.assertEqual(self.engine.approve(run["runId"], by="ci")["status"], "working")
+        finally:
+            done.set()
+            t.join()
+        self.assertIn("inside run run_other", refused[0], "the thread inside the run is refused")
+        self.assertNotIn(engine.RUN_ENV, os.environ)
+
+    def test_an_amended_step_voids_its_approval_and_waits_again(self):
+        e = self.engine
+        run = e.execute(e.append(e.open("loop"), {"id": "push", "worker": "echo", "literal": True,
+                                                  "input": {"ref": "main"}, "actions": [{"action": "vcs.push"}]}))
+        first = run["pending"]["id"]
+        e.amend(run, "push", {"ref": "release"}, [{"action": "vcs.push"}])
+        run = e.approve(run["runId"], by="ci", item_id=first)
+        self.assertEqual(run["status"], "input_required", "the approval was of what the step did before")
+        self.assertNotEqual(run["pending"]["id"], first)
+        self.assertEqual(calls(self.log), [])
+        run = e.approve(run["runId"], by="ci", item_id=run["pending"]["id"])
+        self.assertEqual(run["steps"]["push"]["output"], {"ref": "release"})
+        with self.assertRaisesRegex(engine.EngineError, "no step 'push' waiting to run"):
+            e.amend(run, "push", {}, [{"action": "vcs.push"}])
+        with self.assertRaisesRegex(engine.EngineError, "isn't in"):
+            e.amend(e.append(run, {"id": "next", "worker": "echo", "input": {}}), "next", {},
+                    [{"action": "lineup.event.cancel"}])
 
 
 class Rollback(Base):

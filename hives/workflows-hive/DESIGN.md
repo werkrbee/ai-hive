@@ -168,7 +168,7 @@ Each run persists one record, keyed by its run ID:
 ```
 
 `next` is the step to run on resume. A step's `status` is `not_started`, `working`,
-`completed`, `failed` or `rolledBack`. Its `idempotencyKey` is the run ID and step ID, and
+`completed`, `failed`, `rolledBack` or, in an open run, `declined`. Its `idempotencyKey` is the run ID and step ID, and
 resuming after a crash doesn't change it; `attempt` counts deliberate retries, and a step
 run again after a rollback is attempt 2 onward, with the attempt appended to its key.
 `pending` is set only while the run waits on input, and it becomes one entry in
@@ -178,17 +178,17 @@ its gated `actions`, the mandates that gate them (`rules`) and the `values` of t
 they must present. The same pause is an item in the review queue, below, and it expires
 seven days after `createdAt`, at `expiresAt`. The answer is kept on the step as
 `approval`: `decision` (`approved` or `denied`), `by`, `at`, `via` (`cli`, `mcp` or
-`a2a`), the `id` it answered, and for a denial its `reason`. `by` is an actor ID, which
-should be opaque. A step that needs approval runs only once its `approval.decision` is
-`approved` and its `approval.id` is the approval ID the step would pause on now, so
-resuming a paused run never runs it, and an approval of anything else is void. A denied
-approval fails the run, with the denial as its error, and the step never runs. A step
-stopped by its budget fails the run, with the reason as its error; a step over its cost
-cap keeps the cost it reported. `cost` is the sum of the step costs, including those, and
-is reported with the result. `result` or `error` is filled when the run reaches a terminal
-status. `agent` is the passport the run is under, if any, as its name, version and digest;
-the run keeps it, and its `never` actions are prohibitions. `audit` is the `seq` and
-`hash` of the last audit log entry written for the run.
+`a2a`), the `id` it answered, for a denial its `reason`, and any `direction`, below. `by`
+is an actor ID, which should be opaque. A step that needs approval runs only once its
+`approval.decision` is `approved` and its `approval.id` is the approval ID the step would
+pause on now, so resuming a paused run never runs it, and an approval of anything else is
+void. A denied approval fails the run, with the denial as its error, and the step never
+runs. A step stopped by its budget fails the run, with the reason as its error; a step
+over its cost cap keeps the cost it reported. `cost` is the sum of the step costs,
+including those, and is reported with the result. `result` or `error` is filled when the
+run reaches a terminal status. `agent` is the passport the run is under, if any, as its
+name, version and digest; the run keeps it, and its `never` actions are prohibitions.
+`audit` is the `seq` and `hash` of the last audit log entry written for the run.
 
 A person rolls a completed or failed run back to an earlier completed step, with a
 reason. Nothing is deleted. `rollback` holds the rollback while it is under way: the
@@ -239,7 +239,12 @@ An agent loop doesn't know its steps in advance, so the engine also keeps an ope
 It starts with no steps and grows: each tool call the loop makes is appended as a step
 and decided, budgeted, checkpointed and resumed by the same rules as a planned step. The
 record carries `open: true` and its own `plan`, the steps appended so far, since no
-workflow file holds them. Steps run in the order they were appended.
+workflow file holds them. Steps run in the order they were appended. A server can name an
+open run when it opens it, so a task ID and its run ID are the same.
+
+A step a model chose can carry `"literal": true`. Its input and actions are then taken as
+they are, with no `${…}` references, so an argument that happens to look like one, such as
+a message that says `${inputs.goal}`, is sent as written and can't read the run's record.
 
 The loop's model turns are kept in the record beside the steps, under `turns`, keyed by
 turn ID:
@@ -291,8 +296,41 @@ it run. `budget` is the delegate's passport's budget cut to what the delegator h
 its budget less its cost, the budget each open delegate holds and what each ended one
 spent, counted down the tree. The delegator's record lists its delegates' runs under
 `delegations`. A delegate's run that spends past its `budget`'s `usd` or `tokens` fails
-with `budget.refused`. Its `seconds` is the lower of the two passports' limits, recorded
-but not yet enforced.
+with `budget.refused`.
+
+Its `seconds` is working time, not time on the clock. Each step and turn records the
+`seconds` it took, measured on a monotonic clock, and a run has worked the sum of those
+and of what each of its delegates has worked, counted down the tree. Waiting in
+`input_required` for a person, or between calls for its delegator, isn't work. A record
+written before steps and turns were timed counts each one from its timestamps. Because a
+delegate's work is its delegator's time too, `budget.seconds` is the lower of the
+delegate's passport's limit and what the delegator has left, so a delegate's delegate is
+held to the lowest limit down the chain, and a delegation with no time left fails its
+delegator's run. A step with its own `seconds` cap runs to whichever of that cap and the
+delegate's time left is lower. Any other step, and every turn, is checked when it returns:
+one that took the run past its `seconds` fails it with `budget.refused`, naming that step
+or turn. The A2A server's orchestrator counts a hosted run's working time on the same
+principle, from its steps' and turns' timestamps, without delegates.
+
+Two limits remain. Time isn't held in reserve the way `usd` and `tokens` are, so two
+delegates open at once can each be given all the time their delegator has left. Each is
+still held to its own `seconds`, and the delegator, if it is a delegate itself, is held to
+its own at its next step or turn. And the engine counts only time it recorded: a step or
+turn whose process died part way counts nothing and is run again, and an attempt a
+rollback replaced drops out. Both count less work than was done, never more.
+
+A person answering an open run's approval can steer it. The answer carries `direction`,
+text of up to 4,000 characters saying what to do next or instead, kept on the step's
+`approval` and in the queue item's answer; the audit entry keeps its digest, never the
+text. The run's loop gives the direction to its model with the call's result on the next
+turn. A denial with direction declines the step: it never runs, its status is
+`declined`, and the run goes back to `working` rather than failing, so the loop carries
+on. An open run finishes with declined steps, and a rollback passes over them, since
+they did nothing. Direction only narrows. It approves nothing: every step the model asks
+for next is decided by the policy, and a gated one pauses again. It is untrusted text to
+the model, like the run's other input. A planned run takes no model turn, so it refuses
+an answer with direction rather than drop it, as do an escalation, whose answer is its
+text already, and drift, which has no run.
 
 ## The review queue
 

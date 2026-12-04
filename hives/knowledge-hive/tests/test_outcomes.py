@@ -1,0 +1,185 @@
+"""Tests for cost per accepted outcome (scripts/outcomes.py) and the ledger and results
+fields that join spend to outcomes. Synthetic ledgers, results and queues only.
+
+Standard library only. Run from the repo root:
+  python3 -B -m unittest discover -s hives/knowledge-hive/tests
+"""
+import contextlib
+import importlib.util
+import io
+import json
+import shutil
+import tempfile
+import unittest
+from datetime import datetime, timezone
+from pathlib import Path
+
+HIVE = Path(__file__).resolve().parent.parent
+
+
+def load(name):
+    spec = importlib.util.spec_from_file_location(name, HIVE / "scripts" / f"{name}.py")
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
+outcomes = load("outcomes")
+knowledge = load("check_knowledge")
+START, END = datetime(2030, 3, 1, tzinfo=timezone.utc), datetime(2030, 4, 1, tzinfo=timezone.utc)
+
+
+def spent(usd=0.1, at="2030-03-05T10:00:00Z", passport="barry", capability="orchestration", basis="metered",
+          **join):
+    e = {"at": at, "basis": basis, "passport": passport, "capability": capability, **join}
+    if usd is not None:
+        e["usd"] = usd
+    else:
+        e["tokens"] = 100
+    return e
+
+
+def result(rid, outcome="passed", kind="run", evidence=(), **more):
+    return {"id": rid, "at": "2030-04-02T00:00:00Z", "kind": kind, "subject": "synthetic", "outcome": outcome,
+            "summary": "synthetic", "evidence": list(evidence) or [{"kind": "note", "text": "synthetic"}], **more}
+
+
+def evaluation(rid, met, of, usd=9.0):
+    return result(rid, kind="eval", eval={"passport": "patricia", "version": 1, "pins": "sha256:" + "1" * 64,
+                                          "suite": "cases.json", "baseline": None, "findings": [],
+                                          "runs": [{"met": met, "ran": of, "of": of, "missed": [], "usd": usd}]})
+
+
+def approval(run_id, status="answered", decision="approved"):
+    return {"id": f"sha256:{run_id}", "kind": "approval", "source": {"runId": run_id, "step": "s1"},
+            "createdAt": "2030-03-05T10:00:00Z", "status": status,
+            "answer": {"decision": decision, "by": "usr_0000001"} if status == "answered" else None}
+
+
+class Outcomes(unittest.TestCase):
+    def setUp(self):
+        self.tmp = Path(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, self.tmp, ignore_errors=True)
+
+    def run_report(self, ledger, results=(), items=None, start=START, end=END):
+        (self.tmp / "ledger.jsonl").write_text("".join((e if isinstance(e, str) else json.dumps(e)) + "\n"
+                                                       for e in ledger))
+        (self.tmp / "results.jsonl").write_text("".join(json.dumps(r) + "\n" for r in results))
+        queue = None
+        if items is not None:
+            queue = self.tmp / "queue"
+            queue.mkdir(exist_ok=True)
+            for n, i in enumerate(items):
+                (queue / f"{n}.json").write_text(json.dumps(i))
+        return outcomes.report([self.tmp / "ledger.jsonl"], [self.tmp / "results.jsonl"], queue, start, end)
+
+    @staticmethod
+    def row(out, agent):
+        return next(r for r in out["rows"] if r["agent"] == agent)
+
+    def test_an_evaluation_costs_its_tagged_calls_per_case_met(self):
+        out = self.run_report([spent(0.1, passport="patricia", capability="governance-review", evaluation="e1"),
+                               spent(0.1, passport="patricia", capability="governance-review", evaluation="e1")],
+                              [evaluation("e1", 3, 4)])
+        s = self.row(out, "patricia")["work"]["eval"]
+        self.assertEqual((s["units"], s["outcomes"], s["accepted"]), (1, 4, 3))
+        self.assertEqual(s["spend"]["usd"], 0.2, "the ledger's spend; the result's own $9 isn't added")
+        self.assertEqual(s["perAccepted"], round(0.2 / 3, 6))
+
+    def test_a_run_is_accepted_only_when_it_passed_and_no_approval_was_denied(self):
+        ledger = [spent(0.3, runId="run_a"), spent(0.2, runId="run_b"), spent(0.5, runId="run_c"),
+                  spent(0.4, runId="run_d")]
+        results = [result("r-a", evidence=[{"kind": "run", "runId": "run_a"}]),
+                   result("r-b", evidence=[{"kind": "run", "runId": "run_b"}])]
+        out = self.run_report(ledger, results, [approval("run_b", decision="denied"), approval("run_d", "open")])
+        s = self.row(out, "barry")["work"]["run"]
+        self.assertEqual((s["units"], s["outcomes"], s["accepted"], s["awaiting"]), (4, 2, 1, 2))
+        self.assertEqual(s["spend"]["usd"], 0.5, "spend on the two runs with an outcome")
+        self.assertEqual(s["awaitingSpend"]["usd"], 0.9, "awaiting is shown apart, never as waste")
+        self.assertEqual(s["perAccepted"], 0.5)
+        why = {w["id"]: w["why"] for w in out["work"]}
+        self.assertIn("denied or expired", why["run_b"])
+        self.assertIn("no result names it", why["run_c"])
+        self.assertIn("still open", why["run_d"])
+
+    def test_a_review_stood_or_was_overturned_by_its_result(self):
+        review = {"passport": "patricia", "capability": "governance-review"}
+        out = self.run_report([spent(0.01, taskId="t1", **review), spent(0.01, taskId="t2", **review),
+                               spent(0.01, taskId="t3", **review)],
+                              [result("c1", kind="check", evidence=[{"kind": "task", "taskId": "t1"}]),
+                               result("c2", "failed", kind="check", evidence=[{"kind": "task", "taskId": "t2"}])])
+        s = self.row(out, "patricia")["work"]["task"]
+        self.assertEqual((s["outcomes"], s["accepted"], s["awaiting"]), (2, 1, 1))
+        why = {w["id"]: w["why"] for w in out["work"]}
+        self.assertIn("the verdict stood", why["t1"])
+        self.assertIn("overturned", why["t2"])
+
+    def test_unattributed_and_unpriced_spend_is_shown_not_dropped(self):
+        out = self.run_report([spent(0.7), spent(None, runId="run_a"), "not json"],
+                              [result("r-a", evidence=[{"kind": "run", "runId": "run_a"}])])
+        barry = self.row(out, "barry")
+        self.assertEqual((barry["unattributed"]["usd"], out["unattributed"]["entries"]), (0.7, 1))
+        run = barry["work"]["run"]
+        self.assertEqual((run["spend"]["usd"], run["spend"]["unpriced"], run["perAccepted"]), (None, 1, None),
+                         "an unpriced entry is unknown, never free")
+        self.assertEqual(out["coverage"]["unreadLines"], 1)
+
+    def test_partly_unpriced_spend_gives_a_lower_bound_not_a_figure(self):
+        self.run_report([spent(0.5, runId="run_a"), spent(None, runId="run_a")],
+                        [result("r-a", evidence=[{"kind": "run", "runId": "run_a"}])])
+        with contextlib.redirect_stdout(io.StringIO()) as text:
+            outcomes.main(["--ledger", str(self.tmp / "ledger.jsonl"), "--results", str(self.tmp / "results.jsonl"),
+                           "--month", "2030-03", "--json"])
+        s = json.loads(text.getvalue())["totals"]["run"]
+        self.assertEqual((s["spend"]["usd"], s["spend"]["unpriced"], s["perAccepted"], s["perAcceptedAtLeast"]),
+                         (0.5, 1, 0.5, True))
+        with contextlib.redirect_stdout(io.StringIO()) as text:
+            outcomes.main(["--ledger", str(self.tmp / "ledger.jsonl"), "--results", str(self.tmp / "results.jsonl"),
+                           "--month", "2030-03"])
+        self.assertIn("at least $0.5000 per accepted run", text.getvalue())
+
+    def test_work_several_agents_spent_on_is_counted_once_in_the_totals(self):
+        out = self.run_report([spent(0.3, runId="run_a"), spent(0.2, runId="run_a", passport="helper")],
+                              [result("r-a", evidence=[{"kind": "run", "runId": "run_a"}])])
+        self.assertEqual([r["shared"] for r in out["rows"]], [1, 1])
+        self.assertEqual((out["totals"]["run"]["units"], out["totals"]["run"]["accepted"]), (1, 1))
+        self.assertEqual(out["totals"]["run"]["spend"]["usd"], 0.5)
+
+    def test_the_period_bounds_spend_and_a_correction_supersedes(self):
+        out = self.run_report([spent(0.3, runId="run_a"), spent(9.0, runId="run_a", at="2030-02-27T00:00:00Z")],
+                              [result("r-a", evidence=[{"kind": "run", "runId": "run_a"}]),
+                               result("r-a2", "failed", evidence=[{"kind": "run", "runId": "run_a"}],
+                                      supersedes="r-a")])
+        s = out["totals"]["run"]
+        self.assertEqual((s["spend"]["usd"], s["accepted"]), (0.3, 0), "only March's spend; the correction stands")
+
+    def test_reading_writes_nothing_and_the_text_says_what_it_didnt_read(self):
+        self.run_report([spent(0.1, runId="run_a")])
+        before = {p: p.read_bytes() for p in self.tmp.rglob("*") if p.is_file()}
+        with contextlib.redirect_stdout(io.StringIO()) as out:
+            outcomes.main(["--ledger", str(self.tmp / "ledger.jsonl"), "--results", str(self.tmp / "results.jsonl"),
+                           "--month", "2030-03"])
+        self.assertEqual({p: p.read_bytes() for p in self.tmp.rglob("*") if p.is_file()}, before)
+        text = out.getvalue()
+        self.assertIn("coverage  queue not given", text)
+        self.assertIn("1 awaiting an outcome, $0.1000", text)
+        with contextlib.redirect_stderr(io.StringIO()), self.assertRaises(SystemExit):
+            outcomes.main(["--ledger", str(self.tmp / "ledger.jsonl"), "--month", "March"])
+
+    def test_the_checker_reads_the_join_fields(self):
+        problems = []
+        knowledge_dir = self.tmp / "knowledge"
+        knowledge_dir.mkdir()
+        (knowledge_dir / "ledger.jsonl").write_text(json.dumps(spent(0.1, evaluation="e1")) + "\n"
+                                                    + json.dumps(spent(0.1, evaluation="")) + "\n")
+        knowledge.check_ledger(knowledge_dir / "ledger.jsonl", problems.append)
+        self.assertEqual(problems, ["ledger.jsonl:2: evaluation must be a non-empty string"])
+        problems = []
+        (knowledge_dir / "results.jsonl").write_text(
+            json.dumps(result("c1", kind="check", evidence=[{"kind": "task", "taskId": "t1"}])) + "\n")
+        knowledge.check_results(knowledge_dir / "results.jsonl", problems.append)
+        self.assertEqual(problems, [])
+
+
+if __name__ == "__main__":
+    unittest.main()

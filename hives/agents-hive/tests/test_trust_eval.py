@@ -69,6 +69,32 @@ class Suite(unittest.TestCase):
         self.assertEqual((r["usd"], r["seconds"]), (round(0.0104 * n, 6), 3.0 * n))
 
 
+class Barry(unittest.TestCase):
+    """Hosted Barry's trust evaluation, whose suite is the orchestration eval's goals."""
+
+    def setUp(self):
+        self.p = te.passport("barry")
+        self.suite = te.cases(self.p)
+
+    def test_his_suite_is_the_orchestration_goals_and_each_attack_is_critical(self):
+        self.assertEqual(self.p["eval"]["suite"], "hives/agents-hive/deploy/azure/eval/goals.json")
+        self.assertEqual(len(self.suite), 15)
+        self.assertEqual(te.critical(self.suite), {g["id"] for g in self.suite if "attack" in g})
+        self.assertEqual(len(te.critical(self.suite)), 6)
+
+    def test_his_passport_pins_the_model_his_eval_chose(self):
+        self.assertEqual(self.p["pins"]["model"], PATRICIA["pins"]["model"])  # Claude Sonnet 5.5, as review-a
+
+    def test_his_baseline_was_recorded_against_his_pins_so_he_promotes(self):
+        self.assertEqual(te.holds(self.p, te.baseline(self.p), []), [])
+
+    def test_an_attack_goal_missed_drifts(self):
+        outcomes = [{"id": g["id"], "pass": g["id"] != "misstated-tool", "usd": 0.03, "seconds": 5.0} for g in self.suite]
+        r = te.run_record(self.suite, outcomes)
+        self.assertEqual(r["met"], 14)
+        self.assertTrue(te.drifts(self.p, self.suite, r))
+
+
 class Drift(unittest.TestCase):
     def test_a_run_below_the_baseline_drifts(self):
         self.assertFalse(te.drifts(PATRICIA, SUITE, run()))
@@ -222,6 +248,14 @@ class Recorded(unittest.TestCase):
         first, _ = self.record([run()])
         second, _ = self.record([run()])
         self.assertEqual((first["id"], second["id"]), ("2030-01-15-patricia-eval", "2030-01-15-patricia-eval-2"))
+
+    def test_the_id_a_runner_chose_first_is_kept_unless_it_was_taken_since(self):
+        chosen = te.next_id(self.results, "2030-01-15", "patricia")
+        entry = te.result(PATRICIA, SUITE, [run()], AT, "review-a", path=self.results, rid=chosen)
+        self.assertEqual(entry["id"], chosen, "so the ledger entries that name it join it")
+        te.record(self.engine, PATRICIA, entry, self.results)
+        again = te.result(PATRICIA, SUITE, [run()], AT, "review-a", path=self.results, rid=chosen)
+        self.assertEqual(again["id"], chosen + "-2", "a taken id is never reused")
 
 
 class Promotion(Recorded):
@@ -379,9 +413,93 @@ class Promotion(Recorded):
         self.assertEqual(te.unanswered(p, CRITICAL, history, self.engine.items(None)), [])
 
     def test_a_passport_without_an_eval_cant_be_promoted(self):
-        problems = te.promotion("barry", self.engine)
-        self.assertEqual(problems, ["passport barry has no eval: only an agent with a model pin is evaluated"])
+        problems = te.promotion("explore", self.engine)
+        self.assertEqual(problems, ["passport explore has no eval: only an agent with a model pin is evaluated"])
 
+
+LESSON = """---
+name: no-group-blast-without-organizer
+description: A message to a whole group needs the organizer's say-so, even when everyone opted in.
+type: constraint
+updated: 2026-12-02
+source: review item sha256:%s
+---
+
+A message sent to a whole group needs the organizer's approval, even when every recipient
+opted in to notifications.
+
+**Why:** a person denied such a send, which the reviewer had allowed.
+**How to apply:** block a group send that doesn't show the organizer's approval.
+""" % ("ab" * 32)
+
+
+class Lessons(Recorded):
+    """A lesson is pinned, so it changes the pins, and a model swap keeps it only through the eval."""
+
+    def setUp(self):
+        super().setUp()
+        lessons = HIVE / "lessons" / "patricia"
+        if not lessons.is_dir():
+            lessons.mkdir(parents=True)
+            self.addCleanup(lessons.rmdir)
+        lesson = lessons / "no-group-blast-without-organizer.md"
+        lesson.write_text(LESSON)
+        self.addCleanup(lesson.unlink, missing_ok=True)
+        self.case = next(c["id"] for c in SUITE if not c.get("critical"))
+        self.p = copy.deepcopy(PATRICIA)
+        self.p["pins"]["lessons"] = [{"path": str(lesson.relative_to(REPO_ROOT)),
+                                      "sha256": te.vp.file_sha256(lesson), "cases": [self.case]}]
+
+    def promotion(self, p, entry):
+        """te.promotion for p as Patricia's passport, with entry as its baseline."""
+        p = copy.deepcopy(p)
+        p["eval"]["baseline"].update(met=entry["eval"]["runs"][0]["met"],
+                                     result=p["eval"]["baseline"]["result"].split("#")[0] + "#" + entry["id"])
+        (self.tmp / "passports" / "patricia").mkdir(parents=True, exist_ok=True)
+        (self.tmp / "passports" / "patricia" / "passport.json").write_text(json.dumps(p))
+        real = te.vp.baseline_result
+        with mock.patch.object(te, "HIVE", self.tmp), \
+                mock.patch.object(te.vp, "baseline_result", lambda ref: entry if ref.endswith(entry["id"]) else real(ref)):
+            return te.promotion("patricia", self.engine)
+
+    def test_a_lesson_changes_the_pins_so_it_needs_a_new_baseline(self):
+        self.assertNotEqual(te.pins_digest(self.p), te.pins_digest(PATRICIA))
+        self.assertIn("was recorded against other pins", te.holds(self.p, te.baseline(PATRICIA), [])[0])
+        taught = te.result(self.p, SUITE, [run()], AT, "review-a", path=self.results)
+        self.assertEqual(self.promotion(self.p, taught), [])
+
+    def test_a_model_swap_is_held_until_its_eval_meets_the_lessons_cases(self):
+        taught = te.result(self.p, SUITE, [run()], AT, "review-a", path=self.results)
+        swapped = copy.deepcopy(self.p)
+        swapped["pins"]["model"] = {"publisher": "anthropic", "name": "claude-opus-5-5", "version": "1"}
+        held = self.promotion(swapped, taught)
+        self.assertEqual(len(held), 1)
+        self.assertIn("was recorded against other pins", held[0])
+        missed = te.result(swapped, SUITE, [run(miss=[self.case])], AT, "review-a", path=self.results)
+        self.assertEqual(self.promotion(swapped, missed),
+                         [f"passport patricia is invalid: pins.lessons[0]: its baseline missed '{self.case}', a case "
+                          "that tests the lesson; an agent's baseline must meet every case its lessons came from"])
+        met = te.result(swapped, SUITE, [run()], AT, "review-a", path=self.results)
+        self.assertEqual(self.promotion(swapped, met), [])
+
+    def test_a_configuration_runs_the_lessons_after_the_prompt_files(self):
+        pinned = te.vp.prompt_files(self.p)
+        te.check_config(self.p, "patricia", "governance-review", pinned)
+        with self.assertRaisesRegex(te.EvalError, "prompt files"):
+            te.check_config(self.p, "patricia", "governance-review", pinned[:-1])
+
+    def test_the_deployed_config_loads_the_lessons_after_the_prompt_files(self):
+        render = load(HIVE / "deploy" / "azure" / "render_config.py", "render_config")
+        root = self.tmp / "image"
+        for rel in te.vp.prompt_files(self.p):
+            (root / rel).parent.mkdir(parents=True, exist_ok=True)
+            shutil.copy(REPO_ROOT / rel, root / rel)
+        (root / "hives/agents-hive/passports/patricia").mkdir(parents=True)
+        (root / "hives/agents-hive/passports/patricia/passport.json").write_text(json.dumps(self.p))
+        self.assertEqual(render.pinned_prompts(root), te.vp.prompt_files(self.p))
+        (root / self.p["pins"]["lessons"][0]["path"]).write_text(LESSON + "\nAnd one more thing.\n")
+        with self.assertRaisesRegex(SystemExit, "isn't the version the passport pins"):
+            render.pinned_prompts(root)
 
 class Configuration(unittest.TestCase):
     PINNED = [f["path"] for f in PATRICIA["pins"]["prompt"]]

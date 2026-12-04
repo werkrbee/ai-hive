@@ -167,6 +167,16 @@ class Format(Log):
             audit.append(self.log, {"kind": "drift.answered", "item": "sha256:" + "a" * 64,
                                     "decision": "approved", "by": "ci"})
 
+    def test_direction_is_a_digest_on_an_approvals_answer_only(self):
+        answered = {"kind": "approval.answered", "runId": "run_9", "step": "s1", "decision": "approved", "by": "ci",
+                    "via": "a2a"}
+        audit.append(self.log, dict(answered, direction="sha256:" + "a" * 64))
+        with self.assertRaisesRegex(audit.AuditError, "direction must be sha256:"):
+            audit.append(self.log, dict(answered, direction="send it to the parents"))
+        with self.assertRaisesRegex(audit.AuditError, "only an approval.answered carries direction"):
+            audit.append(self.log, {"kind": "escalation.answered", "runId": "run_9", "item": "sha256:" + "a" * 64,
+                                    "by": "ci", "via": "cli", "direction": "sha256:" + "a" * 64})
+
     def test_an_eval_names_its_result_and_a_finding_its_item(self):
         agent = {"passport": "patricia", "version": 4, "sha256": "a" * 64}
         with self.assertRaisesRegex(audit.AuditError, "missing 'result'"):

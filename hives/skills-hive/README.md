@@ -6,14 +6,14 @@
 
 > **Harness-agnostic by design.** Skills here are portable `SKILL.md` files with
 > no lock-in to any one agent — the same skill runs across Claude Code, Codex,
-> Gemini CLI, GitHub Copilot (and Scout), Cursor, Goose, OpenCode, Kiro,
+> Gemini CLI, GitHub Copilot, Cursor, Goose, OpenCode, Kiro,
 > Databricks Genie Code, and Snowflake Cortex Code.
 
 *Part of the **[ai-hive](https://github.com/werkrbee/ai-hive)** family — werkrbee's House of Hives (skills · rules · tools · agents · and more).*
 
 Personal agent skills for [werkrbee](https://github.com/werkrbee), packaged for **multiple AI coding harnesses** using the open [Agent Skills](https://agentskills.io) standard (`SKILL.md`).
 
-One repo. Install into Cursor, Claude Code, Codex, GitHub Copilot, Gemini CLI, Goose, Kiro, Scout, Databricks Genie Code, Snowflake Cortex Code, and more.
+One repo. Install into Cursor, Claude Code, Codex, GitHub Copilot, Gemini CLI, Goose, Kiro, Databricks Genie Code, Snowflake Cortex Code, and more.
 
 ## Skills
 
@@ -21,21 +21,27 @@ One repo. Install into Cursor, Claude Code, Codex, GitHub Copilot, Gemini CLI, G
 |-------|-------------|
 | [**barry**](skills/barry/) | The King Bee — chief of staff who decomposes goals, delegates to a fleet of agents, and synthesizes executive summaries |
 | [**patricia**](skills/patricia/) | The Queen Bee — governance guardian who reviews plans and actions against the charter and gates consequential operations |
+| [**discover-outcomes**](skills/discover-outcomes/) | Clarifies customer needs, compares interventions, and hands an outcome brief to planning |
 
 ## Harnesses
 
 <p align="center">
-  <img src="assets/skills-hive-fleet.svg" alt="skills-hive fleet — Barry orchestrating every harness" width="380">
+  <img src="assets/skills-hive-fleet.svg" alt="skills-hive fleet — Barry at the center of the ten pro-code harnesses, in rank order" width="380">
 </p>
 
 skills-hive installs into every major agent harness that reads the `SKILL.md`
-standard. Barry is the king; each cell is a harness he orchestrates:
+standard. Barry is the king; the art's cells are the ten pro-code harnesses in
+`harnesses.json`'s rank order, and the installers reach these:
 
 - **Frontier labs** — Claude Code (Anthropic), Codex (OpenAI), Gemini CLI (Google)
-- **Hyperscalers** — GitHub Copilot (Microsoft), with **Scout** as a Windows
-  sub-harness; Kiro (AWS)
+- **Hyperscalers** — GitHub Copilot (Microsoft), Kiro (AWS)
 - **Data & analytics** — Databricks Genie Code, Snowflake Cortex Code
-- **Open source & independent** — Cursor, Goose (Block), OpenCode
+- **Open source & independent** — Cursor, Devin Desktop (Cognition), Cline,
+  Goose, OpenCode
+
+Microsoft 365 Copilot is a separate harness from GitHub Copilot, with its own
+concerns: Home (chat and cowork), Autopilot and Code. It has no skills folder to
+install into; Autopilot takes a skill as an uploaded `SKILL.md` folder or ZIP.
 
 See [Harness paths](#harness-paths) for exact install locations per harness.
 
@@ -53,12 +59,16 @@ skills-hive/
 │               ├── cursor.md
 │               ├── codex.md
 │               ├── gemini-cli.md
+│               ├── devin-desktop.md
+│               ├── cline.md
 │               ├── goose.md
 │               ├── opencode.md
 │               ├── kiro.md
 │               ├── databricks-genie-code.md
 │               ├── snowflake-cortex-code.md
-│               └── github-copilot.md   # includes the Scout sub-harness
+│               ├── github-copilot.md
+│               ├── m365-copilot.md     # watch list: Autopilot, by upload
+│               └── copilot-studio.md   # low-code: Patricia's hosted review over MCP
 ├── adapters/                     # WHERE skills run — harness taxonomy & overrides
 │   ├── README.md
 │   ├── claude-code/
@@ -67,14 +77,15 @@ skills-hive/
 │   ├── gemini-cli/
 │   ├── goose/
 │   ├── opencode/                 # open-source peer harness
+│   ├── devin-desktop/            # Cognition (formerly Windsurf)
 │   ├── kiro/                     # AWS (spec-driven; replaced Amazon Q)
-│   ├── databricks-genie-code/    # data / analytics
-│   ├── snowflake-cortex-code/    # data / analytics
+│   ├── cline/                    # open-source VS Code agent
+│   ├── databricks-genie-code/    # data workspace
+│   ├── snowflake-cortex-code/    # data workspace
 │   └── github-copilot/
-│       └── scout/                # sub-harness (child of GitHub Copilot)
 ├── scripts/
 │   ├── install.sh                # macOS/Linux: copy skills into harness dirs
-│   └── install.ps1               # Windows/Scout: junctions + m-settings.json
+│   └── install.ps1               # Windows: junctions
 ├── LICENSE
 └── README.md
 ```
@@ -91,9 +102,6 @@ The repo separates two axes so the "king orchestrator" idea scales cleanly:
   for any behavior override tied to a specific harness:
   `adapters/<harness>/`, with a **sub-harness** nested one level deeper as
   `adapters/<harness>/<sub-harness>/`.
-- **Microsoft example:** Scout runs on the GitHub Copilot harness, so it sits at
-  `adapters/github-copilot/scout/` — a child of its parent — and Barry's notes for
-  it are a section inside `references/harnesses/github-copilot.md`.
 
 Why not nest harness folders inside `skills/barry/`? Because installing Barry
 copies that whole folder into each harness's skills dir — nested harness
@@ -110,11 +118,11 @@ Requires [Node.js](https://nodejs.org/). Installs straight from this hive's fold
 # All skills → Cursor (global)
 npx skills add https://github.com/werkrbee/ai-hive/tree/main/hives/skills-hive --global -a cursor -y
 
-# Barry only → multiple harnesses
+# Barry + outcome discovery → multiple harnesses
 npx skills add https://github.com/werkrbee/ai-hive/tree/main/hives/skills-hive --global \
   -a cursor -a claude-code -a codex -a github-copilot -a goose -a gemini-cli \
   -a opencode -a kiro \
-  --skill barry -y
+  --skill barry --skill discover-outcomes -y
 
 # List the skills without installing
 npx skills add https://github.com/werkrbee/ai-hive/tree/main/hives/skills-hive --list
@@ -131,34 +139,40 @@ git clone https://github.com/werkrbee/ai-hive.git
 cd ai-hive/hives/skills-hive
 chmod +x scripts/install.sh
 
-# Barry → global Cursor skills dir
+# Barry + its discovery dependency → global Cursor skills dir
 ./scripts/install.sh --global --harness cursor --skill barry
 
 # All skills → Cursor + Claude Code (global)
 ./scripts/install.sh --global --all --harness cursor --harness claude-code
 ```
 
-The script is written for macOS's default Bash 3.2 (no associative arrays).
+The script installs Barry by default and includes `discover-outcomes` whenever
+Barry is selected. It is written for macOS's default Bash 3.2 (no associative arrays).
+It reads the House's harness registry (`harnesses.json`) with `python3`, which ships
+with git on macOS and with most Linux distributions.
 
-### Option 3 — install script (Windows / Scout)
+### Option 3 — install script (Windows)
 
 Windows harnesses use directory **junctions** instead of copies/symlinks — they
-match how Scout and Copilot already link skills and need no Admin or Developer
-Mode. For Scout, the script also enables `loadCopilotCliSkills` in
-`m-settings.json`.
+match how Copilot already links skills and need no Admin or Developer Mode.
 
 ```powershell
 .\scripts\install.ps1                 # link into every installed Windows harness
 .\scripts\install.ps1 -DryRun         # preview only
-.\scripts\install.ps1 -Only scout     # just Scout
+.\scripts\install.ps1 -Only cursor    # just Cursor
 .\scripts\install.ps1 -Force          # replace an existing target
 ```
 
 ### Option 4 — manual copy
 
 ```bash
+mkdir -p ~/.cursor/skills
 cp -R skills/barry ~/.cursor/skills/barry
+cp -R skills/discover-outcomes ~/.cursor/skills/discover-outcomes
 ```
+
+Barry uses `discover-outcomes` for ambiguous product requests. Keep both skill
+directories together when copying them or selecting skills with the skills CLI.
 
 ## Harness paths
 
@@ -166,19 +180,19 @@ cp -R skills/barry ~/.cursor/skills/barry
 |---------|-------------|--------------|
 | Cursor | `~/.cursor/skills/` | `.cursor/skills/` or `.agents/skills/` |
 | Claude Code | `~/.claude/skills/` | `.claude/skills/` |
-| OpenAI Codex | `~/.codex/skills/` | `.agents/skills/` |
+| OpenAI Codex | `~/.agents/skills/` | `.agents/skills/` |
 | GitHub Copilot | `~/.copilot/skills/` | `.agents/skills/` |
-| Gemini CLI | `~/.gemini/skills/` | `.agents/skills/` |
-| Goose | `~/.config/goose/skills/` | `.goose/skills/` |
-| OpenCode | `~/.config/opencode/skills/` | `.agents/skills/` |
-| Kiro (AWS) | `~/.kiro/skills/` † | `.kiro/skills/` or `.agents/skills/` † |
-| Scout (Windows) | `%USERPROFILE%\.scout\skills\` | — |
+| Gemini CLI and Antigravity | `~/.gemini/skills/` | `.agents/skills/` |
+| Devin Desktop | `~/.config/devin/skills/` | `.devin/skills/` |
+| Cline | `~/.cline/skills/` | `.cline/skills/` |
+| Goose | `~/.agents/skills/` | `.agents/skills/` |
+| OpenCode | `~/.config/opencode/skills/` | `.opencode/skills/` |
+| Kiro (AWS) | `~/.kiro/skills/` | `.kiro/skills/` |
 | Databricks Genie Code | workspace-based ‡ | `.agents/skills/` ‡ |
 | Snowflake Cortex Code | workspace-based ‡ | `.agents/skills/` ‡ |
 
 Many harnesses also read `~/.agents/skills/` as a shared fallback.
 
-† Kiro paths are best-effort — confirm against current AWS Kiro docs.
 ‡ Databricks Genie Code and Snowflake Cortex Code are **data / analytics**
 harnesses; skills are provisioned in the platform workspace (publish-based, like
 Foundry) rather than a local home directory. Confirm the exact mechanism in
@@ -191,12 +205,16 @@ cloud) that reads file-based skills from `~/.copilot/skills` and `.github/skills
 Microsoft's other AI surfaces are different products with different extension
 models, so they're intentionally not in the install scripts:
 
-- **Microsoft Foundry agents** and **Copilot Studio** (GitHub Copilot harness)
-  can run these same portable `SKILL.md` files, but they load them from a
-  project/deployment `skills/` folder at session start — you *publish* skills to
-  them rather than linking into a home directory.
-- **Microsoft 365 Copilot** extends via declarative agents / Graph connectors,
-  not file-based skills, so it's out of scope here.
+- **Microsoft Foundry agents** can run these same portable `SKILL.md` files, but
+  they load them from a project/deployment `skills/` folder at session start — you
+  *publish* skills to them rather than linking into a home directory.
+- **Copilot Studio** is a low-code harness where people build agents of their own.
+  It reaches the House through Patricia's hosted review, connected as an MCP
+  server ([`copilot-studio.md`](skills/barry/references/harnesses/copilot-studio.md));
+  agents on its Microsoft Copilot harness can also take an uploaded skill package.
+- **Microsoft 365 Copilot** is its own harness, with Home, Autopilot and Code;
+  Autopilot takes a skill as an uploaded `SKILL.md` folder or ZIP
+  ([`m365-copilot.md`](skills/barry/references/harnesses/m365-copilot.md)).
 
 ## Using Barry
 
@@ -222,7 +240,9 @@ supplies its own equivalents (see [`skills/barry/references/fleet.md`](skills/ba
 While editing this repo, symlink for live reload:
 
 ```bash
+mkdir -p ~/.cursor/skills
 ln -sf "$(pwd)/skills/barry" ~/.cursor/skills/barry
+ln -sf "$(pwd)/skills/discover-outcomes" ~/.cursor/skills/discover-outcomes
 ```
 
 Or re-run install after changes.

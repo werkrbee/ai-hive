@@ -14,7 +14,8 @@ trap 'rm -rf "$work"' EXIT
 fail=0
 
 # The stub. Tenant state lives in $STUB: apps ("name appId owner"), sps ("appId spId"),
-# roles ("appId roleId"), grants ("clientSp apiSp roleId"). Mutations are appended to
+# roles ("appId roleId [value]", a role with no value being any one asked for), scopes
+# ("appId scopeId value", the API's delegated scopes), grants ("clientSp apiSp roleId"). Mutations are appended to
 # $STUB/changes. STUB_FAIL, when set, is a pattern; a call whose arguments match it fails.
 mkdir -p "$work/bin"
 cat > "$work/bin/az" <<'STUB'
@@ -23,7 +24,7 @@ args="$*"
 if [ -n "${STUB_FAIL:-}" ] && printf '%s' "$args" | grep -q -- "$STUB_FAIL"; then
   echo "stub: failing: $args" >&2; exit 1
 fi
-touch "$STUB/apps" "$STUB/sps" "$STUB/roles" "$STUB/grants" "$STUB/changes"
+touch "$STUB/apps" "$STUB/sps" "$STUB/roles" "$STUB/scopes" "$STUB/grants" "$STUB/changes"
 quoted() { printf '%s' "$args" | sed -n "s/.*$1 '\([^']*\)'.*/\1/p"; }
 case "$args" in
   "ad signed-in-user show"*) echo me ;;
@@ -32,9 +33,18 @@ case "$args" in
     id=$(printf '%s' "$args" | sed -n 's/.*--id \([^ ]*\).*/\1/p')
     awk -v i="$id" '$2==i && $3=="me"{c++} END{print c+0}' "$STUB/apps" ;;
   "ad sp list"*) awk -v a="$(quoted 'appId eq')" '$1==a{print $2}' "$STUB/sps" ;;
+  "ad app show"*oauth2PermissionScopes*)
+    id=$(printf '%s' "$args" | sed -n 's/.*--id \([^ ]*\).*/\1/p')
+    case "$args" in
+      *"-o json"*) python3 -c 'import json, sys
+print(json.dumps([{"id": i, "value": v} for a, i, v in (l.split() for l in open(sys.argv[1])) if a == sys.argv[2]]))' \
+        "$STUB/scopes" "$id" ;;
+      *) awk -v i="$id" '$1==i{print $3}' "$STUB/scopes" ;;
+    esac ;;
   "ad app show"*)
     id=$(printf '%s' "$args" | sed -n 's/.*--id \([^ ]*\).*/\1/p')
-    awk -v i="$id" '$1==i{print $2}' "$STUB/roles" ;;
+    v=$(printf '%s' "$args" | sed -n "s/.*value=='\([^']*\)'.*/\1/p")
+    awk -v i="$id" -v v="$v" '$1==i && (NF<3 || $3==v){print $2; exit}' "$STUB/roles" ;;
   "rest --method GET"*)
     sp=$(printf '%s' "$args" | sed -n 's#.*servicePrincipals/\([^/]*\)/appRoleAssignments.*#\1#p')
     api=$(printf '%s' "$args" | sed -n "s/.*resourceId=='\([^']*\)'.*/\1/p")
@@ -44,7 +54,11 @@ case "$args" in
     name=$(printf '%s' "$args" | sed -n 's/.*--display-name \([^ ]*\).*/\1/p')
     id="app-$name"
     echo "$name $id -" >> "$STUB/apps"
-    case "$args" in *--app-roles*) echo "$id role-1" >> "$STUB/roles" ;; esac
+    case "$args" in *--app-roles*)
+      file=$(printf '%s' "$args" | sed -n 's/.*--app-roles @\([^ ]*\).*/\1/p')
+      python3 -c 'import json, sys; [print(sys.argv[2], "role-" + r["value"], r["value"]) for r in json.load(open(sys.argv[1]))]' \
+        "$file" "$id" >> "$STUB/roles" ;;
+    esac
     echo "create $name" >> "$STUB/changes"; echo "$id" ;;
   "ad app owner add"*)  # like Graph: the creator isn't an owner until this runs
     id=$(printf '%s' "$args" | sed -n 's/.*--id \([^ ]*\).*/\1/p')
@@ -89,6 +103,10 @@ check "create: you own each app it creates" \
   eval '[ "$(grep -c "^ad app owner add" "$STUB/changes")" -eq 3 ]'
 check "create: v2 tokens are set through Graph" \
   grep -q "rest --method PATCH.*requestedAccessTokenVersion.: 2" "$STUB/changes"
+check "create: plan exposes Patricia's delegated scope" \
+  has "expose the Review.RequestAsUser delegated scope (admin consent)"
+check "create: the scope is added, for admin consent" \
+  grep -q 'rest --method PATCH.*oauth2PermissionScopes.: \[{.id.: .[0-9a-f-]*., .value.: .Review.RequestAsUser., .type.: .Admin.' "$STUB/changes"
 : > "$STUB/changes"
 out=$(printf 'no\n' | PATH="$work/bin:$PATH" /bin/bash "$entra" lineup singularity 2>&1)
 check "create: a re-run reuses all three apps and changes nothing" eval \
@@ -115,13 +133,69 @@ check "reuse: plan knows lineup already has the role" \
   has "lineup-patricia-client: reuse c-1; already has Review.Request"
 check "reuse: plan grants singularity the role" \
   has "singularity-patricia-client: reuse c-2; grant Review.Request"
+check "reuse: plan exposes the scope it lacks" has "expose the Review.RequestAsUser delegated scope"
 check "reuse: nothing changed on no" unchanged
+
+# An API that already exposes the scope keeps it, with its id, and the plan doesn't offer it.
+echo "patricia-a2a-api api-1 me" | seed scoped apps
+echo "api-1 sp-api" | seed scoped sps
+echo "api-1 role-1 Review.Request" | seed scoped roles
+echo "api-1 scope-1 Review.RequestAsUser" | seed scoped scopes
+run scoped yes lineup
+check "scoped: plan doesn't offer the scope again" eval '! has "delegated scope"'
+check "scoped: yes keeps the scope and its id, adding none" eval \
+  '[ "$code" -eq 0 ] && grep -q "oauth2PermissionScopes.: \[{.id.: .scope-1., .value.: .Review.RequestAsUser.}\]" "$STUB/changes"'
 
 # Saying yes to that plan does what it said: one grant, and no new apps.
 run reuse-yes yes
 check "reuse: yes grants only the missing role and creates no app" eval \
   '[ "$code" -eq 0 ] && [ "$(grep -c "rest --method POST" "$STUB/changes")" -eq 1 ] \
    && grep -q "sp-2" "$STUB/changes" && ! grep -q "^create \|^sp create" "$STUB/changes"'
+
+# Barry: his own API app with both of his roles, and his callers' clients granted both.
+run barry yes --agent barry verify
+check "barry: plan creates his API app with both roles" \
+  has "barry-a2a-api: create, with the Orchestration.Request, Orchestration.Approve app roles"
+check "barry: he exposes no delegated scope" eval \
+  '! has "delegated scope" && grep -q "oauth2PermissionScopes.: \[\]" "$STUB/changes"'
+check "barry: his caller's client is named for him and granted both" \
+  has "verify-barry-client: create; grant Orchestration.Request, Orchestration.Approve"
+check "barry: yes grants each role and prints his parameters" eval \
+  '[ "$code" -eq 0 ] && [ "$(grep -c "rest --method POST" "$STUB/changes")" -eq 2 ] \
+   && has "in param barry: apiAppId: .app-barry-a2a-api., and these clients: \[.app-verify-barry-client.\]"'
+
+# No callers: only the API app, as for the verify server, and no client app.
+run verify-api yes --agent verify
+check "no callers: plan creates only the API app" eval \
+  'has "barry-verify-mcp-api: create, with the Verify.Call app role" && ! has "-client"'
+check "no callers: yes creates the API app and its service principal, and grants nothing" eval \
+  '[ "$code" -eq 0 ] && [ "$(grep -c "^create " "$STUB/changes")" -eq 1 ] \
+   && grep -q "^create barry-verify-mcp-api" "$STUB/changes" && grep -q "sp create" "$STUB/changes" \
+   && ! grep -q "rest --method POST" "$STUB/changes" \
+   && has "in param barry: verifyApiAppId: .app-barry-verify-mcp-api."'
+
+# --identity grants an existing API's roles to a managed identity, once.
+for c in identity identity-again; do
+  echo "patricia-a2a-api api-1 me" | seed $c apps
+  echo "api-1 sp-api" | seed $c sps
+  echo "api-1 role-1 Review.Request" | seed $c roles
+done
+echo "mi-1 sp-api role-1" | seed identity-again grants
+run identity yes --agent patricia --identity mi-1
+check "identity: plan grants the managed identity Patricia's role" \
+  has "managed identity mi-1: grant Review.Request"
+check "identity: yes assigns it, to that principal" eval \
+  '[ "$code" -eq 0 ] && grep -q "rest --method POST.*principalId.: .mi-1" "$STUB/changes"'
+run identity-again yes --agent patricia --identity mi-1
+check "identity: one already granted isn't granted again" eval \
+  'has "managed identity mi-1: already has Review.Request" && ! grep -q "rest --method POST" "$STUB/changes"'
+run identity-noapi yes --agent verify --identity mi-1
+check "identity: an API that doesn't exist yet is refused before the prompt" eval \
+  '[ "$code" -ne 0 ] && has "barry-verify-mcp-api doesn.t exist yet" && ! has "Plan:" && unchanged'
+run usage yes --agent verify --identity mi-1 lineup
+check "identity with callers: usage" eval '[ "$code" -eq 2 ] && unchanged'
+run unknown yes --agent nobody lineup
+check "unknown agent: usage" eval '[ "$code" -eq 2 ] && unchanged'
 
 # A caller named twice is refused before anything else.
 run twice yes lineup lineup

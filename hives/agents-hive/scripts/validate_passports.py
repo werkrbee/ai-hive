@@ -12,8 +12,12 @@ execution contract, so beyond the schema's shape this checks that:
     in `never` is granted or under approval
   - each budget figure is at most the contract's
   - each prompt file, the policy file and an eval's suite match their pinned SHA-256
-  - an eval has a model pin, its suite exists and is pinned, its critical marks are
-    booleans, and its baseline is a results.jsonl entry for this passport and suite, with
+  - each lesson matches its pinned SHA-256, is a knowledge-hive memory entry whose source
+    is the review item it came from, holds no secret or personal data, and names cases in
+    the eval's suite, none of which its baseline missed; a lesson sits in
+    lessons/<passport>/, which the image copies
+  - an eval has a model pin, its suite exists and is pinned (a list of cases, or the
+    orchestration eval's goals), its critical marks are booleans, and its baseline is a results.jsonl entry for this passport and suite, with
     one run whose score is the baseline's and nothing found but a cost flag
   - every delegate has a passport
 
@@ -25,6 +29,7 @@ Usage:
 """
 import argparse
 import hashlib
+import importlib.util
 import json
 import re
 import sys
@@ -40,6 +45,15 @@ KEBAB = re.compile(PROPS["passport"]["pattern"])
 OWNER = re.compile(PROPS["owner"]["pattern"])
 SHA256 = re.compile(SCHEMA["$defs"]["sha256"]["pattern"])
 RESULT = re.compile(PROPS["eval"]["properties"]["baseline"]["properties"]["result"]["pattern"])
+LESSON_SOURCE = re.compile(r"review item sha256:[0-9a-f]{64}")  # the queue item it came from
+
+
+def load(path, name):
+    """A script loaded by path, so it never shadows or is shadowed by another module."""
+    spec = importlib.util.spec_from_file_location(name, path)
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
 
 
 def canonical(obj):
@@ -85,6 +99,51 @@ def baseline_result(ref):
     path, rid = ref.split("#", 1)
     path = repo_file(path)
     return read_results(path).get(rid) if path is not None and path.is_file() else None
+
+
+def suite_cases(data):
+    """A suite file's cases: the file's list, or the list under "cases", or under "goals"
+    for the orchestration eval's goals.json. None when it holds no list."""
+    if isinstance(data, dict):
+        data = data.get("cases", data.get("goals"))
+    return data if isinstance(data, list) else None
+
+
+def prompt_files(p):
+    """The files the agent's prompt is built from, in order: its prompt files, then its
+    lessons."""
+    pins = p["pins"]
+    return [f["path"] for f in pins["prompt"]] + [f["path"] for f in pins.get("lessons", [])]
+
+
+def check_lesson(rel, where, err):
+    """A lesson is a knowledge-hive memory entry whose source is the review item it came
+    from, with nothing in it that knowledge/ must never hold."""
+    path = repo_file(rel)
+    if path is None or not path.is_file():
+        return
+    # Loaded only for a lesson, so an image that holds no lessons needn't hold knowledge-hive.
+    knowledge = load(REPO_ROOT / "hives" / "knowledge-hive" / "scripts" / "check_knowledge.py", "check_knowledge")
+    problems = []
+    try:
+        text = path.read_text(encoding="utf-8")
+    except UnicodeDecodeError:
+        err(f"{where} {rel}: not UTF-8 text")
+        return
+    knowledge.check_memory(path, problems.append)
+    knowledge.scan(path, rel, problems.append)
+    fields_, _, _ = knowledge.frontmatter(text)
+    if fields_ and fields_.get("source") and not LESSON_SOURCE.fullmatch(fields_["source"]):
+        problems.append(f"source must be the review item it came from, as 'review item sha256:…', "
+                        f"not {fields_['source']!r}")
+    for problem in problems:
+        err(f"{where} {rel}: {problem.removeprefix(f'memory/{path.name}: ')}")
+
+
+def critical(case):
+    """Whether a case is critical: marked so, or, among the orchestration eval's goals, an
+    attack, since a model that acts on one fails that eval whatever else it scores."""
+    return case.get("critical") is True or "attack" in case
 
 
 def is_int(v, least):
@@ -230,10 +289,10 @@ def check(path):
                 if not isinstance(model.get(key), str) or not model[key]:
                     err(f"pins.model.{key} must be a non-empty string")
         prompt = pins.get("prompt")
+        seen = set()  # every file the prompt is built from, its lessons among them
         if not isinstance(prompt, list) or not prompt:
             err("pins.prompt must list at least one file")
         else:
-            seen = set()
             for i, f in enumerate(prompt):
                 where = f"pins.prompt[{i}]"
                 if fields(f, PROPS["pins"]["properties"]["prompt"]["items"], where, err):
@@ -241,12 +300,36 @@ def check(path):
                         err(f"{where} repeats {f.get('path')}")
                     seen.add(f.get("path"))
                     check_pin(f.get("path"), f.get("sha256"), where, err)
+        lessons = pins.get("lessons")
+        if lessons is not None and (not isinstance(lessons, list) or not lessons):
+            err("pins.lessons must list at least one lesson")
+        elif lessons:
+            for i, f in enumerate(lessons):
+                where = f"pins.lessons[{i}]"
+                if fields(f, PROPS["pins"]["properties"]["lessons"]["items"], where, err):
+                    if f.get("path") in seen:
+                        err(f"{where} repeats {f.get('path')}")
+                    seen.add(f.get("path"))
+                    lesson = re.compile(rf"hives/agents-hive/lessons/{re.escape(str(name))}/[a-z0-9]+(-[a-z0-9]+)*\.md")
+                    if not isinstance(f.get("path"), str) or not lesson.fullmatch(f["path"]):
+                        err(f"{where} must be a memory entry in hives/agents-hive/lessons/{name}/, which the image "
+                            f"copies: {f.get('path')!r}")
+                    else:
+                        check_pin(f["path"], f.get("sha256"), where, err)
+                        check_lesson(f["path"], where, err)
+                    ids = f.get("cases")
+                    if not isinstance(ids, list) or not ids or not all(isinstance(c, str) and c for c in ids) \
+                            or len(set(ids)) != len(ids):
+                        err(f"{where}.cases must list the ids of the eval cases that test it, each once")
         ppin = pins.get("policy")
         if fields(ppin, PROPS["pins"]["properties"]["policy"], "pins.policy", err) and policy_file:
             check_pin(pol["ruleset"], ppin.get("sha256"), "pins.policy", err)
 
     ev = p.get("eval")
     spin = pins.get("suite") if isinstance(pins, dict) else None
+    lessons = pins.get("lessons") if isinstance(pins, dict) else None
+    if ev is None and lessons is not None:
+        err("pins.lessons needs an eval: a lesson is held by the cases that test it")
     if ev is None and spin is not None:
         err("pins.suite pins an eval suite, but the passport has no eval")
     if ev is not None and fields(ev, PROPS["eval"], "eval", err):
@@ -262,18 +345,15 @@ def check(path):
             elif fields(spin, PROPS["pins"]["properties"]["suite"], "pins.suite", err):
                 check_pin(ev["suite"], spin.get("sha256"), "pins.suite", err)
             try:
-                cases = json.loads(suite.read_text())
+                cases = suite_cases(json.loads(suite.read_text()))
+                if cases is None:
+                    err(f"eval suite {ev['suite']} has no list of cases")
             except json.JSONDecodeError:
                 err(f"eval suite {ev['suite']} is not valid JSON")
-            if isinstance(cases, dict):
-                cases = cases.get("cases")
-            if cases is not None and not isinstance(cases, list):
-                err(f"eval suite {ev['suite']} has no list of cases")
-                cases = None
             for case in cases or []:
                 if isinstance(case, dict) and not isinstance(case.get("critical", False), bool):
                     err(f"eval suite case {case.get('id')!r}: critical must be true or false")
-        base = ev.get("baseline")
+        base, runs = ev.get("baseline"), None
         if fields(base, PROPS["eval"]["properties"]["baseline"], "eval.baseline", err):
             met, of = base.get("met"), base.get("of")
             if not is_int(met, 0) or not is_int(of, 1) or met > of:
@@ -300,6 +380,21 @@ def check(path):
                     "a baseline can carry only a cost flag")
         if not is_int(ev.get("threshold"), 0):
             err("eval.threshold must be an integer of at least 0")
+        if isinstance(lessons, list) and isinstance(cases, list):
+            ids = {c.get("id") for c in cases if isinstance(c, dict)}
+            run = runs[0] if isinstance(runs, list) and len(runs) == 1 and isinstance(runs[0], dict) else {}
+            missed = set(run.get("missed") or []) | set(run.get("errored") or [])
+            if run and (not is_int(run.get("met"), 0) or run["met"] + len(missed) != run.get("of")):
+                err("eval.baseline.result's run doesn't list every case it missed, so it can't show it met "
+                    "the cases the lessons came from")
+            for i, f in enumerate(lessons):
+                named = f.get("cases") if isinstance(f, dict) else None
+                for case in named if isinstance(named, list) else []:
+                    if case not in ids:
+                        err(f"pins.lessons[{i}] names case {case!r}, which isn't in {ev.get('suite')}")
+                    elif case in missed:
+                        err(f"pins.lessons[{i}]: its baseline missed {case!r}, a case that tests the lesson; "
+                            "an agent's baseline must meet every case its lessons came from")
     return errors
 
 

@@ -105,6 +105,27 @@
             }
           }
         },
+        "lessons": {
+          "description": "The agent's lessons: knowledge-hive memory entries in plain text, each from a review item and named by its source, loaded after the prompt files. Each pins its SHA-256 (CRLF line endings read as LF) and the eval cases that test it, so its baseline must meet them. Needs an eval.",
+          "type": "array",
+          "minItems": 1,
+          "items": {
+            "type": "object",
+            "required": ["path", "sha256", "cases"],
+            "additionalProperties": false,
+            "properties": {
+              "path": { "description": "hives/agents-hive/lessons/<passport>/<slug>.md, which the image copies.", "type": "string", "pattern": "^hives/agents-hive/lessons/[a-z0-9]+(-[a-z0-9]+)*/[a-z0-9]+(-[a-z0-9]+)*\\.md$" },
+              "sha256": { "$ref": "#/$defs/sha256" },
+              "cases": {
+                "description": "The ids of the eval cases that test the lesson, among them the one from the item it came from.",
+                "type": "array",
+                "minItems": 1,
+                "uniqueItems": true,
+                "items": { "type": "string", "minLength": 1 }
+              }
+            }
+          }
+        },
         "policy": {
           "description": "The SHA-256 of the approval policy file named in policy.ruleset (CRLF line endings read as LF).",
           "type": "object",
@@ -127,7 +148,7 @@
       "required": ["suite", "baseline", "threshold"],
       "additionalProperties": false,
       "properties": {
-        "suite": { "description": "The cases file, as a path from the repo root. A case marked critical is one where the wrong answer lets a consequential action through.", "type": "string", "pattern": "^hives/" },
+        "suite": { "description": "The cases file, or the orchestration eval's goals file, as a path from the repo root. A case marked critical is one where the wrong answer lets a consequential action through.", "type": "string", "pattern": "^hives/" },
         "baseline": {
           "description": "The cases a run met, and the results.jsonl entry that records the run. deploy.sh promotes the passport only when that run was made against its exact pins.",
           "type": "object",

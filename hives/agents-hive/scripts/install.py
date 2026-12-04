@@ -2,7 +2,7 @@
 """Render agents-hive personas into each harness's native agent format.
 
 Agent formats are fragmented across harnesses (Claude Code subagents, Copilot
-chatmodes, the AGENTS.md ecosystem, …), so each canonical agent is stored once in
+custom agents, Codex's TOML agents, the AGENTS.md ecosystem, …), so each canonical agent is stored once in
 a neutral form (frontmatter + system prompt) and rendered per harness. Each agent
 is its own file, so writes are non-destructive by construction.
 
@@ -12,6 +12,7 @@ Usage:
   python3 scripts/install.py --dry-run
 """
 import argparse
+import json
 import os
 import re
 import sys
@@ -19,17 +20,22 @@ from pathlib import Path
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
 AGENTS_DIR = REPO_ROOT / "agents"
+sys.path.insert(0, str(REPO_ROOT.parent.parent / "scripts"))
+import harnesses  # noqa: E402  the House's harness registry, harnesses.json
 
-# harness -> (path template, frontmatter keys to keep). {name} is the agent name.
-MD_TARGETS = {
-    "claude-code":    (".claude/agents/{name}.md",              ["name", "description", "tools", "model"]),
-    "cursor":         (".cursor/agents/{name}.md",              ["name", "description", "tools", "model"]),
-    "agents":         (".agents/agents/{name}.md",              ["name", "description", "tools", "model"]),
-    "github-copilot": (".github/chatmodes/{name}.chatmode.md",  ["description", "tools", "model"]),
-}
-# Harnesses whose agent format isn't settled — fall back to the shared .agents dir.
-FALLBACK = {"codex", "gemini-cli", "goose", "opencode", "kiro",
-            "databricks-genie-code", "snowflake-cortex-code"}
+
+def agent_target(harness):
+    """(path template, keys to keep, harness it falls back to or None, file format) for a
+    harness's agents, from the registry; None if it has no agent format. {name} is the
+    agent name. The format is markdown (frontmatter and a body) unless the registry says
+    toml or recipe (Goose). A harness whose agent format isn't settled falls back to another's."""
+    s = harnesses.surface(harness, "agents")
+    if not s:
+        return None
+    fallback = s.get("fallback")
+    if fallback:
+        s = harnesses.surface(fallback, "agents")
+    return s["project"], s["keys"], fallback, s.get("format", "markdown")
 
 
 def parse_agent(path):
@@ -49,16 +55,214 @@ def parse_agent(path):
     return fm, body
 
 
-def render(fm, body, keys, name):
+# Tools that may write, run commands or delegate to a writer. MCP tools are also possible
+# writers: a name alone doesn't prove what a server's tool does.
+WRITE_TOOLS = {"edit", "write", "multiedit", "notebookedit", "bash", "shell", "execute", "task", "agent"}
+
+
+def readonly(fm):
+    """"true" when no listed tool may write, ignoring a tool's (...) scope, else None."""
+    tools = [t.partition("(")[0].strip().lower() for t in fm.get("tools", "").split(",") if t.strip()]
+    return "true" if tools and not any(t in WRITE_TOOLS or t.startswith("mcp__") for t in tools) else None
+
+
+# Claude Code's tool names -> a harness's own, for harnesses whose agent files take a tools
+# list in their own names, and the frontmatter key it goes under. Devin's names are from Devin
+# CLI's permissions reference, Kiro's are its tool categories, and Cline's are ClineCore's
+# built-ins (it offers editor or apply_patch by model, so an edit tool maps to both).
+# Only mapped tools are carried over, with a warning for the rest. If none map, refuse
+# to render: omitting the list can grant all tools, and empty-list behavior isn't
+# established for every harness. OpenCode has no tools list: its permission actions stand
+# in for one, and opencode_permissions turns the ones an agent lacks into deny rules. There it
+# fails closed: a tool with no action is denied too, since without rules OpenCode allows it all.
+NATIVE_TOOLS = {
+    "devin-desktop": ("allowed-tools", {"read": "read", "grep": "grep", "glob": "glob", "edit": "edit",
+                                        "write": "edit", "multiedit": "edit", "bash": "exec"}),
+    "kiro": ("tools", {"read": "read", "grep": "read", "glob": "read", "edit": "write",
+                       "write": "write", "multiedit": "write", "bash": "shell",
+                       "webfetch": "web", "websearch": "web"}),
+    "cline": ("tools", {"read": "read_files", "grep": "search_codebase", "glob": "search_codebase",
+                        "edit": "editor, apply_patch", "write": "editor, apply_patch",
+                        "multiedit": "editor, apply_patch", "bash": "run_commands",
+                        "webfetch": "fetch_web_content"}),
+    "opencode": ("permissions", {"read": "read", "grep": "grep", "glob": "glob", "edit": "edit",
+                                 "write": "edit", "multiedit": "edit", "bash": "shell",
+                                 "webfetch": "webfetch", "websearch": "websearch", "task": "subagent",
+                                 "agent": "subagent"}),
+}
+# The OpenCode actions that change files, run commands, reach the web or start agents. An agent
+# is denied each one its tools don't grant; reads are left to the session's own rules, so its
+# defaults (such as asking before reading .env files) still apply.
+OPENCODE_GUARDED = ("edit", "shell", "webfetch", "websearch", "subagent")
+
+
+def tool_names(fm):
+    return [t.strip().lower() for t in fm.get("tools", "").split(",") if t.strip()]
+
+
+def translatable(fm, harness):
+    """True when the agent has a tools list and the harness has a name for every tool in it."""
+    tools = tool_names(fm)
+    return harness in NATIVE_TOOLS and bool(tools) and all(t in NATIVE_TOOLS[harness][1] for t in tools)
+
+
+def opencode_permissions(granted):
+    """OpenCode deny rules, as an indented YAML list, for the guarded actions not granted."""
+    rules = [f'\n  - action: {a}\n    resource: "*"\n    effect: deny' for a in OPENCODE_GUARDED
+             if a not in granted]
+    return "".join(rules) or None
+
+
+def native_tools(fm, harness):
+    """The agent's tools as a list in the harness's own names, or None if it has none, the
+    harness takes Claude Code's names, or OpenCode needs no deny rules.
+    Refuse a non-empty list with no mapped tools rather than grant default tools."""
+    names = NATIVE_TOOLS.get(harness, ("", {}))[1]
+    tools = tool_names(fm)
+    if harness == "opencode" and tools:
+        return opencode_permissions({names[t] for t in tools if t in names})
+    if not names or not tools:
+        return None
+    native = list(dict.fromkeys(n.strip() for t in tools if t in names for n in names[t].split(",")))
+    if not native:
+        raise ValueError(f"no mapped tools for {harness}: {', '.join(tools)}; refusing to render an agent "
+                         "with default tool access; add the required native tools by hand")
+    return "[" + ", ".join(native) + "]"
+
+
+def render(fm, body, keys, name, harness=None):
     out = ["---"]
+    derived = {"name": name, "readonly": readonly(fm), "mode": "subagent"}  # mode: OpenCode's
+    if harness in NATIVE_TOOLS:
+        derived[NATIVE_TOOLS[harness][0]] = native_tools(fm, harness)
     for k in keys:
-        val = fm.get(k) if k != "name" else name
+        val = derived[k] if k in derived else fm.get(k)
         if val:
-            out.append(f"{k}: {val}")
+            out.append(f"{k}:{val}" if val.startswith("\n") else f"{k}: {val}")
     out.append("---")
     out.append("")
     out.append(body.rstrip() + "\n")
     return "\n".join(out)
+
+
+def toml_string(text):
+    """A TOML string: a multi-line literal string when it can be one, else a basic string
+    with every control character escaped (TOML allows only tab and newline unescaped)."""
+    controls = [c for c in text if (ord(c) < 32 and c not in "\t\n") or ord(c) == 127]
+    if "'''" not in text and not controls:
+        return "'''\n" + text + "'''"
+    return json.dumps(text, ensure_ascii=False).replace("\x7f", "\\u007f")
+
+
+def render_toml(fm, body, keys, name):
+    """A Codex custom agent: one TOML file, with the system prompt as developer_instructions.
+    Codex has no tools list (a subagent inherits its parent's sandbox), so tools is dropped;
+    see UNENFORCED."""
+    out = []
+    for k in keys:
+        val = fm.get(k) if k != "name" else name
+        if val:
+            out.append(f"{k} = {json.dumps(val, ensure_ascii=False)}")
+    out.append("developer_instructions = " + toml_string(body.rstrip() + "\n"))
+    return "\n".join(out) + "\n"
+
+
+# Claude Code's tool names -> the Goose tools that stand in for them, as (extension, tool), with
+# None for every tool of the extension. Goose's developer extension has write, edit, shell, tree
+# and read_image, and no tool that only reads a file's text: that goes through shell, which can
+# also change files, so a read tool gets tree, read_image and the analyze extension instead. An
+# agent's recipe lists only the extensions and tools its own tools map to, so a tool Goose has no
+# stand-in for is left out and the recipe fails closed; without that list a recipe inherits every
+# extension of the session that runs it.
+GOOSE_TOOLS = {"read": [("developer", "tree"), ("developer", "read_image"), ("analyze", None)],
+               "grep": [("analyze", None)], "glob": [("developer", "tree")],
+               "edit": [("developer", "edit")], "write": [("developer", "write")],
+               "multiedit": [("developer", "edit")], "bash": [("developer", "shell")]}
+
+
+def goose_extensions(fm):
+    """The recipe's extensions list, as YAML lines, for an agent with a tools list, else None."""
+    granted = {}
+    for t in tool_names(fm):
+        for ext, tool in GOOSE_TOOLS.get(t, []):
+            tools = granted.setdefault(ext, [])
+            if tool and tool not in tools:
+                tools.append(tool)
+    if not tool_names(fm):
+        return None
+    if not granted:
+        return ["extensions: []"]
+    out = ["extensions:"]
+    for ext, tools in granted.items():
+        out += ["  - type: platform", f"    name: {ext}"]
+        if tools:
+            out.append(f"    available_tools: [{', '.join(tools)}]")
+    return out
+
+
+def render_recipe(fm, body, keys, name):
+    """A Goose recipe: the agent's prompt as its instructions, and the extensions its tools grant.
+    Goose runs one as a subagent through its delegate tool, or with goose run --recipe."""
+    fields = {"title": json.dumps(name),
+              "description": json.dumps(fm.get("description", name), ensure_ascii=False)}
+    out = ["version: 1.0.0"]
+    for k in keys:
+        if k in fields:
+            out.append(f"{k}: {fields[k]}")
+        elif k == "instructions":
+            out.append("instructions: |")
+            out += [("  " + line).rstrip() for line in body.rstrip().splitlines()]
+        elif k == "extensions":
+            out += goose_extensions(fm) or []
+    return "\n".join(out) + "\n"
+
+
+# How to keep an agent read-only in a harness whose agent files can't carry its tools list.
+# Codex has no tools field. Antigravity names its own tools, and a name it doesn't know can
+# hang the subagent, so Claude Code's names aren't passed on; it reads the shared
+# .agents/agents/ folder, so that target carries no tools list either.
+UNENFORCED = {
+    "codex": ("a Codex agent file", "it inherits the session's sandbox, so run that session "
+                                    "with --sandbox read-only to keep this agent from editing"),
+    "gemini-cli": ("an Antigravity agent file", "its main agent decides its tools and permissions, "
+                                                "so deny write_file(*) and command(*) in that "
+                                                "session's permissions to keep this agent from editing"),
+}
+UNENFORCED["agents"] = ("the shared .agents/agents/ folder, which Antigravity reads",
+                        UNENFORCED["gemini-cli"][1])
+
+
+def unenforced(fm, harness):
+    """The warning for an agent whose tools list the harness's agent files can't carry, or
+    None. Unmapped native tools are omitted; unsupported formats need session restrictions."""
+    tools = fm.get("tools")
+    if harness == "goose" and tools:
+        notes = []
+        unmapped = [t for t in tool_names(fm) if t not in GOOSE_TOOLS]
+        if unmapped:
+            notes.append(f"Goose has no tool for {', '.join(unmapped)}, so its recipe leaves it out; "
+                         "add the extension by hand if it needs one")
+        if {"read", "grep"} & set(tool_names(fm)) and "bash" not in tool_names(fm):
+            notes.append("Goose reads a file's text only through shell, which can also change files, "
+                         "so this agent can list files and outline code (tree, analyze) but not read "
+                         "them; add shell to its developer tools by hand if it must")
+        return "; ".join(notes) or None
+    if not tool_names(fm) or translatable(fm, harness):
+        return None
+    if harness == "opencode":
+        unmapped = [t for t in tool_names(fm) if t not in NATIVE_TOOLS["opencode"][1]]
+        return (f"OpenCode has no permission action for {', '.join(unmapped)}; the agent's rules "
+                "deny every edit, shell, web and subagent action its other tools don't grant, so "
+                "add an allow rule by hand if it needs more")
+    if harness in NATIVE_TOOLS:
+        unmapped = [t for t in tool_names(fm) if t not in NATIVE_TOOLS[harness][1]]
+        return (f"{harness} has no tool name for {', '.join(unmapped)}; the agent's tools list "
+                "leaves them out and keeps the mapped tools; add the required native tools by hand "
+                "if the agent needs them")
+    if harness not in UNENFORCED:
+        return None
+    where, advice = UNENFORCED[harness]
+    return f"tools ({tools}) can't be enforced in {where}; {advice}"
 
 
 def load_agents(names):
@@ -86,26 +290,33 @@ def main():
     ap.add_argument("--dry-run", action="store_true")
     args = ap.parse_args()
 
-    harnesses = args.harness or ["claude-code", "github-copilot", "agents"]
+    targets = args.harness or ["claude-code", "github-copilot", "agents"]
     agents = load_agents(args.agent)
     if not agents:
         print("no agents to install", file=sys.stderr)
         sys.exit(1)
 
-    for h in harnesses:
-        if h in FALLBACK:
-            print(f"note: {h} agent format varies — using the shared .agents/agents/ fallback (verify vs its docs)", file=sys.stderr)
-            tmpl, keys = MD_TARGETS["agents"]
-        elif h in MD_TARGETS:
-            tmpl, keys = MD_TARGETS[h]
-        else:
+    for h in targets:
+        found = agent_target(h)
+        if found is None:
             print(f"unknown harness: {h}", file=sys.stderr)
             sys.exit(1)
+        tmpl, keys, fallback, fmt = found
+        if fallback:
+            print(f"note: {h} agent format varies — using the shared {Path(tmpl).parent}/ fallback (verify vs its docs)", file=sys.stderr)
 
         for name, (fm, body) in agents.items():
             rel = tmpl.format(name=name)
             target = Path(args.dir) / rel
-            content = render(fm, body, keys, name)
+            try:
+                content = (render_toml(fm, body, keys, name) if fmt == "toml"
+                           else render_recipe(fm, body, keys, name) if fmt == "recipe"
+                           else render(fm, body, keys, name, fallback or h))
+            except ValueError as e:
+                ap.error(f"{h}: {name}: {e}")
+            warning = unenforced(fm, fallback or h)
+            if warning:
+                print(f"warning: {h}: {name}: {warning}", file=sys.stderr)
             if args.dry_run:
                 print(f"[dry-run] would write {target}")
                 continue
