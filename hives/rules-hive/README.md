@@ -24,6 +24,26 @@ and renders the same ruleset into whatever instruction file each harness reads.
 | Ruleset | Description |
 |---------|-------------|
 | [**queen-charter**](rules/queen-charter/AGENTS.md) | Patricia's operating constitution — human-in-the-loop for consequential actions, 24×7×365 reliability, safety, and delegation (executed under Barry) |
+| [**native-platform-product-group-design-consistency**](rules/native-platform-product-group-design-consistency/AGENTS.md) | Opt-in: a versioned product experience standard across a product group's supported platforms, with parity evidence, human-approved exceptions and a release requirement, for products that adopt it beside the Charter |
+
+The Charter always applies; the design consistency standard applies only to a product
+that adopts it. For its design reviews, use the [platform parity matrix](rules/native-platform-product-group-design-consistency/references/platform-parity-matrix.md).
+The installer writes one ruleset to each file it targets and replaces what was there,
+and most harnesses share one file, so it can't install both into it. A product that
+adopts the standard joins the two into its instruction files, the Charter first:
+
+```bash
+cat rules/queen-charter/AGENTS.md \
+    rules/native-platform-product-group-design-consistency/AGENTS.md > /path/to/product/AGENTS.md
+```
+
+and copies the result to each other shared file it uses (`CLAUDE.md`,
+`.github/copilot-instructions.md`, `GEMINI.md`), without running the installer over
+them afterwards. Cursor, Devin Desktop and Cline keep one rule file per ruleset, so for
+them run the installer once per ruleset, naming the harness so it writes nothing else:
+`--harness cursor --ruleset native-platform-product-group-design-consistency`
+(PowerShell: `-Harness cursor -Ruleset native-platform-product-group-design-consistency`).
+Without `--harness`, it writes to its default harnesses, shared files included.
 
 **The Charter Keeper.** Patricia keeps and enforces the law; how it's maintained,
 amended, and enforced is documented in

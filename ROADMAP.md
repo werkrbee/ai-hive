@@ -80,20 +80,21 @@ checking a product's own files in 0.20.0, and installing every hive from a pack 
 ## P1.2 — product practice
 
 Tracked on the `P1.2 — product practice` milestone. How a product is built on the House,
-not just assembled from it. Outcome discovery is done after 0.21.0; design consistency
-has an open pull request.
+not just assembled from it. Both items are done: outcome discovery in 0.22.0, and design
+consistency, as an opt-in standard, after it.
 
 - **Discover customer outcomes before planning (skills-hive) (done).** A portable
   `discover-outcomes` skill that turns an ambiguous product request into an outcome brief
   with evidence, unknowns and acceptance criteria before Barry plans the work. Clear fixes
   and explicit edits skip it. It ships in `werkrbee-core`, and Barry's passport v7 pins
   the step with a new baseline. (#52, PR #53)
-- **Native platform design consistency (rules-hive).** A versioned standard, held by
-  Patricia, for keeping a product's desktop, mobile and web clients consistent, with a
-  platform parity matrix, human-approved exceptions and drift remediation through Barry.
-  Compliance is a release requirement: Patricia blocks a release recommendation while
-  drift has no approved exception. Automated release enforcement is outside it.
-  (#38, PR #39)
+- **Native platform design consistency (rules-hive) (done).** A versioned, opt-in
+  standard, held by Patricia, for keeping a product's desktop, mobile and web clients
+  consistent, with a platform parity matrix, human-approved exceptions and drift
+  remediation through Barry. A product adopts it beside the Charter, which it leaves
+  unchanged. For that product, compliance is a release requirement: Patricia blocks a
+  release recommendation while drift has no approved exception. Automated release
+  enforcement is outside it. (#38, PR #39)
 
 ## P2 — ecosystem & payments
 
