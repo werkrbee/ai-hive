@@ -1,0 +1,130 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://github.com/werkrbee/ai-hive/blob/main/hives/agents-hive/schema/team.schema.json",
+  "title": "Agent team",
+  "description": "A versioned team of agents put to work together: its accountable owner, the passports taking part, where each runs, the tools they reach, which agent may delegate to which and what passes between them, the limits the whole job shares, and the actions it may not combine. It points at passports and never copies them. Design: docs/assurance-loop.md, \"Teams\".",
+  "type": "object",
+  "required": ["team", "version", "owner", "lead", "members", "links", "limits"],
+  "additionalProperties": false,
+  "properties": {
+    "$schema": { "type": "string" },
+    "team": {
+      "description": "The team's name, the same as its directory under teams/.",
+      "type": "string",
+      "pattern": "^[a-z0-9]+(-[a-z0-9]+)*$"
+    },
+    "version": {
+      "description": "Bumped on any change to the team, including a member's passport digest.",
+      "type": "integer",
+      "minimum": 1
+    },
+    "owner": {
+      "description": "The GitHub account or team accountable for the team's use: @account or @org/team.",
+      "type": "string",
+      "pattern": "^@[A-Za-z0-9](-?[A-Za-z0-9])*(/[A-Za-z0-9._-]+)?$"
+    },
+    "lead": {
+      "description": "The member whose passport the job starts under. Every other member is reached by links from it.",
+      "type": "string",
+      "pattern": "^[a-z0-9]+(-[a-z0-9]+)*$"
+    },
+    "members": {
+      "description": "The agents taking part, each by its passport's name, version and digest (validate_passports.py --digest), and where it runs.",
+      "type": "array",
+      "minItems": 1,
+      "items": {
+        "type": "object",
+        "required": ["passport", "version", "sha256", "route"],
+        "additionalProperties": false,
+        "properties": {
+          "passport": { "type": "string", "pattern": "^[a-z0-9]+(-[a-z0-9]+)*$" },
+          "version": { "type": "integer", "minimum": 1 },
+          "sha256": { "type": "string", "pattern": "^[0-9a-f]{64}$" },
+          "route": {
+            "description": "Where the member runs: a harness in harnesses.json, which picks the model, or hosted behind its Agent Card (cards/<passport>/card.json), on the model its passport pins.",
+            "oneOf": [
+              {
+                "type": "object", "required": ["harness"], "additionalProperties": false,
+                "properties": { "harness": { "type": "string", "pattern": "^[a-z0-9]+(-[a-z0-9]+)*$" } }
+              },
+              {
+                "type": "object", "required": ["hosted"], "additionalProperties": false,
+                "properties": { "hosted": { "type": "string", "pattern": "^[a-z0-9]+(-[a-z0-9]+)*$" } }
+              }
+            ]
+          }
+        }
+      }
+    },
+    "tools": {
+      "description": "The MCP servers the team connects to (mcp-hive's servers/<server>/mcp.json), and the members that reach each.",
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": ["server", "members"],
+        "additionalProperties": false,
+        "properties": {
+          "server": { "type": "string", "pattern": "^[a-z0-9]+(-[a-z0-9]+)*$" },
+          "members": {
+            "type": "array", "minItems": 1, "uniqueItems": true,
+            "items": { "type": "string", "pattern": "^[a-z0-9]+(-[a-z0-9]+)*$" }
+          }
+        }
+      }
+    },
+    "links": {
+      "description": "Who may delegate to whom, each also in the delegator's passport's delegates, with the kinds of context item that may pass along it. Links form no cycle. A delegation along no link is refused.",
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": ["from", "to", "handoffs"],
+        "additionalProperties": false,
+        "properties": {
+          "from": { "type": "string", "pattern": "^[a-z0-9]+(-[a-z0-9]+)*$" },
+          "to": { "type": "string", "pattern": "^[a-z0-9]+(-[a-z0-9]+)*$" },
+          "handoffs": {
+            "description": "The kinds of context item a delegation along the link may pass: each item is an object whose kind is one of these.",
+            "type": "array", "minItems": 1, "uniqueItems": true,
+            "items": { "type": "string", "pattern": "^[a-z0-9]+(-[a-z0-9]+)*$" }
+          }
+        }
+      }
+    },
+    "limits": {
+      "description": "Limits the whole job shares. Figures are at most the lead's passport's. required names the limits the team's use depends on: approval is held while the engine doesn't enforce one of them.",
+      "type": "object",
+      "required": ["required"],
+      "additionalProperties": false,
+      "properties": {
+        "depth": { "description": "How many delegations deep the job may go: 1 lets the lead delegate and no one further.", "type": "integer", "minimum": 0 },
+        "fanout": { "description": "How many delegates any one run in the job may start.", "type": "integer", "minimum": 0 },
+        "usd": { "description": "Spend for the whole job, delegates' included.", "type": "number", "exclusiveMinimum": 0 },
+        "tokens": { "description": "Tokens for the whole job, delegates' included.", "type": "integer", "minimum": 1 },
+        "seconds": { "description": "Work for the whole job: seconds worked, delegates' included.", "type": "integer", "minimum": 1 },
+        "rate": { "description": "Model calls per minute across the job.", "type": "integer", "minimum": 1 },
+        "stop": { "description": "Whether a stop at the lead must reach every run in the job.", "type": "boolean" },
+        "required": {
+          "type": "array", "uniqueItems": true,
+          "items": { "enum": ["depth", "fanout", "usd", "tokens", "seconds", "rate", "stop"] }
+        }
+      }
+    },
+    "forbids": {
+      "description": "Pairs of actions each allowed on its own that the job may not combine: once one is taken anywhere in the job, the other is refused everywhere in it.",
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": ["id", "actions", "reason"],
+        "additionalProperties": false,
+        "properties": {
+          "id": { "type": "string", "pattern": "^[a-z0-9]+(-[a-z0-9]+)*$" },
+          "actions": {
+            "type": "array", "minItems": 2, "maxItems": 2, "uniqueItems": true,
+            "items": { "type": "string", "pattern": "^[a-z]+(\\.[a-z-]+)+$" }
+          },
+          "reason": { "type": "string", "minLength": 1 }
+        }
+      }
+    }
+  }
+}

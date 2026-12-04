@@ -3,6 +3,7 @@
 # Checks every SKILL.md for YAML frontmatter with the required keys, every AGENTS.md
 # for a top-level heading, every agents-hive execution contract against its schema,
 # every agents-hive passport against its schema, contract and pins, every agents-hive
+# team against its schema, its members' passports and its results, every agents-hive
 # A2A Agent Card against the A2A spec, every rules-hive approval policy against its
 # schema and its cases, every agents-hive caller registration against its policy and its
 # cases, knowledge-hive's template and examples, and observability-hive's signal examples.
@@ -66,6 +67,11 @@ if ! passports_out=$(python3 hives/agents-hive/scripts/validate_passports.py); t
   printf '%s\n' "$passports_out"; fail=1
 fi
 
+# Teams: schema, each member's pinned passport, routes, tools, links and limits, and results.
+if ! teams_out=$(python3 hives/agents-hive/scripts/team.py validate); then
+  printf '%s\n' "$teams_out"; fail=1
+fi
+
 # A2A Agent Cards: rendered from their sources and contracts, then checked.
 if ! cards_out=$(python3 hives/agents-hive/scripts/agent_card.py --check); then
   printf '%s\n' "$cards_out"; fail=1
@@ -101,6 +107,6 @@ if [ "$skills" -eq 0 ]; then
 fi
 
 if [ "$fail" -eq 0 ]; then
-  echo "OK  ${skills} SKILL.md and ${agents} AGENTS.md artifacts valid; ${contracts_out#OK  }; ${passports_out#OK  }; ${cards_out#OK  }; ${openapi_out#OK  }; ${policies_out#OK  }; ${registrations_out#OK  }; ${knowledge_out#OK  }; ${signals_out#OK  }"
+  echo "OK  ${skills} SKILL.md and ${agents} AGENTS.md artifacts valid; ${contracts_out#OK  }; ${passports_out#OK  }; ${teams_out#OK  }; ${cards_out#OK  }; ${openapi_out#OK  }; ${policies_out#OK  }; ${registrations_out#OK  }; ${knowledge_out#OK  }; ${signals_out#OK  }"
 fi
 exit "$fail"

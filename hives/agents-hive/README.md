@@ -110,6 +110,64 @@ stricter of the two passports and carves its budget out of the run's
 ([delegating](../workflows-hive/README.md#delegate-to-another-agent)). The deploy doesn't
 yet check that the model it deploys is the one pinned (#133).
 
+## Teams
+
+A passing score for each agent says nothing about the agents working together: how they
+hand work and information to each other, which tools they reach, and whether a job split
+among them can do what none of them may do alone. A team checks the assembled
+configuration before it is put to work.
+
+A team is one file at `teams/<team>/team.json`, checked against
+[`schema/team.schema.json`](schema/team.schema.json). It names its accountable `owner`;
+its `lead`, the passport the job starts under; each member by passport name, version and
+digest, with its `route` (a harness in `harnesses.json`, or hosted behind its Agent
+Card); the `tools` it connects to, as mcp-hive servers; its `links`, who may delegate to
+whom, each also in the delegator's passport's `delegates`, with the kinds of context item
+that may pass along it; the `limits` the whole job shares (delegation depth, fan-out per
+run, usd, tokens, seconds of work, and whether a stop must reach every run); and the
+pairs of actions it `forbids` together. It points at passports and never copies them, so
+permissions, budgets, pins and policy stay in one place. [`review-team`](teams/review-team/team.json)
+is the worked example: Barry leading explore, code-review and Patricia, one delegation
+deep, with fetching and running a command forbidden in one job.
+
+`scripts/team.py` checks and gates it:
+
+```bash
+python3 scripts/team.py validate                    # every team: schema, pinned passports, routes, tools, links, limits
+python3 scripts/team.py config review-team          # the digest of the assembled configuration
+python3 scripts/team.py check review-team --record  # run its synthetic cases offline and record the result
+python3 scripts/team.py request review-team --use "review a pull request" --tenant werkrbee --review <PR URL>
+python3 scripts/team.py approval review-team --use "review a pull request" --tenant werkrbee
+```
+
+The configuration digest covers the team file, each member's passport, its policy file
+and its route, each tool's server config, the limits the engine enforces and the cases a
+check runs. Any material change gives a new digest, and a check or an approval recorded
+against another digest doesn't count, so the use is held until the team is checked and
+approved again. A team that pins a passport that has since changed is invalid until it is
+re-pinned and its `version` bumped.
+
+`limits.required` names the limits the team's use depends on. The workflows-hive engine
+declares the limits it enforces (`ENFORCED_LIMITS` in `run.py`, each covered by a test);
+one the team requires that isn't among them, such as `rate`, holds approval, and one only
+written in the team is reported as declared, never as a control. The check runs seven
+synthetic cases against the engine with stub workers and no model, each required: a
+whole-job stop at the lead reaching every run, a compromised helper reaching past its
+grant or links, instructions arriving through a peer's handoff that try to claim facts or
+approval, circular delegation, authority passed through another agent, excessive fan-out,
+depth and budget, and two actions the team forbids together. Its result goes in the
+team's `results.jsonl` as a `check` with a `team` object naming the configuration
+(knowledge-hive's results format).
+
+The approval is a `team` item in the workflows-hive review queue, which a person answers
+with `review_queue.py approve` or `deny`. It names the owner, the permitted use, the
+tenant, the limits, the evidence and the independent review. `approval` and the engine
+hold the use until the team is valid, every required limit is enforced, its latest check
+on this configuration passed, every evaluated member passes its own promotion (exact-pin
+baseline, no drift, no critical hold), and a person has approved this use for this tenant
+on this configuration. One tenant's approval doesn't open another's
+([running a team's job](../workflows-hive/README.md#run-an-agent-teams-job)).
+
 ## Trust evaluation
 
 An agent drifts when it stops behaving the way it did when it was approved, and its trust
@@ -438,6 +496,8 @@ agents-hive/
 │   ├── barry/passport.json
 │   ├── patricia/passport.json
 │   └── explore/  code-review/  security-review/  charter-review/
+├── teams/                        # WHICH agents work together, and what the whole job may do
+│   └── review-team/              # team.json and the results of its checks
 ├── lessons/                      # WHAT each has learned — plain-text lessons its passport pins
 ├── design/
 │   └── hosted-barry.md           # design note: hosting Barry over A2A
@@ -452,8 +512,9 @@ agents-hive/
 ├── schema/
 │   ├── execution-contract.schema.json
 │   ├── passport.schema.json
-│   └── registration.schema.json
-├── tests/                        # contract, passport, lesson, card-link, trust eval, roster, rollback and registration tests
+│   ├── registration.schema.json
+│   └── team.schema.json
+├── tests/                        # contract, passport, team, lesson, card-link, trust eval, roster, rollback and registration tests
 ├── adapters/                     # WHERE they run — harness taxonomy & overrides
 │   ├── claude-code/  cursor/  codex/  gemini-cli/  goose/  opencode/
 │   ├── devin-desktop/  kiro/  cline/
@@ -464,6 +525,7 @@ agents-hive/
 │   ├── validate_contracts.py     # check contracts against the schema, here or a product's
 │   ├── validate_passports.py     # check passports against the schema and their contracts
 │   ├── trust_eval.py             # judge drift, record evaluations, gate promotion
+│   ├── team.py                   # check a whole team offline, and gate its use on a person's approval
 │   ├── propose_cases.py          # propose eval cases from answered review items and drift
 │   ├── roster.py                 # list every agent: owner, version, pins, promotion, spend, open items
 │   ├── rollback.py               # find an earlier version's commit, record a rollback

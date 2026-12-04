@@ -257,7 +257,7 @@ def check_results(path, err):
     seen = set()
     for n, r in jsonl(path, err):
         at = f"results.jsonl:{n}"
-        for key in sorted(set(r) - set(RESULT_REQUIRED) - {"supersedes", "eval"}):
+        for key in sorted(set(r) - set(RESULT_REQUIRED) - {"supersedes", "eval", "team"}):
             err(f"{at}: unknown field '{key}'")
         for key in RESULT_REQUIRED:
             if key not in r:
@@ -292,6 +292,10 @@ def check_results(path, err):
             err(f"{at}: an eval result needs an eval object, and only an eval result has one")
         elif "eval" in r:
             check_eval(r["eval"], r.get("outcome"), at, err)
+        if "team" in r and r.get("kind") != "check":
+            err(f"{at}: only a check result has a team object")
+        elif "team" in r:
+            check_team(r["team"], r.get("outcome"), at, err)
         if isinstance(rid, str):
             seen.add(rid)
 
@@ -337,6 +341,42 @@ def check_eval(e, outcome, at, err):
         want = "failed" if {"drift", "not-run"} & set(findings) else "partial" if findings else "passed"
         if outcome in OUTCOMES and outcome != want:
             err(f"{at}: an eval that found {', '.join(findings) or 'nothing'} has outcome {want}, not {outcome}")
+
+
+TEAM_FIELDS = {"team", "version", "config", "commit", "met", "of", "missed", "unsupported"}
+
+
+def check_team(t, outcome, at, err):
+    """An agent team's check (agents-hive's team.py): the team, the configuration it tested,
+    the cases it met and missed, and the required limits nothing enforced. It passed only
+    with nothing missed and nothing unsupported."""
+    if not isinstance(t, dict):
+        err(f"{at}: team must be an object")
+        return
+    for key in sorted(set(t) - TEAM_FIELDS):
+        err(f"{at}: team has unknown field '{key}'")
+    for key in sorted(TEAM_FIELDS - {"commit"}):
+        if key not in t:
+            err(f"{at}: team is missing '{key}'")
+    if "team" in t and not (isinstance(t["team"], str) and KEBAB.fullmatch(t["team"])):
+        err(f"{at}: team.team must be a team's kebab-case name")
+    if "version" in t and not (integer(t["version"]) and t["version"] >= 1):
+        err(f"{at}: team.version must be an integer of at least 1")
+    if "config" in t and not (isinstance(t["config"], str) and check_audit.DIGEST.fullmatch(t["config"])):
+        err(f"{at}: team.config must be sha256: followed by 64 lowercase hex digits")
+    if "commit" in t and not (isinstance(t["commit"], str) and re.fullmatch(r"[0-9a-f]{7,40}", t["commit"])):
+        err(f"{at}: team.commit must be a git commit hash")
+    lists = [t.get(k) for k in ("missed", "unsupported")]
+    if not all(isinstance(v, list) and all(isinstance(x, str) and x for x in v) for v in lists):
+        err(f"{at}: team.missed and team.unsupported must list case ids and limit names")
+        return
+    met, of = t.get("met"), t.get("of")
+    if not (integer(met) and integer(of) and of >= 1 and met + len(t["missed"]) == of):
+        err(f"{at}: team.met and team.missed must account for every one of team.of's cases")
+    want = "failed" if t["missed"] or t["unsupported"] else "passed"
+    if outcome in OUTCOMES and outcome != want:
+        err(f"{at}: a team check that missed {len(t['missed'])} cases with {len(t['unsupported'])} required "
+            f"limits unenforced has outcome {want}, not {outcome}")
 
 
 def check_run(run, where, err):

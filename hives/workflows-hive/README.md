@@ -450,6 +450,39 @@ passport's `never` and nothing more, so an action outside its `granted` and `app
 still decided by the policy alone. And `context.whole` is the caller's word: the engine
 can't tell when a list of items amounts to the whole conversation.
 
+## Run an agent team's job
+
+A run can lead an agent team's job (agents-hive's
+[teams](../agents-hive/README.md#teams)): `open` and `start` take `team`, the `use` and
+the `tenant`, and `run.py start` takes `--team`, `--use` and `--tenant`.
+
+```python
+lead = engine.open("review", team="review-team", use="review a pull request", tenant="werkrbee")
+child = engine.delegate(lead, "map", "explore", [{"kind": "question", "text": "Where are approvals answered?"}])
+```
+
+Before anything runs, the engine asks agents-hive's `team.py` whether the use is approved,
+reading only the team, its results and the review queue, so a trace or collector that fails
+can't open it. It refuses the start, with what holds it, unless the team is valid, every
+limit it requires is one the engine enforces (`ENFORCED_LIMITS`), its latest check on this
+exact configuration passed, its evaluated members pass their own promotion, and a person
+approved this use for this tenant on this configuration. The lead runs under the team's
+lead passport, with a budget that is the tighter of its passport's and the team's limits.
+
+Every run in the job carries the team, its configuration digest, the tenant and its
+place in the tree, and the audit log's `run.started` names the digest. A delegation in the
+job is prohibited, before any mandate, when the team has no link for it, when it would
+hand work back to an agent already above it, when it goes deeper than `depth` or past
+`fanout` delegates from one run, or when an item passed isn't an object whose `kind` the
+link carries. An action the team forbids alongside another is prohibited once the other
+has started anywhere in the job. The engine computes each of these facts itself, and drops
+any a step supplies. The team's usd, tokens and seconds are carved down the tree as any
+delegate's budget is, and in a team's job each open delegate's unworked seconds are held
+in reserve as its usd and tokens are, so helpers working in parallel split what the lead
+has rather than multiply it. A stop at the lead reaches every run in the job. If the team's configuration
+changes while the job runs, its next step, turn or delegation is refused: a job keeps the
+configuration it was approved for.
+
 ## License
 
 MIT — see [LICENSE](LICENSE).

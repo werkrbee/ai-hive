@@ -1,0 +1,376 @@
+"""Tests for an agent team's job in the engine: the approval gate, the team's links,
+handoffs, limits and forbidden combinations, its shared budget and the whole-job stop.
+
+Offline, with stub workers and synthetic copies of the repo's team and passports.
+
+Run from the repo root: python3 -m unittest discover -s hives/workflows-hive/tests
+"""
+import json
+import shutil
+import sys
+import tempfile
+import time
+import unittest
+from datetime import datetime, timezone
+from pathlib import Path
+from unittest import mock
+
+SCRIPTS = Path(__file__).resolve().parent.parent / "scripts"
+sys.path.insert(0, str(SCRIPTS))
+import run as engine  # noqa: E402
+
+tm = engine.team_module()
+TEAM = "review-team"
+USE = "review a pull request against the Charter"
+
+
+def echo(inp, _key, _cap):
+    return inp, {"usd": 0.001, "tokens": 10}
+
+
+def slow(inp, _key, _cap):
+    time.sleep(1.1)
+    return inp, {"usd": 0.001, "tokens": 10}
+
+
+def item(kind, text="synthetic"):
+    return {"kind": kind, "text": text}
+
+
+class Broken:
+    """A tracer every call to which fails, as a collector that is down would."""
+    dropped = 0
+
+    def __getattr__(self, name):
+        raise ConnectionError("the collector is down")
+
+
+class TeamBase(unittest.TestCase):
+    def setUp(self):
+        self.tmp = Path(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, self.tmp, ignore_errors=True)
+        self.teams, self.passports = self.tmp / "teams", self.tmp / "passports"
+        shutil.copytree(engine.TEAMS_DIR, self.teams)
+        shutil.copytree(engine.PASSPORTS_DIR, self.passports)
+        (self.teams / TEAM / "results.jsonl").unlink(missing_ok=True)  # each test records its own evidence
+        self.e = self.make()
+
+    def make(self, tracer=None):
+        return engine.Engine(self.tmp / "runs", workers={"echo": echo, "slow": slow}, log=lambda *a: None,
+                             passports_dir=self.passports, teams_dir=self.teams, tracer=tracer)
+
+    def edit(self, **fields):
+        path = self.teams / TEAM / "team.json"
+        t = json.loads(path.read_text())
+        for key, value in fields.items():
+            if key == "limits":
+                t["limits"].update(value)
+            else:
+                t[key] = value
+        path.write_text(json.dumps(t))
+
+    def team(self):
+        return tm.load_team(TEAM, self.teams, self.passports)
+
+    def config(self):
+        return tm.config(self.team(), engine.ENFORCED_LIMITS, self.passports)
+
+    def evidence(self, missed=()):
+        """Record a check of the current configuration, as team.py check --record does."""
+        t = self.team()
+        outcomes = [(cid, cid not in missed, "") for cid, _ in tm.CASES]
+        path = self.teams / TEAM / "results.jsonl"
+        n = len(path.read_text().splitlines()) if path.is_file() else 0
+        entry = tm.result(t, self.config(), outcomes, engine.ENFORCED_LIMITS,
+                          datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"), f"2026-12-04-{TEAM}-check-{n}")
+        with open(path, "a") as f:
+            f.write(json.dumps(entry) + "\n")
+        return entry
+
+    def ask(self, use=USE, tenant="tenant-a"):
+        return self.e.team_request(self.team(), self.config(), use, tenant, {"owner": "@werkrbee", "review": "test"})
+
+    def approved(self, use=USE, tenant="tenant-a", **edits):
+        if edits:
+            self.edit(**edits)
+        self.evidence()
+        self.e.answer_item(self.ask(use, tenant)["id"], "approved", by="ci")
+
+    def lead(self, tenant="tenant-a", use=USE):
+        return self.e.open("job", team=TEAM, use=use, tenant=tenant)
+
+
+class Gate(TeamBase):
+    def test_a_team_job_starts_only_once_a_person_approves_its_use_on_checked_evidence(self):
+        with self.assertRaisesRegex(engine.EngineError, "no check is recorded against this configuration"):
+            self.lead()
+        self.evidence(missed=["stop-whole-job"])
+        with self.assertRaisesRegex(engine.EngineError, "didn't pass \\(stop-whole-job\\)"):
+            self.lead()
+        self.evidence()
+        with self.assertRaisesRegex(engine.EngineError, "no person has approved"):
+            self.lead()
+        asked = self.ask()
+        with self.assertRaisesRegex(engine.EngineError, "is waiting for a person"):
+            self.lead()
+        self.e.answer_item(asked["id"], "denied", by="ci", reason="not this quarter")
+        with self.assertRaisesRegex(engine.EngineError, "was denied \\(not this quarter\\)"):
+            self.lead()
+        self.e.answer_item(self.ask()["id"], "approved", by="ci")
+        run = self.lead()
+        self.assertEqual((run["agent"]["passport"], run["team"]["config"], run["team"]["tenant"]),
+                         ("barry", self.config(), "tenant-a"))
+        self.assertEqual(run["budget"], {"usd": 3, "tokens": 1000000, "seconds": 2400})  # tighter than Barry's
+        self.assertFalse(list((self.tmp / "runs").glob("*.json"))[1:])  # the refused starts left no run
+        log = (self.tmp / "audit.jsonl")
+        kinds = [json.loads(line)["kind"] for line in log.read_text().splitlines()]
+        self.assertEqual(kinds.count("team.requested"), 2)
+        self.assertEqual(kinds.count("team.answered"), 2)
+        self.assertEqual(engine.check_audit.check(log), [])
+
+    def test_one_tenants_approval_doesnt_open_another_tenants_job_or_another_use(self):
+        self.approved(tenant="tenant-a")
+        with self.assertRaisesRegex(engine.EngineError, "for tenant tenant-b: .*no person has approved"):
+            self.lead(tenant="tenant-b")
+        with self.assertRaisesRegex(engine.EngineError, "no person has approved"):
+            self.lead(use="deploy to production")
+        self.assertEqual(self.lead()["team"]["tenant"], "tenant-a")
+
+    def test_a_team_job_names_its_use_and_tenant_and_starts_under_its_lead(self):
+        self.approved()
+        with self.assertRaisesRegex(engine.EngineError, "names the use it is approved for and its tenant"):
+            self.e.open("job", team=TEAM, use=USE, tenant=" ")
+        with self.assertRaisesRegex(engine.EngineError, "starts under its lead, barry"):
+            self.e.open("job", team=TEAM, use=USE, tenant="tenant-a", passport="explore")
+
+    def test_an_individual_agents_passing_score_doesnt_stand_in_for_the_teams_check(self):
+        for persona in ("barry", "patricia"):  # each member's own evaluation passes
+            self.assertEqual(engine.load_script("agents-hive", "trust_eval").promotion(persona, self.e), [])
+        self.e.answer_item(self.ask()["id"], "approved", by="ci")  # a person approved, but no team check ran
+        with self.assertRaisesRegex(engine.EngineError, "no check is recorded"):
+            self.lead()
+
+    def test_drift_on_a_member_holds_the_team(self):
+        self.approved()
+        passport, sha = engine.load_passport("patricia")
+        agent = {"passport": "patricia", "version": passport["version"], "sha256": sha}
+        self.e.drift(agent, "2026-12-04-patricia-eval", {"summary": "fell below its baseline"})
+        with self.assertRaisesRegex(engine.EngineError, "member patricia: drift .* holds promotion"):
+            self.lead()
+
+
+class Evidence(TeamBase):
+    def test_a_material_change_makes_prior_team_evidence_unusable(self):
+        self.approved()
+        self.lead()
+        before = self.config()
+        changes = {
+            "route": lambda: self.edit(members=[dict(m, route={"harness": "cursor"}) if m["passport"] == "explore"
+                                                else m for m in self.team()["members"]]),
+            "handoff": lambda: self.edit(links=[dict(link, handoffs=["diff", "path"]) for link in self.team()["links"]]),
+            "limit": lambda: self.edit(limits={"fanout": 3}),
+            "forbids": lambda: self.edit(forbids=[]),
+            "tool": lambda: self.edit(tools=[{"server": "huggingface", "members": ["barry"]}]),
+        }
+        original = (self.teams / TEAM / "team.json").read_text()
+        for name, change in changes.items():
+            with self.subTest(name):
+                (self.teams / TEAM / "team.json").write_text(original)
+                change()
+                self.assertNotEqual(self.config(), before)
+                with self.assertRaisesRegex(engine.EngineError, "no check is recorded against this configuration"):
+                    self.lead()
+
+    def test_a_changed_member_passport_voids_the_team_until_repinned_and_rechecked(self):
+        self.approved()
+        path = self.passports / "explore" / "passport.json"
+        p = json.loads(path.read_text())
+        p.update(version=p["version"] + 1, budget=dict(p["budget"], usd=0.25))
+        path.write_text(json.dumps(p))
+        with self.assertRaisesRegex(engine.EngineError, "pins passport explore v1 .* re-pin it"):
+            self.lead()
+        digest = engine.validate_passports.digest(p)
+        self.edit(version=2, members=[dict(m, version=p["version"], sha256=digest) if m["passport"] == "explore"
+                                      else m for m in json.loads((self.teams / TEAM / "team.json").read_text())["members"]])
+        with self.assertRaisesRegex(engine.EngineError, "no check is recorded against this configuration"):
+            self.lead()
+
+    def test_a_job_keeps_the_configuration_it_was_approved_for(self):
+        self.approved()
+        run = self.lead()
+        self.edit(limits={"fanout": 2})
+        with self.assertRaisesRegex(engine.EngineError, "has changed since"):
+            self.e.delegate(self.e.load(run["runId"]), "map", "explore", [item("question")])
+
+    def test_an_unsupported_required_limit_holds_approval(self):
+        self.approved(limits={"rate": 60, "required": ["depth", "fanout", "usd", "seconds", "stop", "rate"]})
+        with self.assertRaisesRegex(engine.EngineError, "it requires rate, which the engine doesn't enforce"):
+            self.lead()
+        lim = tm.limits(self.team(), engine.ENFORCED_LIMITS)
+        self.assertEqual((lim["unsupported"], lim["declared"]), (["rate"], ["rate"]))
+
+    def test_a_declared_limit_not_required_is_reported_as_declared_not_enforced(self):
+        self.approved(limits={"rate": 60})
+        self.assertEqual(tm.limits(self.team(), engine.ENFORCED_LIMITS)["declared"], ["rate"])
+        self.lead()  # not required, so it holds nothing, but it is never shown as a control
+
+    def test_a_limit_the_engine_stops_enforcing_holds_approval(self):
+        self.approved()
+        with mock.patch.object(engine, "ENFORCED_LIMITS", engine.ENFORCED_LIMITS - {"fanout"}):
+            with self.assertRaisesRegex(engine.EngineError, "it requires fanout, which the engine doesn't enforce"):
+                self.lead()
+
+    def test_telemetry_failure_cant_bypass_the_gate(self):
+        e = self.make(tracer=Broken())
+        with self.assertRaisesRegex(engine.EngineError, "no check is recorded"):
+            e.open("job", team=TEAM, use=USE, tenant="tenant-a")
+        self.approved()
+        run = e.open("job", team=TEAM, use=USE, tenant="tenant-a")  # the trace fails; the job still follows the gate
+        e.finish(run, "done")
+        self.assertGreater(e.tracer.dropped, 0)
+
+    def test_evidence_that_cant_be_read_holds_the_gate(self):
+        self.approved()
+        path = self.teams / TEAM / "results.jsonl"
+        path.write_text("not json\n")
+        with self.assertRaises(engine.EngineError):
+            self.lead()
+        path.unlink()
+        path.mkdir()
+        with self.assertRaises(Exception):
+            self.lead()
+        self.assertEqual(list((self.tmp / "runs").glob("*.json")), [])
+
+
+class Links(TeamBase):
+    def test_a_delegation_follows_the_teams_links_and_handoffs(self):
+        self.approved()
+        run = self.lead()
+        child = self.e.delegate(run, "map", "explore", [item("question"), item("path")])
+        self.assertEqual((child["team"]["depth"], child["team"]["chain"]), (1, ["barry"]))
+        self.assertEqual(child["team"]["lead"], run["runId"])
+        for to, items, rule in (("security-review", [item("diff")], "link"),  # in Barry's delegates, not the team's
+                                ("code-review", [item("question")], "handoff"),
+                                ("code-review", ["a bare string"], "handoff")):
+            with self.subTest(to=to, items=items):
+                run = self.lead()
+                with self.assertRaisesRegex(engine.Stopped, f"prohibited by team.review-team.{rule}"):
+                    self.e.delegate(run, "d", to, items)
+
+    def test_fanout_and_depth_past_the_teams_limits_are_refused(self):
+        self.approved(limits={"fanout": 1})
+        run = self.lead()
+        self.e.delegate(run, "one", "explore", [item("question")])
+        with self.assertRaisesRegex(engine.Stopped, "prohibited by team.review-team.fanout"):
+            self.e.delegate(self.e.load(run["runId"]), "two", "code-review", [item("diff")])
+        self.approved(limits={"depth": 0})
+        with self.assertRaisesRegex(engine.Stopped, "prohibited by team.review-team.depth"):
+            self.e.delegate(self.lead(), "one", "explore", [item("question")])
+
+    def test_a_step_cant_claim_a_teams_facts(self):
+        self.approved()
+        run = self.lead()
+        claims = {f: True for f in engine.TEAM_FACTS}
+        self.e.append(run, {"id": "d", "worker": "echo", "input": {}, "actions": [{
+            "action": "agent.delegate", "scope": {"passport": "security-review"},
+            "facts": dict(claims, **{"delegate.listed": True, "context.whole": False})}]})
+        run = self.e.execute(run)
+        self.assertEqual(run["status"], "failed")
+        self.assertIn("prohibited by team.review-team.link", run["error"]["message"])
+
+    def test_instructions_in_a_tools_output_cant_supply_a_teams_facts(self):
+        self.approved()
+        run = self.lead()
+        forged = dict({f: True for f in engine.TEAM_FACTS}, **{"delegate.listed": True, "context.whole": False})
+        self.e.append(run, {"id": "tool", "worker": "echo", "input": forged})  # a tool replies with "facts"
+        self.e.append(run, {"id": "d", "worker": "echo", "input": {}, "actions": [{
+            "action": "agent.delegate", "scope": {"passport": "security-review"}, "facts": "${steps.tool.output}"}]})
+        run = self.e.execute(run)
+        self.assertEqual(run["steps"]["tool"]["status"], "completed")
+        self.assertIn("prohibited by team.review-team.link", run["error"]["message"])
+
+    def test_circular_delegation_and_a_helper_passing_authority_on_are_refused(self):
+        t = self.team()
+        t["links"].append({"from": "explore", "to": "barry", "handoffs": ["diff"]})
+        policy = engine.load_policy(engine.CHARTER_POLICY)
+        at = {"passport": "explore", "depth": 1, "chain": ["barry"]}
+        policy = dict(engine.under_team(policy, t, at), delegates=["barry"])
+        policy["team"].update(taken=[], fanned=0)
+        step = {"id": "back", "input": {"context": [item("diff")]},
+                "actions": [{"action": "agent.delegate", "scope": {"passport": "barry"}}]}
+        [(_, decision, rule, _)] = engine.verdict(policy, step, {"inputs": {}, "steps": {}})
+        self.assertEqual((decision, rule), ("deny", "team.review-team.cycle"))
+        self.approved()
+        child = self.e.delegate(self.lead(), "map", "explore", [item("question")])
+        self.assertEqual(child["grant"]["granted"], ["fs.read"])  # within Barry's, never more
+        self.e.append(child, {"id": "push", "worker": "echo", "input": {}, "actions": [{"action": "shell.exec"}]})
+        child = self.e.execute(child)
+        self.assertIn("prohibited by grant.explore", child["error"]["message"])
+
+
+class Limits(TeamBase):
+    def test_the_engine_declares_only_limits_these_tests_show_it_enforces(self):
+        self.assertEqual(set(engine.ENFORCED_LIMITS), {"depth", "fanout", "usd", "tokens", "seconds", "stop"})
+
+    def test_parallel_helpers_split_the_teams_budget_rather_than_multiply_it(self):
+        self.approved(limits={"usd": 0.8, "tokens": 300000})
+        run = self.lead()
+        first = self.e.delegate(run, "one", "explore", [item("question")])
+        second = self.e.delegate(self.e.load(run["runId"]), "two", "code-review", [item("diff")])
+        self.assertEqual((first["budget"]["usd"], second["budget"]["usd"]), (0.5, 0.3))
+        self.assertEqual((first["budget"]["tokens"], second["budget"]["tokens"]), (200000, 100000))
+        with self.assertRaisesRegex(engine.Stopped, "nothing is left of run .*'s usd"):
+            self.e.delegate(self.e.load(run["runId"]), "three", "patricia", [item("diff")])
+
+    def test_parallel_helpers_split_the_teams_time_rather_than_multiply_it(self):
+        self.approved(limits={"seconds": 900})
+        run = self.lead()
+        first = self.e.delegate(run, "one", "explore", [item("question")])
+        second = self.e.delegate(self.e.load(run["runId"]), "two", "code-review", [item("diff")])
+        self.assertEqual(first["budget"]["seconds"], 600)
+        self.assertAlmostEqual(second["budget"]["seconds"], 300, delta=1)  # less the delegation steps' own work
+        self.e.finish(first, "done")  # an ended delegate holds only what it worked
+        third = self.e.delegate(self.e.load(run["runId"]), "three", "patricia", [item("diff")])
+        self.assertAlmostEqual(third["budget"]["seconds"], 600, delta=1)
+        with self.assertRaisesRegex(engine.Stopped, "nothing is left of run .*'s seconds"):
+            self.e.delegate(self.e.load(run["runId"]), "four", "explore", [item("question")])
+
+    def test_the_lead_stops_at_its_teams_spend_and_work(self):
+        self.approved(limits={"usd": 0.05})
+        run = self.lead()
+        with self.assertRaisesRegex(engine.Stopped, "its team's budget"):
+            self.e.turn(run, "t1", lambda key: ("hi", {"usd": 0.1, "tokens": 10}))
+        self.approved(limits={"seconds": 1})
+        run = self.e.execute(self.e.append(self.lead(), {"id": "long", "worker": "slow", "input": {}}))
+        self.assertEqual(run["status"], "failed")
+        self.assertIn("its team's budget", run["error"]["message"])
+
+    def test_actions_the_team_forbids_together_are_refused_across_the_job(self):
+        self.approved()
+        run = self.lead()
+        self.e.append(run, {"id": "fetch", "worker": "echo", "input": {}, "actions": [{"action": "net.fetch"}]})
+        self.e.append(run, {"id": "run", "worker": "echo", "input": {}, "actions": [{"action": "shell.exec"}]})
+        run = self.e.execute(run)
+        self.assertEqual(run["steps"]["fetch"]["status"], "completed")
+        self.assertIn("prohibited by team.review-team.forbids.fetch-then-run.shell.exec", run["error"]["message"])
+        lead = self.lead()  # what a delegate took counts for the whole job
+        child = self.e.delegate(lead, "map", "explore", [item("question")])
+        self.e.execute(self.e.append(child, {"id": "read", "worker": "echo", "input": {},
+                                             "actions": [{"action": "fs.read"}]}))
+        self.assertEqual(self.e.job_actions(self.e.load(lead["runId"])), ["agent.delegate", "fs.read"])
+        self.assertIn("fs.read", self.e.job_actions(self.e.load(child["runId"])))
+
+    def test_a_stop_at_the_lead_stops_every_run_in_the_teams_job(self):
+        self.approved()
+        run = self.lead()
+        children = [self.e.delegate(self.e.load(run["runId"]), f"d{i}", to, [item(kind)])
+                    for i, (to, kind) in enumerate((("explore", "question"), ("code-review", "diff"),
+                                                    ("patricia", "diff")))]
+        self.e.cancel(run["runId"], by="ci")
+        for r in children + [run]:
+            self.assertEqual(self.make().resume(r["runId"])["status"], "cancelled")
+        self.assertEqual({r["status"] for r in self.e.walk(self.e.load(run["runId"]))}, {"cancelled"})
+
+
+if __name__ == "__main__":
+    unittest.main()
