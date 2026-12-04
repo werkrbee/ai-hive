@@ -28,10 +28,20 @@ and renders the same ruleset into whatever instruction file each harness reads.
 
 The Charter always applies; the design consistency standard applies only to a product
 that adopts it. For its design reviews, use the [platform parity matrix](rules/native-platform-product-group-design-consistency/references/platform-parity-matrix.md).
-Render the product standard with `--ruleset native-platform-product-group-design-consistency`
-(PowerShell: `-Ruleset native-platform-product-group-design-consistency`). The
-installer replaces its target instruction files; compose the standard with the
-Queen's Charter in the product's canonical instructions before installing both.
+The installer writes one ruleset to each file it targets and replaces what was there,
+and most harnesses share one file, so it can't install both into it. A product that
+adopts the standard joins the two into its instruction files, the Charter first:
+
+```bash
+cat rules/queen-charter/AGENTS.md \
+    rules/native-platform-product-group-design-consistency/AGENTS.md > /path/to/product/AGENTS.md
+```
+
+and copies the result to each other shared file it uses (`CLAUDE.md`,
+`.github/copilot-instructions.md`, `GEMINI.md`), without running the installer over
+them afterwards. Cursor keeps one rule file per ruleset, so for Cursor run the installer
+once per ruleset (`--ruleset native-platform-product-group-design-consistency`).
+
 
 **The Charter Keeper.** Patricia keeps and enforces the law; how it's maintained,
 amended, and enforced is documented in

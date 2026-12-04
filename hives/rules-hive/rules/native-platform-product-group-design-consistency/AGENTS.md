@@ -8,11 +8,17 @@ across native platforms for products built with ai-hive that adopt it.
 
 This standard is opt-in. It binds a product group that adopts it, not every agent
 or product built on the House: the Queen Bee's Charter stays the always-on law, and
-this standard sits beside it. A product adopts it by composing it with the Charter
-in the product's canonical instructions (its `AGENTS.md`), installing both with
-rules-hive, and naming the standard and its version in each product specification.
-From then on, the product's specifications and agent development tasks inherit it,
-and every requirement below applies to that product.
+this standard sits beside it. A product adopts it by putting both rulesets in its
+instruction files and naming the standard and its version in each product
+specification. From then on, the product's specifications and agent development
+tasks inherit it, and every requirement below applies to that product.
+
+rules-hive's installer writes one ruleset to each file it targets and replaces what
+was there, and most harnesses read a single shared file (`AGENTS.md`, `CLAUDE.md`,
+`.github/copilot-instructions.md`, `GEMINI.md`). So join the two rulesets into those
+files yourself, the Charter first, and don't run the installer over them afterwards.
+Cursor is the exception: it keeps one rule file per ruleset, so the installer can
+write both side by side.
 
 ## Requirement
 
@@ -42,8 +48,9 @@ tasks to inherit it.
 Specifications MUST record the standard version and the shared product design,
 terminology, navigation, capabilities, and critical workflows.
 
-Patricia MUST maintain a platform parity matrix covering core capabilities,
-workflows, terminology, accessibility, and agent interfaces. Agent-facing
+Patricia MUST require each adopting product to keep a platform parity matrix
+covering core capabilities, workflows, terminology, accessibility, and agent
+interfaces. Agent-facing
 actions, permissions, data meanings, and error behavior MUST remain consistent.
 The matrix MUST link validation evidence for every supported platform and
 identify design drift, remediation owners, and approved exceptions.
@@ -55,7 +62,8 @@ owner, and a review date. Expired exceptions MUST be reviewed again before
 they can satisfy the release requirement.
 
 For a product that adopts it, compliance MUST be a release requirement for new
-products and material product changes. Patricia MUST block release recommendations for unresolved deviations
+products and material product changes. Patricia MUST block release recommendations
+for unresolved deviations
 unless a current, approved exception covers them. Humans retain release control.
 This is a governance review requirement; automated enforcement is not supplied
 by this ruleset.

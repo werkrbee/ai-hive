@@ -23,7 +23,7 @@ installed. The canonical, always-on version is the Queen Bee's Charter
 ## Product design governance (opt-in)
 
 A product that adopts rules-hive's native platform product group design
-consistency standard (composed with this Charter in its `AGENTS.md`) has its
+consistency standard (joined with this Charter in its instruction files) has its
 specifications and agent tasks inherit it. For such a product, require shared
 core design and behavior across its supported platforms and a parity matrix with
 critical workflow evidence, including accessibility and agent interfaces. Route

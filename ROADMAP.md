@@ -88,13 +88,13 @@ consistency, as an opt-in standard, after it.
   with evidence, unknowns and acceptance criteria before Barry plans the work. Clear fixes
   and explicit edits skip it. It ships in `werkrbee-core`, and Barry's passport v7 pins
   the step with a new baseline. (#52, PR #53)
-- **Native platform design consistency (rules-hive) (done).** A versioned, opt-in standard, held by
-  Patricia, for keeping a product's desktop, mobile and web clients consistent, with a
-  platform parity matrix, human-approved exceptions and drift remediation through Barry.
-  A product adopts it beside the Charter, which it leaves unchanged. For that product,
-  compliance is a release requirement: Patricia blocks a release recommendation while
-  drift has no approved exception. Automated release enforcement is outside it.
-  (#38, PR #39)
+- **Native platform design consistency (rules-hive) (done).** A versioned, opt-in
+  standard, held by Patricia, for keeping a product's desktop, mobile and web clients
+  consistent, with a platform parity matrix, human-approved exceptions and drift
+  remediation through Barry. A product adopts it beside the Charter, which it leaves
+  unchanged. For that product, compliance is a release requirement: Patricia blocks a
+  release recommendation while drift has no approved exception. Automated release
+  enforcement is outside it. (#38, PR #39)
 
 ## P2 — ecosystem & payments
 
