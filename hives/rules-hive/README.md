@@ -39,9 +39,11 @@ cat rules/queen-charter/AGENTS.md \
 
 and copies the result to each other shared file it uses (`CLAUDE.md`,
 `.github/copilot-instructions.md`, `GEMINI.md`), without running the installer over
-them afterwards. Cursor keeps one rule file per ruleset, so for Cursor run the installer
-once per ruleset (`--ruleset native-platform-product-group-design-consistency`).
-
+them afterwards. Cursor, Devin Desktop and Cline keep one rule file per ruleset, so for
+them run the installer once per ruleset, naming the harness so it writes nothing else:
+`--harness cursor --ruleset native-platform-product-group-design-consistency`
+(PowerShell: `-Harness cursor -Ruleset native-platform-product-group-design-consistency`).
+Without `--harness`, it writes to its default harnesses, shared files included.
 
 **The Charter Keeper.** Patricia keeps and enforces the law; how it's maintained,
 amended, and enforced is documented in
