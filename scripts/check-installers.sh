@@ -61,13 +61,85 @@ run() {
   if out=$("$@" 2>&1); then pass "$label"; else flunk "$label"; printf '%s\n' "$out" | sed 's/^/      /'; fi
 }
 
-run "skills-hive install.sh" \
-  bash hives/skills-hive/scripts/install.sh --global --all --harness claude-code --harness cursor
-if [ -n "$(find "$HOME/.claude/skills" -name SKILL.md 2>/dev/null)" ]; then
-  pass "skills-hive installed SKILL.md files"
+# Verify complete skill directories and the exact selection, not just any SKILL.md.
+check_skills() {
+  local label="$1" dest="$2"; shift 2
+  local skill expected actual
+  expected=$(printf '%s\n' "$@" | sort)
+  actual=$(find "$dest" -mindepth 1 -maxdepth 1 -type d -exec basename {} \; 2>/dev/null | sort)
+  if [ "$actual" = "$expected" ]; then pass "$label selection"; else flunk "$label selection"; fi
+  for skill in "$@"; do
+    if diff -r "hives/skills-hive/skills/$skill" "$dest/$skill" >/dev/null 2>&1; then
+      pass "$label $skill contents"
+    else
+      flunk "$label $skill contents"
+    fi
+  done
+}
+
+# copy_house DIR — a minimal House (the harness registry and skills-hive) in DIR, so an
+# install into the hive's own project paths stays out of the real checkout.
+copy_house() {
+  mkdir -p "$1/scripts" "$1/hives"
+  cp harnesses.json "$1/"
+  cp scripts/harnesses.py "$1/scripts/"
+  cp -R hives/skills-hive "$1/hives/skills-hive"
+}
+
+copy_house "$sandbox/house"
+skill_installer="$sandbox/house/hives/skills-hive/scripts/install.sh"
+run "skills-hive default project install" bash "$skill_installer"
+check_skills "skills-hive default project" "$sandbox/house/hives/skills-hive/.cursor/skills" barry discover-outcomes
+
+run "skills-hive default global install" bash "$skill_installer" --global --harness cursor --harness claude-code
+for dest in "$HOME/.cursor/skills" "$HOME/.claude/skills"; do
+  check_skills "skills-hive default global $dest" "$dest" barry discover-outcomes
+done
+
+run "skills-hive explicit Barry install" bash "$skill_installer" --global --harness codex --skill barry
+check_skills "skills-hive explicit Barry" "$(python3 scripts/harnesses.py path skills global codex)" barry discover-outcomes
+
+# Selecting the dependency explicitly, in either order, must not install it twice.
+for first in barry discover-outcomes; do
+  second=barry
+  [ "$first" = barry ] && second=discover-outcomes
+  dest_home="$sandbox/explicit-$first"
+  out=$(HOME="$dest_home" bash "$skill_installer" --global --harness cursor --skill "$first" --skill "$second" 2>&1); code=$?
+  if [ "$code" -eq 0 ] && [ "$(printf '%s\n' "$out" | grep -c '^installed: discover-outcomes ->')" -eq 1 ]; then
+    pass "skills-hive explicit dependency after $first installed once"
+  else
+    flunk "skills-hive explicit dependency after $first installed once"
+    printf '%s\n' "$out" | sed 's/^/      /'
+  fi
+  check_skills "skills-hive explicit dependency after $first" "$dest_home/.cursor/skills" barry discover-outcomes
+done
+
+for skill in patricia discover-outcomes; do
+  dest_home="$sandbox/only-$skill"
+  run "skills-hive $skill only" env HOME="$dest_home" bash "$skill_installer" --global --harness cursor --skill "$skill"
+  check_skills "skills-hive $skill only" "$dest_home/.cursor/skills" "$skill"
+done
+
+# A damaged source must fail before installing Barry without its dependency.
+copy_house "$sandbox/missing-dependency"
+rm "$sandbox/missing-dependency/hives/skills-hive/skills/discover-outcomes/SKILL.md"
+dest_home="$sandbox/missing-home"
+out=$(HOME="$dest_home" bash "$sandbox/missing-dependency/hives/skills-hive/scripts/install.sh" --global --harness cursor --skill barry 2>&1); code=$?
+if [ "$code" -ne 0 ] && [ ! -e "$dest_home/.cursor/skills/barry" ] \
+  && printf '%s\n' "$out" | grep -q '^error: discover-outcomes '; then
+  pass "skills-hive missing dependency fails before copying"
 else
-  flunk "skills-hive installed no SKILL.md files"
+  flunk "skills-hive missing dependency fails before copying"
+  printf '%s\n' "$out" | sed 's/^/      /'
 fi
+
+all_home="$sandbox/all-home"
+run "skills-hive install.sh" \
+  env HOME="$all_home" bash hives/skills-hive/scripts/install.sh --global --all --harness claude-code --harness cursor
+for dest in "$all_home/.claude/skills" "$all_home/.cursor/skills"; do
+  # shellcheck disable=SC2046  # skill directory names have no spaces
+  check_skills "skills-hive all $dest" "$dest" $(ls hives/skills-hive/skills)
+done
 
 run "rules-hive install.sh" bash hives/rules-hive/scripts/install.sh --dir "$proj"
 if [ -s "$proj/AGENTS.md" ]; then pass "rules-hive wrote AGENTS.md"; else flunk "rules-hive wrote no AGENTS.md"; fi
@@ -194,6 +266,28 @@ run "plugins-hive install.py --dry-run" \
   python3 hives/plugins-hive/scripts/install.py --dir "$proj" --hives-dir hives --dry-run
 run "projects-hive init.py --dry-run" \
   python3 hives/projects-hive/scripts/init.py --name ci-smoke --dir "$sandbox/new" --hives-dir hives --dry-run
+# knowledge-hive and workflows-hive: a real install into the sandbox project, then a second
+# that must overwrite nothing.
+run "knowledge-hive install.py --dry-run" \
+  python3 hives/knowledge-hive/scripts/install.py --dir "$proj" --dry-run
+run "knowledge-hive install.py" python3 hives/knowledge-hive/scripts/install.py --dir "$proj"
+run "knowledge-hive install.py's knowledge/ checks clean" \
+  python3 hives/knowledge-hive/scripts/check_knowledge.py "$proj/knowledge"
+run "workflows-hive install.py --dry-run" \
+  python3 hives/workflows-hive/scripts/install.py --dir "$proj" --workflow word-count --dry-run
+run "workflows-hive install.py" \
+  python3 hives/workflows-hive/scripts/install.py --dir "$proj" --workflow word-count
+snapshot=$(find "$proj/knowledge" "$proj/workflows" -type f -exec cksum {} + | sort)
+k_out=$(python3 hives/knowledge-hive/scripts/install.py --dir "$proj" 2>&1)
+w_out=$(python3 hives/workflows-hive/scripts/install.py --dir "$proj" --workflow word-count 2>&1)
+if [ "$snapshot" = "$(find "$proj/knowledge" "$proj/workflows" -type f -exec cksum {} + | sort)" ] \
+  && printf '%s\n' "$k_out" | grep -q 'never overwritten' \
+  && printf '%s\n' "$w_out" | grep -q 'never overwritten'; then
+  pass "knowledge-hive and workflows-hive installers overwrite nothing a product has"
+else
+  flunk "knowledge-hive and workflows-hive installers overwrite nothing a product has"
+  printf '%s\n' "$k_out" "$w_out" | sed 's/^/      /'
+fi
 
 # agents-hive: entra.sh plans before it asks, against a stubbed az.
 run "agents-hive entra.sh plan and refusals (stubbed az)" \
@@ -447,6 +541,10 @@ run "workflows-hive engine library tests" python3 -B -m unittest discover -s hiv
 # agents-hive: passports only narrow their contracts, pins match, cards link them, and the
 # trust evaluation judges drift and gates promotion.
 run "agents-hive passport and trust evaluation tests" python3 -B -m unittest discover -s hives/agents-hive/tests
+# rules-hive: the policy checker on a product's own policies, extending the pinned Charter.
+run "rules-hive product policy tests" python3 -B -m unittest discover -s hives/rules-hive/tests
+# plugins-hive: a pack's knowledge and workflows install into a product and overwrite nothing.
+run "plugins-hive pack install tests" python3 -B -m unittest discover -s hives/plugins-hive/tests
 # The harness registry: a matrix row's claims name their evidence, and the table is current.
 run "harness registry tests" python3 -B -m unittest discover -s scripts/tests
 # Harness conformance: install the House for every harness with install paths, from a copy

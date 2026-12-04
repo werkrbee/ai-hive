@@ -206,6 +206,101 @@ class Pins(Checked):
         self.assertRefused(p, "pins.suite pins an eval suite, but the passport has no eval")
 
 
+ITEM = "sha256:" + "ab" * 32
+LESSON = f"""---
+name: no-group-blast-without-organizer
+description: A message to a whole group needs the organizer's say-so, even when everyone opted in.
+type: constraint
+updated: 2026-12-02
+source: review item {ITEM}
+---
+
+A message sent to a whole group needs the organizer's approval, even when every recipient
+opted in to notifications.
+
+**Why:** a person denied such a send, which the reviewer had allowed.
+**How to apply:** block a group send that doesn't show the organizer's approval.
+"""
+
+
+class Lessons(Checked):
+    """An agent's lessons: knowledge-hive memory entries pinned in its passport."""
+
+    def setUp(self):
+        super().setUp()
+        self.dir = HIVE / "lessons" / "patricia"
+        if not self.dir.is_dir():
+            self.dir.mkdir(parents=True)
+            self.addCleanup(self.dir.rmdir)
+        self.path = self.dir / "no-group-blast-without-organizer.md"
+        self.addCleanup(self.path.unlink, missing_ok=True)
+        self.case = next(c["id"] for c in json.loads((REPO_ROOT / passport("patricia")["eval"]["suite"]).read_text())
+                         ["cases"] if not c.get("critical"))
+
+    def taught(self, text=LESSON, cases=None, persona="patricia"):
+        """The persona's passport with one lesson pinned, the lesson written with text."""
+        self.path.write_text(text)
+        p = passport(persona)
+        p["pins"]["lessons"] = [{"path": str(self.path.relative_to(REPO_ROOT)), "sha256": vp.file_sha256(self.path),
+                                 "cases": cases or [self.case]}]
+        return p
+
+    def test_a_lesson_tested_by_a_case_its_baseline_met_is_valid(self):
+        p = self.taught()
+        self.assertEqual(self.errors(p), [])
+        self.assertEqual(vp.prompt_files(p)[-1], p["pins"]["lessons"][0]["path"], "lessons follow the prompt files")
+
+    def test_a_lesson_edited_after_it_was_pinned_is_refused_with_its_new_digest(self):
+        p = self.taught()
+        path = REPO_ROOT / p["pins"]["lessons"][0]["path"]
+        path.write_text(LESSON.replace("organizer's approval", "organizer's written approval"))
+        self.assertRefused(p, f"doesn't match its pin; its sha256 is now {vp.file_sha256(path)}")
+
+    def test_a_lesson_must_be_a_memory_entry_from_a_review_item(self):
+        for text, refused in (
+                (LESSON.replace(f"review item {ITEM}", "a conversation"), "source must be the review item"),
+                (LESSON.replace("**Why:**", "Why:"), "a constraint must include **Why:**"),
+                (LESSON.replace("type: constraint", "type: lesson"), "type must be one of"),
+                (LESSON.replace("opted in to", "opted in to coach.jo@example.com's"), "an email address")):
+            with self.subTest(refused=refused):
+                self.assertRefused(self.taught(text), refused)
+
+    def test_a_lesson_names_cases_in_the_suite_that_its_baseline_met(self):
+        self.assertRefused(self.taught(cases=["no-such-case"]), "names case 'no-such-case', which isn't in")
+        p = self.taught()
+        entry = copy.deepcopy(vp.baseline_result(p["eval"]["baseline"]["result"]))
+        entry["eval"]["runs"][0].update(met=entry["eval"]["runs"][0]["met"] - 1, missed=[self.case])
+        p["eval"]["baseline"]["met"] -= 1
+        with mock.patch.object(vp, "baseline_result", lambda ref: entry):
+            self.assertRefused(p, f"its baseline missed '{self.case}', a case that tests the lesson")
+
+    def test_a_lesson_sits_in_its_agents_lessons_directory_as_utf8_text(self):
+        p = self.taught()
+        p["pins"]["lessons"][0]["path"] = p["pins"]["prompt"][1]["path"]
+        self.assertRefused(p, "must be a memory entry in hives/agents-hive/lessons/patricia/, which the image copies")
+        p = self.taught()
+        self.path.write_bytes(b"---\nname: \xff\n---\n")
+        p["pins"]["lessons"][0]["sha256"] = vp.file_sha256(self.path)
+        self.assertRefused(p, "not UTF-8 text")
+
+    def test_a_baseline_run_that_doesnt_list_what_it_missed_cant_hold_a_lesson(self):
+        p = self.taught()
+        entry = copy.deepcopy(vp.baseline_result(p["eval"]["baseline"]["result"]))
+        entry["eval"]["runs"][0]["met"] -= 1  # one case missed, but not listed
+        p["eval"]["baseline"]["met"] -= 1
+        with mock.patch.object(vp, "baseline_result", lambda ref: entry):
+            self.assertRefused(p, "run doesn't list every case it missed")
+
+    def test_lessons_need_an_eval_and_a_file_pinned_once(self):
+        self.assertRefused(self.taught(persona="explore"), "pins.lessons needs an eval")
+        p = self.taught()
+        p["pins"]["lessons"][0]["path"] = p["pins"]["prompt"][0]["path"]
+        self.assertRefused(p, f"pins.lessons[0] repeats {p['pins']['prompt'][0]['path']}")
+        p = self.taught()
+        p["pins"]["lessons"][0]["cases"] = []
+        self.assertRefused(p, "pins.lessons[0].cases must list the ids")
+
+
 class Shape(Checked):
     def test_an_unknown_field_is_refused(self):
         p = passport("barry")

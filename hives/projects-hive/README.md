@@ -13,8 +13,8 @@
 The **containers** layer of the House of Hives — *where it all comes together per
 initiative*. A **scaffold** is a project template plus a manifest naming which
 [plugins-hive](https://github.com/werkrbee/ai-hive/tree/main/hives/plugins-hive) pack to install. Running
-it creates the project from the template, then fans the pack out to all four core
-hives — so a new initiative starts fully equipped.
+it creates the project from the template, then fans the pack out to the hives it
+names — so a new initiative starts fully equipped.
 
 ## Scaffolds
 
@@ -78,11 +78,12 @@ you really mean to.
    and **rules + tools + agents** into the new project, for each harness.
 
 The result: a project with `AGENTS.md`/`CLAUDE.md` (the charter), MCP configs, the
-review agents, and Barry + Patricia available — ready to open in any harness.
+review agents, a `knowledge/` directory to keep its state, and Barry + Patricia
+available — ready to open in any harness.
 
 ## Getting the hives
 
-projects-hive calls plugins-hive, which calls the four core hives. All of them live in
+projects-hive calls plugins-hive, which calls the hives its pack names. All of them live in
 the [ai-hive](https://github.com/werkrbee/ai-hive) monorepo under `hives/`, so one clone
 gets them all. Pass `--hives-dir` if your hives live somewhere else.
 

@@ -20,9 +20,9 @@
       "type": "string"
     },
     "extends": {
-      "description": "A policy this one adds to, as a path from the repo root. Its actions, prohibitions and mandates apply too, after this policy's own.",
+      "description": "A policy this one adds to. In this repo, a path from the repo root, under hives/; in a product, a path relative to this policy, starting ./ or ../, which can reach the Charter's policy in a pinned copy of ai-hive. Its actions, prohibitions and mandates apply too, after this policy's own.",
       "type": "string",
-      "pattern": "^hives/"
+      "pattern": "^(hives/|\\.\\.?/)"
     },
     "actions": {
       "description": "Actions this policy adds to the permission vocabulary in agents-hive's execution-contract schema. Product actions are namespaced, e.g. lineup.event.cancel. An action can't be redeclared, here or by a policy that extends this one.",

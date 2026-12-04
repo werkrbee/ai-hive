@@ -1,9 +1,10 @@
 #!/usr/bin/env python3
-"""Install a plugins-hive pack — one command that fans out to all four hives.
+"""Install a plugins-hive pack — one command that fans out to the hives it names.
 
 A pack is a manifest (packs/<name>/pack.json) that names which skills, rules,
-MCP servers, and agents to install, and for which harnesses. This installer
-resolves the sibling hives (ai-hive's hives/) and invokes each hive's own
+MCP servers, and agents to install, and for which harnesses, whether to start the
+product's knowledge/ directory, and which workflow plans to place in it. This
+installer resolves the sibling hives (ai-hive's hives/) and invokes each hive's own
 installer, so the whole House ships together.
 
 Usage:
@@ -36,25 +37,32 @@ def hive_path(hives_dir, name):
 
 def run(cmd, dry):
     printable = " ".join(str(c) for c in cmd)
-    print(f"$ {printable}")
+    print(f"$ {printable}", flush=True)
     if dry:
         return
     subprocess.run(cmd, check=True)
 
 
-def main():
-    ap = argparse.ArgumentParser(description="Install a plugins-hive pack across all four hives.")
+def main(argv=None):
+    ap = argparse.ArgumentParser(description="Install a plugins-hive pack across the hives it names.")
     ap.add_argument("pack", nargs="?", default="werkrbee-core", help="Pack name under packs/ (default: werkrbee-core)")
-    ap.add_argument("--dir", default=".", help="Project directory for rules/mcp/agents (default: current)")
+    ap.add_argument("--dir", default=".", help="Project directory for rules/mcp/agents/knowledge/workflows (default: current)")
     ap.add_argument("--hives-dir", default="", help="Directory containing the *-hive dirs, e.g. ai-hive's hives/ (default: ./hives or sibling dirs)")
     ap.add_argument("--dry-run", action="store_true")
-    args = ap.parse_args()
+    args = ap.parse_args(argv)
 
     manifest_path = REPO_ROOT / "packs" / args.pack / "pack.json"
     if not manifest_path.is_file():
         print(f"pack not found: {manifest_path}", file=sys.stderr)
         sys.exit(1)
     pack = json.loads(manifest_path.read_text())
+    if not isinstance(pack.get("knowledge", False), bool):
+        print(f"{manifest_path}: knowledge must be true or false", file=sys.stderr)
+        sys.exit(1)
+    workflows = pack.get("workflows", [])
+    if not isinstance(workflows, list) or not all(isinstance(w, str) and w for w in workflows):
+        print(f"{manifest_path}: workflows must be a list of plan names", file=sys.stderr)
+        sys.exit(1)
 
     hives_dir = resolve_hives_dir(args.hives_dir)
     harnesses = pack.get("harnesses", [])
@@ -110,6 +118,26 @@ def main():
             run(cmd, args.dry_run)
         else:
             missing.append("agents-hive")
+
+    # 5) knowledge (the product's knowledge/ directory, started from the template; never overwritten)
+    if pack.get("knowledge"):
+        d = hive_path(hives_dir, "knowledge")
+        if d:
+            cmd = ["python3", str(d / "scripts/install.py"), "--dir", args.dir]
+            run(cmd + (["--dry-run"] if args.dry_run else []), False)
+        else:
+            missing.append("knowledge-hive")
+
+    # 6) workflows (plans placed in the product's workflows/; the engine runs from ai-hive)
+    if workflows:
+        d = hive_path(hives_dir, "workflows")
+        if d:
+            cmd = ["python3", str(d / "scripts/install.py"), "--dir", args.dir]
+            for w in workflows:
+                cmd += ["--workflow", w]
+            run(cmd + (["--dry-run"] if args.dry_run else []), False)
+        else:
+            missing.append("workflows-hive")
 
     print()
     if missing:

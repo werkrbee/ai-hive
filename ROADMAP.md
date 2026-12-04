@@ -63,13 +63,15 @@ They include the deploy work's two follow-ups: a narrower Foundry role for its i
 
 Tracked on the `P1.1 — product adoption` milestone. Gaps a product hits when it adopts
 ai-hive, found while writing the adoption guide and reconciling the repo with
-`workflows-hive` and `knowledge-hive`. One of its three items is done, in 0.6.0.
+`workflows-hive` and `knowledge-hive`. All three items are done: model calls in 0.6.0,
+checking a product's own files in 0.20.0, and installing every hive from a pack after it.
 
-- **Check a product's own files (rules-hive, agents-hive).** Let the approval-policy and
-  contract checkers check a product's files, with `extends` pointing into its pinned copy
-  of ai-hive. (#65)
-- **Install every hive from a pack (plugins-hive).** Let packs install `workflows-hive` and
-  `knowledge-hive`, starting with what installing each one means. (#66)
+- **Check a product's own files (rules-hive, agents-hive) (done).** Let the approval-policy
+  and contract checkers check a product's files, with `extends` pointing into its pinned
+  copy of ai-hive. (#65)
+- **Install every hive from a pack (plugins-hive) (done).** Let packs install
+  `workflows-hive` and `knowledge-hive`, starting with what installing each one means.
+  (#66)
 - **Call any generally available model (agents-hive) (done).** Let the A2A server call
   any model the Foundry catalog lists as generally available in its region, not only
   those served through the Anthropic or OpenAI APIs, with the catalog as the source of
@@ -78,12 +80,14 @@ ai-hive, found while writing the adoption guide and reconciling the repo with
 ## P1.2 — product practice
 
 Tracked on the `P1.2 — product practice` milestone. How a product is built on the House,
-not just assembled from it. Both items have an open pull request.
+not just assembled from it. Outcome discovery is done after 0.21.0; design consistency
+has an open pull request.
 
-- **Discover customer outcomes before planning (skills-hive).** A portable
+- **Discover customer outcomes before planning (skills-hive) (done).** A portable
   `discover-outcomes` skill that turns an ambiguous product request into an outcome brief
   with evidence, unknowns and acceptance criteria before Barry plans the work. Clear fixes
-  and explicit edits skip it. The PR adds it to `werkrbee-core`. (#52, PR #53)
+  and explicit edits skip it. It ships in `werkrbee-core`, and Barry's passport v7 pins
+  the step with a new baseline. (#52, PR #53)
 - **Native platform design consistency (rules-hive).** A versioned standard, held by
   Patricia, for keeping a product's desktop, mobile and web clients consistent, with a
   platform parity matrix, human-approved exceptions and drift remediation through Barry.
@@ -181,7 +185,7 @@ shareholder letter against the repo (`docs/frontier-ecosystem.md`).
   that narrows what it does next, never widens it. (#145)
 - **Review decisions become eval cases (agents-hive, workflows-hive) (done).** Answered items and
   drift are proposed as cases, added through a reviewed change. (#146)
-- **Lessons that outlive the model (knowledge-hive).** Plain-text lessons pinned in the
+- **Lessons that outlive the model (knowledge-hive) (done).** Plain-text lessons pinned in the
   passport; a model swap must pass the eval with them. (#147)
 
 ## P2.3 — harness alignment

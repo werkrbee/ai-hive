@@ -2,8 +2,8 @@
 """Write hive_a2a's config.toml from the environment the Container App or job sets
 (main.bicep), for Patricia or, with PERSONA=barry, for hosted Barry.
 
-The prompt files are the ones the persona's passport pins, in its order, and each must
-match its pinned digest, or this exits without writing a config, so the container doesn't
+The prompt files are the ones the persona's passport pins, in its order, then its lessons,
+and each must match its pinned digest, or this exits without writing a config, so the container doesn't
 start on a prompt the passport doesn't pin. Patricia's app and her weekly eval job each
 keep a ledger on the share (LEDGER) and count the other's toward the ceiling
 (SHARED_LEDGERS). Her [limits] hold an allowance of its own for each client in
@@ -45,11 +45,12 @@ def number(name, value):
 
 
 def pinned_prompts(root, persona="patricia"):
-    """The prompt files the persona's passport pins, as paths from the repo root, each
-    checked against its digest."""
+    """The prompt files the persona's passport pins, then its lessons, as paths from the
+    repo root, each checked against its digest."""
     path = Path(root) / "hives" / "agents-hive" / "passports" / persona / "passport.json"
     try:
-        pins = json.loads(path.read_text(encoding="utf-8"))["pins"]["prompt"]
+        pinned = json.loads(path.read_text(encoding="utf-8"))["pins"]
+        pins = pinned["prompt"] + pinned.get("lessons", [])
     except (OSError, ValueError, KeyError, TypeError) as e:
         sys.exit(f"error: can't read the prompt files {path} pins ({e})")
     for pin in pins:
