@@ -153,6 +153,17 @@ Azure roles, so `entra.sh --identity` makes them, once, after the first deploy w
 prints his principal id. Patricia's server adds his identity's client id to her allowed
 clients itself.
 
+**Prompt.** His system prompt is exactly the prompt files his passport pins (the
+Charter, `barry/SKILL.md` and `references/fleet.md`), then the server's fixed hosted
+instructions, which limit him to the tools a caller offers: delegation to other agents and
+the caller's own tools, with no shell, file system or web fetch. The skills his SKILL.md
+names for a harness, such as `discover-outcomes` for an ambiguous product request or
+`review-code`, aren't in the image and aren't his to call here; a caller sends him a goal,
+not a request to discover. His results on the 15-goal suite didn't change with the
+skill's step in his SKILL.md: passport v7's baseline met 15 of 15, as v6's did, though no
+goal is an ambiguous product request. Adding a skill to his hosted prompt
+would mean pinning it, copying it into the image and recording a new baseline.
+
 **Callers.** `./entra.sh --agent barry <caller>...` makes his API app, with the
 `Orchestration.Request` and `Orchestration.Approve` app roles, v2 tokens and assignment
 required, and one client app per caller, `<caller>-barry-client`, granted both. In
