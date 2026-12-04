@@ -323,6 +323,53 @@ nothing private.
 passports and versions, the digest of the narrowed grant and the digests of the context
 items passed.
 
+## Teams
+
+Added after acceptance (#413). Each control above holds one agent, but a product relies on
+a whole workflow: agents handing work and information to each other and reaching tools,
+where a job split among them could do what none of them may do alone. A team holds the
+assembled workflow the way a passport holds one agent, and extends the same controls
+rather than adding a policy engine, an evaluator or a ledger.
+
+**The definition.** A team is one JSON file per team at
+`hives/agents-hive/teams/<team>/team.json`, checked against `schema/team.schema.json`. It
+names its accountable owner, its lead, each member's passport by name, version and digest,
+where each runs (a harness in `harnesses.json`, or hosted behind its Agent Card), its MCP
+tools, which member may delegate to which (each link also in the delegator's
+`delegates`, with no cycle), the kinds of context item each link carries, the limits the
+whole job shares, and pairs of actions it forbids together. Like a passport, it points at
+what it relies on and copies none of it.
+
+**The configuration.** A team's configuration digest covers the team file, each member's
+passport, policy file and route, each tool's server config, the limits the engine
+enforces and the cases a check runs. Every check names the digest it tested, and so does
+every approval. A material change, to a participant, route, tool, permission, policy,
+handoff or link, gives a new digest, so prior evidence no longer counts and the use is
+held. That is deliberately coarse: any change holds every use of the team, rather than
+working out which uses it touched.
+
+**Limits that are enforced.** The workflows-hive engine declares the limits it enforces,
+and tests each: delegation depth and fan-out in a team's job, usd and tokens, seconds of
+work, and a stop that reaches every run. The team's usd, tokens and seconds are carved
+down the job's tree as a delegate's budget is, so helpers in parallel split the budget
+rather than multiply it. A limit the team requires that the engine doesn't enforce holds
+approval, and one only written in the team is reported as declared, never as a control.
+
+**Checks.** `team.py check` runs synthetic cases against the engine offline, with stub
+workers and no model: a whole-job stop at the lead, a compromised helper, instructions
+arriving through a peer's handoff, circular delegation, authority passed through another
+agent, excessive fan-out, depth and budget, and two allowed actions the team forbids
+together. Each is required. The result is a `check` in the team's `results.jsonl`, with a
+`team` object naming the configuration.
+
+**Approval.** A team's use is approved through the review queue, as a `team` item a person
+answers, naming the owner, the permitted use, the tenant, the limits, the evidence and the
+independent review. The engine starts a team's job only when the team is valid, every
+required limit is enforced, its latest check on this configuration passed, each evaluated
+member passes its own promotion, and a person approved this use for this tenant on this
+configuration. It reads only the team, its results and the queue, so a failed collector
+can't open it, and a passing score for one agent can't stand in for the team's check.
+
 ## Harness-agnostic
 
 Nothing here depends on one vendor. Passports are JSON files with a JSON Schema, linked

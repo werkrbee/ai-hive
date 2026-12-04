@@ -37,6 +37,10 @@ an agent loop resumed after a crash repeats neither a completed step nor a compl
 An open run under a passport can delegate to another agent (delegate), whose own open run
 is held to the stricter of the two passports and to a budget carved out of this one's.
 Cancelling a run stops the whole job: it and every delegate down its tree (tree shows it).
+A run can lead an agent team's job (--team, agents-hive's teams/), which starts only once a
+person has approved the team's use for that tenant on its exact configuration. Every
+delegation in the job then follows the team's links, handoffs, depth and fan-out, and an
+action the team forbids alongside one the job has taken is refused.
 
 Usage:
   python3 scripts/run.py start word-count --input path=README.md
@@ -44,6 +48,7 @@ Usage:
   python3 scripts/run.py resume <run-id>
   python3 scripts/run.py status <run-id>
   python3 scripts/run.py start word-count --input path=README.md --passport barry
+  python3 scripts/run.py start word-count --input path=README.md --team review-team --use TEXT --tenant ID
   python3 scripts/run.py approve <run-id> [--id APPROVAL-ID] [--by ACTOR-ID]
   python3 scripts/run.py deny <run-id> --reason TEXT [--id APPROVAL-ID] [--by ACTOR-ID]
   python3 scripts/run.py cancel <run-id> [--by ACTOR-ID]
@@ -80,6 +85,7 @@ REPO_ROOT = Path(__file__).resolve().parent.parent
 WORKFLOWS_DIR = REPO_ROOT / "workflows"
 CONTRACTS_DIR = REPO_ROOT.parent / "agents-hive" / "contracts"
 PASSPORTS_DIR = REPO_ROOT.parent / "agents-hive" / "passports"
+TEAMS_DIR = REPO_ROOT.parent / "agents-hive" / "teams"
 BUDGET_KEYS = {"usd": (int, float), "tokens": int, "seconds": int}
 CHARTER_POLICY = "hives/rules-hive/rules/queen-charter/policy.json"
 REQUEST_KEYS = {"action": str, "scope": dict, "trigger": str, "facts": dict}
@@ -92,6 +98,11 @@ FINDINGS = ("drift", "unconfirmed-miss", "cost", "not-run")  # what a trust eval
 REF = re.compile(r"\$\{([^}]+)\}")
 RUN_ID = re.compile(r"[A-Za-z0-9_-]{1,128}")
 STOP_POLL = 0.5  # seconds between looks for a stop while a capped worker's process runs
+# The limits a team (agents-hive's teams/) may require that this engine enforces, each with a
+# test that it does: delegation depth and fan-out in a team's job, its spend (usd, tokens)
+# and work (seconds) carved down the job's tree, and a stop that reaches every run in it. A
+# limit a team requires that isn't here holds its approval.
+ENFORCED_LIMITS = frozenset({"depth", "fanout", "usd", "tokens", "seconds", "stop"})
 
 
 def load_script(hive, name):
@@ -107,6 +118,15 @@ check_policy = load_script("rules-hive", "check_policy")              # check, r
 check_audit = load_script("knowledge-hive", "check_audit")            # the audit log's format
 validate_passports = load_script("agents-hive", "validate_passports")  # check, digest
 signals = load_script("observability-hive", "signals")                # spans, off unless configured
+_team = []
+
+
+def team_module():
+    """agents-hive's team.py (load_team, config, approval), loaded on first use: it loads
+    this engine for its checks, so neither loads the other on import."""
+    if not _team:
+        _team.append(load_script("agents-hive", "team"))
+    return _team[0]
 SOURCE_VERSION = os.environ.get("HIVE_SOURCE_VERSION", "local")       # the commit a deployment runs
 SPAN_KINDS = {"run.completed", "run.failed", "run.cancelled", "run.expired", "step.ran", "step.failed",
               "budget.refused", "turn.completed", "turn.failed"}            # the audit entries that end a span
@@ -276,6 +296,61 @@ def under_grant(policy, grant, name):
     rules += [{"id": f"grant.{name}.omits.{a}", "action": a, "reason": f"{why} leaves it out"}
               for a in sorted(policy["vocabulary"] - allowed - set(grant["never"]))]
     return dict(policy, prohibitions=rules + policy["prohibitions"], grant=dict(grant, rule=f"grant.{name}.approval"))
+
+
+TEAM_FACTS = ("team.linked", "team.acyclic", "team.depth.within", "team.fanout.within", "team.handoff.declared")
+
+
+def under_team(policy, team, at):
+    """The policy for a run in a team's job: a delegation along no link, back to an agent
+    already on the job, deeper or wider than the team's limits, or passing a kind of item
+    the link doesn't carry is prohibited, and so is an action the team forbids alongside
+    one the job has already taken. verdict computes each fact; a step can't supply one.
+    at is the run's place in the job: its passport, depth and the passports above it."""
+    name = team["team"]
+    why = f"team {name} v{team['version']}"
+    rules = [{"id": f"team.{name}.{rule}", "action": "agent.delegate",
+              "unless": [{"type": "action.condition", "field": fact, "equals": True}],
+              "reason": f"{why} {reason}"}
+             for rule, fact, reason in (
+                 ("link", "team.linked", "links no such delegation"),
+                 ("cycle", "team.acyclic", "never hands work back to an agent already on the job"),
+                 ("depth", "team.depth.within", f"lets the job go {team['limits'].get('depth')} delegations deep"),
+                 ("fanout", "team.fanout.within", f"lets a run start {team['limits'].get('fanout')} delegates"),
+                 ("handoff", "team.handoff.declared", "passes only the kinds of item the link carries"))]
+    for f in team.get("forbids", []):
+        rules += [{"id": f"team.{name}.forbids.{f['id']}.{a}", "action": a,
+                   "unless": [{"type": "action.condition", "field": f"team.forbids.{f['id']}", "equals": True}],
+                   "reason": f"{why} forbids {' with '.join(f['actions'])} in one job: {f['reason']}"}
+                  for a in f["actions"]]
+    links = {}
+    for link in team["links"]:
+        links.setdefault(link["from"], {})[link["to"]] = link["handoffs"]
+    context = {"links": links, "limits": team["limits"], "forbids": team.get("forbids", []), **at}
+    return dict(policy, prohibitions=rules + policy["prohibitions"], team=context)
+
+
+def team_facts(team, req, step, taken):
+    """The facts a team's rules decide req with, computed here: any a step supplies under
+    team. is dropped first. taken is what the job has taken so far, which req joins."""
+    facts = {k: v for k, v in req.get("facts", {}).items() if not k.startswith("team.")}
+    if req["action"] == "agent.delegate":
+        me, to, lim = team["passport"], req.get("scope", {}).get("passport"), team["limits"]
+        carried = team["links"].get(me, {}).get(to)
+        items = (step.get("input") or {}).get("context") if isinstance(step.get("input"), dict) else None
+        facts.update({
+            "team.linked": carried is not None,
+            "team.acyclic": to not in team["chain"] + [me],
+            "team.depth.within": "depth" not in lim or team["depth"] + 1 <= lim["depth"],
+            "team.fanout.within": "fanout" not in lim or team["fanned"] + 1 <= lim["fanout"],
+            "team.handoff.declared": carried is not None and isinstance(items, list) and all(
+                isinstance(i, dict) and i.get("kind") in carried for i in items)})
+    for f in team["forbids"]:
+        if req["action"] in f["actions"]:
+            other = next(a for a in f["actions"] if a != req["action"])
+            facts[f"team.forbids.{f['id']}"] = other not in taken
+    taken.add(req["action"])
+    return dict(req, facts=facts)
 
 
 def check_actions(step, policy):
@@ -456,6 +531,8 @@ def verdict(policy, step, run):
     of (request, decision, deciding rule or None, what a human's approval must present)."""
     decided = []
     actions = step.get("actions", [])
+    team = policy.get("team")
+    taken = set(team["taken"]) if team else None
     for req in (actions if step.get("literal") else resolve(actions, run)):
         for key, kind in REQUEST_KEYS.items():  # a reference can resolve to the wrong type
             if key in req and not isinstance(req[key], kind):
@@ -464,6 +541,8 @@ def verdict(policy, step, run):
         if req["action"] == "agent.delegate":  # whether the delegate is listed is the passport's to say
             listed = req.get("scope", {}).get("passport") in policy.get("delegates", ())
             req = dict(req, facts={**req.get("facts", {}), "delegate.listed": listed})
+        if team:
+            req = team_facts(team, req, step, taken)
         decision, rule, show = check_policy.decide(policy, req)
         grant = policy.get("grant")
         if grant and decision == "auto" and req["action"] in grant["approval"]:
@@ -588,12 +667,13 @@ class Engine:
 
     def __init__(self, state_dir=DEFAULT_STATE_DIR, workflows_dir=WORKFLOWS_DIR,
                  contracts_dir=CONTRACTS_DIR, workers=None, log=print, audit=None, actor=None,
-                 passports_dir=PASSPORTS_DIR, queue=None, clock=None, tracer=False):
+                 passports_dir=PASSPORTS_DIR, queue=None, clock=None, tracer=False, teams_dir=TEAMS_DIR):
         self.state_dir = Path(state_dir).expanduser()
         self.state_dir.mkdir(parents=True, exist_ok=True)
         self.workflows_dir = Path(workflows_dir).expanduser()
         self.contracts_dir = Path(contracts_dir).expanduser()
         self.passports_dir = Path(passports_dir).expanduser()
+        self.teams_dir = Path(teams_dir).expanduser()
         self.audit_path = Path(audit).expanduser() if audit else self.state_dir.parent / "audit.jsonl"
         self.queue_dir = Path(queue).expanduser() if queue else self.state_dir.parent / "queue"
         self.queue_dir.mkdir(parents=True, exist_ok=True)
@@ -723,6 +803,58 @@ class Engine:
                               f"{passport['version']}); a run keeps the passport it started under")
         return passport
 
+    def team_of(self, run):
+        """The team the run's job runs as, refused if its configuration has changed since
+        the job started: the approval covered that configuration and no other."""
+        t = run["team"]
+        try:
+            team = team_module().load_team(t["team"], self.teams_dir, self.passports_dir)
+            config = team_module().config(team, ENFORCED_LIMITS, self.passports_dir)
+        except team_module().TeamError as e:
+            raise EngineError(f"run {run['runId']}'s job runs as team {t['team']}: {e}")
+        if config != t["config"]:
+            raise EngineError(f"run {run['runId']}'s job started as team {t['team']} on configuration "
+                              f"{t['config']}, which has changed since (it is now {config}); a job keeps the "
+                              "configuration it was approved for")
+        return team
+
+    def team_gate(self, name, use, tenant):
+        """The team named name, and its configuration's digest, once its use is approved for
+        tenant: the team is valid, every limit it requires is enforced here, its latest check
+        on this configuration passed, its evaluated members are promotable and a person
+        approved this use for this tenant. Otherwise refused, with what holds it. It reads
+        only the team, its results and the queue: no telemetry can open it."""
+        if not all(isinstance(v, str) and v.strip() for v in (use, tenant)):
+            raise EngineError("a team's job names the use it is approved for and its tenant")
+        tm = team_module()
+        try:
+            team = tm.load_team(name, self.teams_dir, self.passports_dir)
+        except tm.TeamError as e:
+            raise EngineError(str(e))
+        config = tm.config(team, ENFORCED_LIMITS, self.passports_dir)
+        held = tm.approval(team, config, use, tenant, self.items(None), ENFORCED_LIMITS, self.teams_dir)
+        if held:
+            raise EngineError(f"team {name} isn't approved for {use!r} for tenant {tenant}: " + "; ".join(held))
+        return team, config
+
+    def as_team(self, run, team, config, use, tenant):
+        """Make run the lead of team's job: its passport must be the lead's, and its budget
+        the tighter of its passport's and the team's limits."""
+        if (run.get("agent") or {}).get("passport") != team["lead"]:
+            raise EngineError(f"team {team['team']}'s job starts under its lead, {team['lead']}")
+        run.update(team={"team": team["team"], "version": team["version"], "config": config, "use": use,
+                         "tenant": tenant, "lead": run["runId"], "depth": 0, "chain": []},
+                   budget=team_module().budget(team, load_passport(team["lead"], self.passports_dir)[0]))
+
+    def job_actions(self, run):
+        """Every action a step in run's job has started with, in any run down its tree from
+        the lead, run's own included: an action counts once its step starts, whatever came of it."""
+        lead = run["team"]["lead"]
+        root = run if lead == run["runId"] or not self.record_path(lead).is_file() else self.load(lead)
+        runs = {r["runId"]: r for r in self.walk(root)}
+        runs[run["runId"]] = run
+        return sorted({a for r in runs.values() for state in r["steps"].values() for a in state.get("taken", ())})
+
     def plan_of(self, run):
         """The run's plan, and its policy under its passport. An open run carries its plan in
         its record."""
@@ -732,6 +864,10 @@ class Engine:
             policy = dict(under_passport(policy, passport), delegates=passport["delegates"])
         if run.get("grant"):
             policy = under_grant(policy, run["grant"], passport["passport"])
+        if run.get("team"):
+            team = self.team_of(run)
+            policy = under_team(policy, team, {"passport": passport["passport"], "depth": run["team"]["depth"],
+                                               "chain": run["team"]["chain"]})
         if run.get("open"):
             return run["plan"], policy
         return load_plan(run["workflow"], self.workflows_dir, self.workers, self.contracts_dir, policy), policy
@@ -762,8 +898,14 @@ class Engine:
 
     # Planned runs
 
-    def start(self, workflow, inputs=None, policy=CHARTER_POLICY, crash_after=None, passport=None):
-        """Start a run of the plan named workflow, under passport if one is named, and execute it."""
+    def start(self, workflow, inputs=None, policy=CHARTER_POLICY, crash_after=None, passport=None,
+              team=None, use=None, tenant=None):
+        """Start a run of the plan named workflow, under passport if one is named, and execute it.
+        With team, the run leads that team's job, for use and tenant, once its use is approved
+        (team_gate), under its lead's passport."""
+        approved = self.team_gate(team, use, tenant) if team is not None else None
+        if approved:
+            passport = passport or approved[0]["lead"]
         plan = load_plan(workflow, self.workflows_dir, self.workers, self.contracts_dir, load_policy(policy))
         inputs = dict(inputs or {})
         missing = [k for k in plan["inputs"].get("required", []) if k not in inputs]
@@ -772,7 +914,9 @@ class Engine:
         if crash_after and crash_after not in [s["id"] for s in plan["steps"]]:
             raise EngineError(f"--crash-after: no step '{crash_after}'")
         run = self.new_run(plan, policy, inputs, passport)
-        self.audit(run, "run.started")
+        if approved:
+            self.as_team(run, *approved, use, tenant)
+        self.audit(run, "run.started", team=(run.get("team") or {}).get("config"))
         self.save(run)  # the run exists before its ID is handed out
         self.log(f"start {run['runId']} ({plan['name']} v{plan['version']})")
         return self.execute(run, crash_after)
@@ -783,6 +927,12 @@ class Engine:
         has approved exactly what the step would now do, only a denial is audited again: the
         answer was the decision. An approval of anything else is void, and the step waits again."""
         sid, state = step["id"], run["steps"][step["id"]]
+        if policy.get("team"):
+            before = [s["id"] for s in (run.get("plan") or {}).get("steps", [])]
+            before = before[:before.index(sid)] if sid in before else before
+            fanned = sum(1 for s in run["plan"]["steps"] if s["id"] in before and s["worker"] == DELEGATE) \
+                if run.get("open") else 0
+            policy = dict(policy, team=dict(policy["team"], taken=self.job_actions(run), fanned=fanned))
         decided = verdict(policy, step, run)
         gated = [(req, rule, show) for req, decision, rule, show in decided if decision == "human"]
         reqs, rules, names = [req for req, _, _ in gated], [rule for _, rule, _ in gated], []
@@ -882,6 +1032,8 @@ class Engine:
         if self.cancel_requested(run):  # an approved step of a stopped run never starts
             return run
         state.update(status="working", startedAt=now())
+        if run.get("team"):  # what the job has taken, for the actions its team forbids together
+            state["taken"] = sorted({req["action"] for req in step.get("actions", [])})
         self.save(run)
         self.log(f"run   {sid}")
         cap = step.get("budget", {})
@@ -1039,11 +1191,15 @@ class Engine:
 
     # Open runs
 
-    def open(self, name, inputs=None, policy=CHARTER_POLICY, passport=None, run_id=None):
+    def open(self, name, inputs=None, policy=CHARTER_POLICY, passport=None, run_id=None, team=None, use=None,
+             tenant=None):
         """Start an open run, under passport if one is named: no steps yet, grown with append
         and turn, ended with finish. run_id names the run, as a server's task ID does, when it
-        is given; it must be new."""
+        is given; it must be new. With team, the run leads that team's job, as start's does."""
         load_policy(policy)
+        approved = self.team_gate(team, use, tenant) if team is not None else None
+        if approved:
+            passport = passport or approved[0]["lead"]
         if not isinstance(name, str) or not name:
             raise EngineError("an open run needs a name")
         if run_id is not None:
@@ -1056,7 +1212,9 @@ class Engine:
         if run_id is not None:
             run.update(runId=run_id, steps={})
         run.update(open=True, plan=plan, turns={})
-        self.audit(run, "run.started")
+        if approved:
+            self.as_team(run, *approved, use, tenant)
+        self.audit(run, "run.started", team=(run.get("team") or {}).get("config"))
         self.save(run)
         self.log(f"start {run['runId']} ({name}, open)")
         return run
@@ -1253,9 +1411,12 @@ class Engine:
                                  {"context": inp["context"]}, passport["passport"])
             child.update(runId=child_id, open=True, plan={"name": passport["passport"], "version": 1, "steps": []},
                          turns={}, grant=grant, budget=budget, parent={"runId": run["runId"], "step": step["id"]})
+            if run.get("team"):  # the delegate works on the same job, one step further from its lead
+                child["team"] = dict(run["team"], depth=run["team"]["depth"] + 1,
+                                     chain=run["team"]["chain"] + [parent["passport"]])
             self.audit(run, "delegation", step=step["id"], delegate=child["agent"], grant=check_audit.digest(grant),
                        context=[check_audit.digest(item) for item in inp["context"]])
-            self.audit(child, "run.started")
+            self.audit(child, "run.started", team=(child.get("team") or {}).get("config"))
             self.save(child)
             self.log(f"start {child_id} ({passport['passport']}, delegated by {run['runId']})")
             request = self.stop_request(run["runId"])  # a stop that landed while the child was made
@@ -1319,6 +1480,8 @@ class Engine:
         the lowest limit down the chain. Raises OverBudget when nothing is left."""
         limit = self.budget_of(run) or {}
         spent = dict(self.spent(run), seconds=self.worked(run))
+        if run.get("team"):  # in a team's job, time is held in reserve too, so parallel helpers split it
+            spent["seconds"] += self.time_reserved(run)
         left = {k: limit[k] - spent[k] for k in ("usd", "tokens", "seconds") if k in limit}
         empty = [k for k, v in left.items() if v <= 0]
         if empty:
@@ -1330,15 +1493,27 @@ class Engine:
                 budget[k] = min(figures) if k == "tokens" else round(min(figures), 6 if k == "usd" else 3)
         return budget
 
+    def time_reserved(self, run):
+        """The seconds run's open delegates hold and haven't worked yet: what each was
+        delegated less what it has worked (its work is already counted in run's)."""
+        held = 0
+        for child_id in run.get("delegations", []):
+            child = self.load(child_id)
+            if child["status"] not in TERMINAL and "seconds" in (child.get("budget") or {}):
+                held += max(child["budget"]["seconds"] - self.worked(child), 0)
+        return held
+
     def over_delegated_budget(self, run):
-        """Why a delegate's run is over the budget it was delegated, or None."""
+        """Why a delegate's run is over the budget it was delegated, or a team's lead over
+        its team's, or None."""
         if not run.get("budget"):
             return None
         over = over_cost(self.spent(run), run["budget"])
         limit = run["budget"].get("seconds")
         if not over and limit is not None and self.worked(run) > limit:
             over = f"worked {seconds(self.worked(run))} seconds, over its budget of {seconds(limit)}"
-        return f"{over} (the budget it was delegated)" if over else None
+        given = "the budget it was delegated" if run.get("parent") else "its team's budget"
+        return f"{over} ({given})" if over else None
 
     # The review queue
 
@@ -1383,6 +1558,21 @@ class Engine:
         self.write(self.item_path(item_id), item)
         return item
 
+    def team_request(self, team, config, use, tenant, present):
+        """Ask a person to approve team's use for tenant on configuration config, through the
+        queue. present names the owner, the use, the limits, the evidence and the review
+        for the person to judge. It doesn't expire: a change to the configuration voids it."""
+        if not all(isinstance(v, str) and v.strip() for v in (use, tenant)):
+            raise EngineError("a team's approval names the use it covers and its tenant")
+        created = stamp(self.clock())
+        source = {"team": team["team"], "version": team["version"], "config": config, "use": use, "tenant": tenant}
+        item_id = check_audit.digest({"kind": "team", "source": source, "present": present, "createdAt": created})
+        self.append_audit({"kind": "team.requested", "team": config, "item": item_id})
+        item = {"id": item_id, "kind": "team", "source": source, "agent": None, "present": present,
+                "createdAt": created, "expiresAt": None, "status": "open", "answer": None}
+        self.write(self.item_path(item_id), item)
+        return item
+
     def close_item(self, item_id, status, answer=None):
         path = self.item_path(item_id)
         if path.is_file():
@@ -1408,7 +1598,7 @@ class Engine:
     def settle(self, item):
         """Bring an open item up to date with its run, the source of truth: expire it when it
         is due, and close it if the run answered it some other way, such as by a cancel."""
-        if item["status"] != "open" or item["kind"] == "drift":
+        if item["status"] != "open" or item["kind"] in ("drift", "team"):
             return item
         path = self.record_path(item["source"]["runId"])
         if not path.is_file():
@@ -1458,18 +1648,24 @@ class Engine:
         item = self.item(ref)
         if item["status"] != "open":
             raise EngineError(f"item {item['id']} is {item['status']}; only an open item can be answered")
-        if item["kind"] != "drift":
+        kind = item["kind"]
+        if kind not in ("drift", "team"):
             return self.answer(item["source"]["runId"], decision, by, reason, item["id"], via, text, direction)
         if decision not in ("approved", "denied"):
-            raise EngineError("drift is answered with approve or deny")
+            raise EngineError(f"{kind} is answered with approve or deny")
         if direction is not None:
-            raise EngineError("drift has no run to steer, so it takes no direction")
+            raise EngineError(f"{kind} has no run to steer, so it takes no direction")
         by, reason = actor_id(by or self.actor), self.reason_for(decision, reason)
         answer = {"decision": decision, "by": by, "at": now(), "via": via, **({"reason": reason} if reason else {})}
-        self.append_audit({"kind": "drift.answered", "agent": item["agent"], "item": item["id"],
-                           "decision": decision, "by": by, "via": via})
+        if kind == "drift":
+            self.append_audit({"kind": "drift.answered", "agent": item["agent"], "item": item["id"],
+                               "decision": decision, "by": by, "via": via})
+        else:
+            self.append_audit({"kind": "team.answered", "team": item["source"]["config"], "item": item["id"],
+                               "decision": decision, "by": by, "via": via})
         self.close_item(item["id"], "answered", answer)
-        self.log(f"{'approve' if decision == 'approved' else 'deny'} {item['source']['finding']} {item['id']}")
+        what = item["source"]["finding"] if kind == "drift" else f"team {item['source']['team']}"
+        self.log(f"{'approve' if decision == 'approved' else 'deny'} {what} {item['id']}")
         return json.loads(self.item_path(item["id"]).read_text())
 
     @staticmethod
@@ -1817,7 +2013,8 @@ def cmd_start(args, engine):
         load_plan(args.workflow, engine.workflows_dir, engine.workers, engine.contracts_dir, load_policy(policy))
         raise EngineError(f"--input must be KEY=VALUE: {', '.join(bad)}")
     inputs = dict(kv.split("=", 1) for kv in args.input)
-    return report(engine.start(args.workflow, inputs, policy, args.crash_after, args.passport))
+    return report(engine.start(args.workflow, inputs, policy, args.crash_after, args.passport,
+                               args.team, args.use, args.tenant))
 
 
 def cmd_rollback(args, engine):
@@ -1880,6 +2077,10 @@ def main():
                        help="Approval policy for the steps' actions (default: the Charter's)")
     start.add_argument("--passport", metavar="NAME",
                        help="Run under this agent's passport (agents-hive's passports/NAME)")
+    start.add_argument("--team", metavar="NAME",
+                       help="Lead this agent team's job (agents-hive's teams/NAME), once its use is approved")
+    start.add_argument("--use", metavar="TEXT", help="With --team: the use the team's approval covers")
+    start.add_argument("--tenant", metavar="ID", help="With --team: the tenant the team's approval covers")
     start.add_argument("--crash-after", metavar="STEP", help="Exit right after STEP checkpoints (to test resume)")
     for name, help_text in (("resume", "Resume a run from its next step"), ("status", "Show a run")):
         p = sub.add_parser(name, help=help_text)

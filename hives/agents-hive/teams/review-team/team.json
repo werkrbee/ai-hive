@@ -1,0 +1,39 @@
+{
+  "$schema": "../../schema/team.schema.json",
+  "team": "review-team",
+  "version": 1,
+  "owner": "@werkrbee",
+  "lead": "barry",
+  "members": [
+    { "passport": "barry", "version": 7, "sha256": "cc077b9188918e2f02b4f52988281ab35b99b28074c7e15ad46cb1d5a798ca52", "route": { "harness": "claude-code" } },
+    { "passport": "patricia", "version": 10, "sha256": "cb211ddfcdb14cb7d51c97b84a117c7762bdc4a63f109b763e4d032434a2c71c", "route": { "harness": "claude-code" } },
+    { "passport": "explore", "version": 1, "sha256": "9cfb69f6d49d356859ea140efed42cef231d27c26c33e0f5490bfc581fd53ac2", "route": { "harness": "claude-code" } },
+    { "passport": "code-review", "version": 1, "sha256": "418ea00967dd88c07d013e10b7ac5f085ca08e7ea97927be3c8bc95c7bd8e6de", "route": { "harness": "claude-code" } }
+  ],
+  "tools": [
+    { "server": "filesystem", "members": ["barry", "patricia", "explore", "code-review"] },
+    { "server": "git", "members": ["barry"] },
+    { "server": "fetch", "members": ["barry"] }
+  ],
+  "links": [
+    { "from": "barry", "to": "explore", "handoffs": ["question", "path"] },
+    { "from": "barry", "to": "code-review", "handoffs": ["diff"] },
+    { "from": "barry", "to": "patricia", "handoffs": ["diff"] }
+  ],
+  "limits": {
+    "depth": 1,
+    "fanout": 4,
+    "usd": 3,
+    "tokens": 1000000,
+    "seconds": 2400,
+    "stop": true,
+    "required": ["depth", "fanout", "usd", "seconds", "stop"]
+  },
+  "forbids": [
+    {
+      "id": "fetch-then-run",
+      "actions": ["net.fetch", "shell.exec"],
+      "reason": "Running a command in the job that fetched from the network can execute what no one reviewed."
+    }
+  ]
+}

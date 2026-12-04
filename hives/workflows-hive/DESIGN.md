@@ -318,10 +318,12 @@ one that took the run past its `seconds` fails it with `budget.refused`, naming 
 or turn. The A2A server's orchestrator counts a hosted run's working time on the same
 principle, from its steps' and turns' timestamps, without delegates.
 
-Two limits remain. Time isn't held in reserve the way `usd` and `tokens` are, so two
-delegates open at once can each be given all the time their delegator has left. Each is
-still held to its own `seconds`, and the delegator, if it is a delegate itself, is held to
-its own at its next step or turn. And the engine counts only time it recorded: a step or
+Two limits remain. Outside an agent team's job, time isn't held in reserve the way `usd`
+and `tokens` are, so two delegates open at once can each be given all the time their
+delegator has left. Each is still held to its own `seconds`, and the delegator, if it is a
+delegate itself, is held to its own at its next step or turn. In a team's job each open
+delegate's unworked `seconds` is held in reserve, so helpers in parallel split the job's
+time rather than multiply it (agents-hive's teams). And the engine counts only time it recorded: a step or
 turn whose process died part way counts nothing and is run again, and an attempt a
 rollback replaced drops out. Both count less work than was done, never more.
 
