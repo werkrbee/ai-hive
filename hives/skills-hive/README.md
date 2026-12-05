@@ -69,11 +69,13 @@ skills-hive/
 │               ├── github-copilot.md
 │               ├── m365-copilot.md     # watch list: Autopilot, by upload
 │               └── copilot-studio.md   # low-code: Patricia's hosted review over MCP
+├── cards/                        # owner cards: <skill>.json, and <skill>.md rendered from it
+├── cases/                        # synthetic selection and handoff cases, per skill
 ├── adapters/                     # WHERE skills run — harness taxonomy & overrides
 │   ├── README.md
 │   ├── claude-code/
-│   ├── cursor/
-│   ├── codex/
+│   ├── cursor/skills.json        # how Cursor starts and selects skills, as documented
+│   ├── codex/skills.json         # the same for Codex
 │   ├── gemini-cli/
 │   ├── goose/
 │   ├── opencode/                 # open-source peer harness
@@ -85,7 +87,9 @@ skills-hive/
 │   └── github-copilot/
 ├── scripts/
 │   ├── install.sh                # macOS/Linux: copy skills into harness dirs
-│   └── install.ps1               # Windows: junctions
+│   ├── install.ps1               # Windows: junctions
+│   └── skill_card.py             # owner cards, start profiles and their evidence
+├── tests/
 ├── LICENSE
 └── README.md
 ```
@@ -228,12 +232,56 @@ Barry is harness-agnostic: the intake → plan → delegate → synthesize loop 
 everywhere. The agent/skill/model names in Barry are logical roles — each harness
 supplies its own equivalents (see [`skills/barry/references/fleet.md`](skills/barry/references/fleet.md)).
 
+## Owner cards
+
+An owner should know what a skill does, when to use it and what a useful result looks
+like before trusting it. A reviewed skill has an owner card,
+[`cards/discover-outcomes.md`](cards/discover-outcomes.md) for the first: the job, what it
+needs, what you get, when to use and skip it, how to start it on each harness, its phases
+with the references each loads and what each hands off, what it loads and how big that is,
+a worked example, its limitations, its owner and dated evidence.
+
+The card can't drift from the skill because it doesn't copy it. `cards/<skill>.json` holds
+only what `SKILL.md` doesn't say; the name, the description's "Use …" and "Skip …"
+sentences and the `## Example` section are read from `SKILL.md` when the card is rendered.
+`python3 scripts/skill_card.py check` fails when the rendered card is out of date.
+
+**Starting and selecting.** A card says whether the owner starts the skill, the agent
+selects it, or both. How a harness does that isn't part of the Agent Skills standard, so
+each harness's documented behavior is an adapter profile, `adapters/<harness>/skills.json`,
+with its sources and the date it was checked. Codex and Cursor are profiled. On both, an
+owner-only skill needs an adapter setting (`policy.allow_implicit_invocation: false` in
+Codex's `agents/openai.yaml`, `disable-model-invocation: true` in Cursor's frontmatter), and
+neither can stop an owner starting a skill, so an agent-only skill is unsupported and the
+card says so. On any other harness the behavior is unknown. `skill_card.py start <skill>
+<harness>` prints the mapping. Starting or selecting a skill grants it no authority to act.
+
+**Evidence, by level.** Evidence is format (the files check), simulated or native, and the
+levels are never merged. The simulated selection cases in `cases/<skill>/selection.json`
+cover prompts that should start the skill, prompts that shouldn't and prompts where another
+skill overlaps, and record what was selected, missed, mistaken or left ambiguous. The
+selector is a crude match on the description's words, a stand-in for a model that proves
+nothing about how a real one chooses. The handoff cases in `cases/<skill>/handoffs.json`
+judge the public plan after discovery: a complete outcome brief is ready for planning, a
+brief missing its outcome or acceptance criteria holds, implementing before the brief is
+premature, and a routine fix keeps its shortcut. Each result names the skill's digest; a
+change to the skill makes it stale until it's re-recorded with `skill_card.py record`.
+Native behavior isn't verified on any harness yet.
+
+**References travel.** Each phase names the references it needs. The check refuses a
+reference that's missing, outside the skill or not linked from `SKILL.md`, and a file under
+`references/` that no phase names; the installer checks confirm every one arrives in an
+installed copy. What a skill loads is counted in characters and words, with no limit, since
+tokens depend on the model.
+
 ## Adding a skill
 
 1. Create `skills/<skill-name>/SKILL.md` with YAML frontmatter (`name`, `description`).
 2. Add optional `references/`, `scripts/` as needed.
 3. Update the skills table in this README.
-4. Run `./scripts/install.sh --global --harness cursor --skill <skill-name>` or use `npx skills add`.
+4. Once it's reviewed, give it an owner card: write `cards/<skill-name>.json` and its
+   cases, then `python3 scripts/skill_card.py record <skill-name> --date YYYY-MM-DD`.
+5. Run `./scripts/install.sh --global --harness cursor --skill <skill-name>` or use `npx skills add`.
 
 ## Sync with local development
 

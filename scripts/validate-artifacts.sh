@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # Validate the repo's portable artifacts. Used by CI and the Claude Code PostToolUse hook.
-# Checks every SKILL.md for YAML frontmatter with the required keys, every AGENTS.md
+# Checks every SKILL.md for YAML frontmatter with the required keys, every skills-hive
+# owner card against its skill and the harness start profiles, every AGENTS.md
 # for a top-level heading, every agents-hive execution contract against its schema,
 # every agents-hive passport against its schema, contract and pins, every agents-hive
 # team against its schema, its members' passports and its results, every agents-hive
@@ -77,6 +78,12 @@ if ! quality_out=$(python3 hives/agents-hive/scripts/quality.py validate); then
   printf '%s\n' "$quality_out"; fail=1
 fi
 
+# Skill owner cards: facts read from SKILL.md, harness start profiles, references, and
+# simulated selection and handoff evidence that still reproduces.
+if ! skill_cards_out=$(python3 -B hives/skills-hive/scripts/skill_card.py check); then
+  printf '%s\n' "$skill_cards_out"; fail=1
+fi
+
 # A2A Agent Cards: rendered from their sources and contracts, then checked.
 if ! cards_out=$(python3 hives/agents-hive/scripts/agent_card.py --check); then
   printf '%s\n' "$cards_out"; fail=1
@@ -112,6 +119,6 @@ if [ "$skills" -eq 0 ]; then
 fi
 
 if [ "$fail" -eq 0 ]; then
-  echo "OK  ${skills} SKILL.md and ${agents} AGENTS.md artifacts valid; ${contracts_out#OK  }; ${passports_out#OK  }; ${teams_out#OK  }; ${quality_out#OK  }; ${cards_out#OK  }; ${openapi_out#OK  }; ${policies_out#OK  }; ${registrations_out#OK  }; ${knowledge_out#OK  }; ${signals_out#OK  }"
+  echo "OK  ${skills} SKILL.md and ${agents} AGENTS.md artifacts valid; ${contracts_out#OK  }; ${passports_out#OK  }; ${teams_out#OK  }; ${quality_out#OK  }; ${skill_cards_out#OK  }; ${cards_out#OK  }; ${openapi_out#OK  }; ${policies_out#OK  }; ${registrations_out#OK  }; ${knowledge_out#OK  }; ${signals_out#OK  }"
 fi
 exit "$fail"

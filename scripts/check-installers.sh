@@ -98,6 +98,8 @@ done
 
 run "skills-hive explicit Barry install" bash "$skill_installer" --global --harness codex --skill barry
 check_skills "skills-hive explicit Barry" "$(python3 scripts/harnesses.py path skills global codex)" barry discover-outcomes
+# Each owner card's required references arrive with the installed skill.
+run "skills-hive card references installed" python3 -B hives/skills-hive/scripts/skill_card.py installed "$(python3 scripts/harnesses.py path skills global codex)"
 
 # Selecting the dependency explicitly, in either order, must not install it twice.
 for first in barry discover-outcomes; do
@@ -541,6 +543,8 @@ run "workflows-hive engine library tests" python3 -B -m unittest discover -s hiv
 # agents-hive: passports only narrow their contracts, pins match, cards link them, and the
 # trust evaluation judges drift and gates promotion.
 run "agents-hive passport and trust evaluation tests" python3 -B -m unittest discover -s hives/agents-hive/tests
+# skills-hive: owner cards, harness start profiles, simulated selection and handoffs.
+run "skills-hive owner card tests" python3 -B -m unittest discover -s hives/skills-hive/tests
 # rules-hive: the policy checker on a product's own policies, extending the pinned Charter.
 run "rules-hive product policy tests" python3 -B -m unittest discover -s hives/rules-hive/tests
 # plugins-hive: a pack's knowledge and workflows install into a product and overwrite nothing.

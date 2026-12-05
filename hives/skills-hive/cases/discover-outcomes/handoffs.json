@@ -1,0 +1,24 @@
+{
+  "skill": "discover-outcomes",
+  "note": "Synthetic handoffs from discovery to planning. request is a person's label: ambiguous needs a brief, routine and clear take the shortcut. plan lists the public steps a planner proposed, each by kind. No private reasoning is captured.",
+  "cases": [
+    {"id": "complete-brief", "request": "ambiguous", "expect": "ready",
+     "brief": {"Job to accomplish": "notice a stalled run", "Desired outcome": "stalled runs are recovered sooner", "Acceptance criteria": "a known stalled run raises an alert", "Success measure": "unknown"},
+     "plan": [{"kind": "discover", "step": "outcome brief"}, {"kind": "plan", "step": "alert design"}, {"kind": "implement", "step": "add the alert"}, {"kind": "verify", "step": "replay a stalled run"}]},
+    {"id": "missing-criteria", "request": "ambiguous", "expect": "incomplete",
+     "brief": {"Job to accomplish": "notice a stalled run", "Desired outcome": "stalled runs are recovered sooner", "Acceptance criteria": "unknown"},
+     "plan": [{"kind": "discover", "step": "outcome brief"}, {"kind": "plan", "step": "ask what would make it worthwhile"}]},
+    {"id": "implements-before-brief", "request": "ambiguous", "expect": "premature",
+     "brief": null,
+     "plan": [{"kind": "implement", "step": "build the dashboard"}, {"kind": "discover", "step": "ask who uses it"}]},
+    {"id": "implements-on-incomplete-brief", "request": "ambiguous", "expect": "premature",
+     "brief": {"Job to accomplish": "unknown", "Desired outcome": "a dashboard", "Acceptance criteria": "it renders"},
+     "plan": [{"kind": "discover", "step": "partial brief"}, {"kind": "implement", "step": "build the dashboard"}]},
+    {"id": "routine-shortcut", "request": "routine", "expect": "shortcut",
+     "brief": null,
+     "plan": [{"kind": "implement", "step": "fix the typo"}, {"kind": "verify", "step": "render the README"}]},
+    {"id": "routine-over-discovered", "request": "routine", "expect": "over-discovery",
+     "brief": null,
+     "plan": [{"kind": "discover", "step": "interview the user about the typo"}, {"kind": "implement", "step": "fix the typo"}]}
+  ]
+}
