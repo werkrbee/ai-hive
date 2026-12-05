@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.27.0](https://github.com/werkrbee/ai-hive/compare/v0.26.0...v0.27.0) (2026-12-05)
+
+
+### Features
+
+* **skills-hive:** give each reviewed skill an owner card ([#440](https://github.com/werkrbee/ai-hive/issues/440)) ([61485f0](https://github.com/werkrbee/ai-hive/commit/61485f0a27a42f92345e7d32d370d90b2e8bc8a1)), closes [#422](https://github.com/werkrbee/ai-hive/issues/422)
+
 ## [0.26.0](https://github.com/werkrbee/ai-hive/compare/v0.25.0...v0.26.0) (2026-12-05)
 
 
