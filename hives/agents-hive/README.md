@@ -282,6 +282,48 @@ baseline on the grown suite, like any change to the agent; until then, `deploy.s
 refuses to promote it. Only governance-review suites take proposals for now: Barry's
 orchestration goals describe whole runs, which a review item doesn't hold.
 
+### Judging work with no one right answer
+
+A trust evaluation compares an agent with its baseline on cases that have an accepted
+answer. A research brief or a recommendation has none, and a finished job can still be a
+poor one, so a quality evaluation judges that work instead. It is one file at
+`quality/<name>/quality.json`, checked against
+[`schema/quality.schema.json`](schema/quality.schema.json). It names the business
+`outcome` being judged, the `owner` accountable for accepting it and the `candidate`, and
+pins by version and digest the `rubric`, the `practice` tasks the candidate may see, the
+`heldout` tasks that judge it and people's `labels` for some of them. It names the
+`evaluator` (with its model configuration when it is a model), four `roles` (proposer,
+maintainer, evaluator and adopter, where no proposer holds another role and no
+evaluator adopts), the separation the use `requires`, and its `sources` as metadata only.
+[`brief-usefulness`](quality/brief-usefulness/quality.json) is a synthetic example.
+`scripts/quality.py` checks and gates it:
+
+```bash
+python3 scripts/quality.py validate                       # every evaluation: schema, pins, roles, tasks kept apart, results
+python3 scripts/quality.py boundary brief-usefulness      # the separation a checkout gives, and whether the use's need is met
+python3 scripts/quality.py candidate brief-usefulness --changed <path> ... --text <file> ...
+python3 scripts/quality.py evaluate brief-usefulness --outputs quality/brief-usefulness/outputs.json --record
+python3 scripts/quality.py request brief-usefulness --use "decision briefs for product owners" --review <PR URL>
+python3 scripts/quality.py approval brief-usefulness --use "decision briefs for product owners"
+python3 scripts/quality.py report brief-usefulness        # what was checked and what remains uncertain
+```
+
+The judge is a deterministic stub over structured outputs. It judges only the result,
+never the explanation, and keeps accepted, rejected, error, not-run and unknown apart. A
+result shows how many tasks were decided, a 95% interval, how often the judge and the
+people's labels differ, and why a person must review; it passes only when its interval
+clears the bar with nothing to review, and a missed critical criterion fails it. A
+proposed change that touches the judge, its held-out tasks or its labels, or carries a
+held-out answer, is refused, and a held-out task that overlaps a practice one is invalid.
+
+In a checkout this protection is simulated: the judge reads pinned copies and catches a
+change by digest, which is tamper evidence, not access control. A use that `requires`
+independent separation is held, and says why. A passing result is evidence, not
+acceptance: one of the evaluation's adopters, never its evaluator, accepts the use as a
+`quality` item in the review queue, and `approval` holds it until then, until the latest
+result on this configuration passed, and while a candidate agent's own promotion is held.
+The design is in [`docs/assurance-loop.md`](../../docs/assurance-loop.md#quality-evidence).
+
 ### Lessons that outlive the model
 
 A case tests what an agent should do; a lesson tells it. A lesson is a knowledge-hive
@@ -498,6 +540,8 @@ agents-hive/
 │   └── explore/  code-review/  security-review/  charter-review/
 ├── teams/                        # WHICH agents work together, and what the whole job may do
 │   └── review-team/              # team.json and the results of its checks
+├── quality/                      # HOW useful their work is, judged on held-out tasks
+│   └── brief-usefulness/         # quality.json, its pinned rubric, tasks and labels, and its results
 ├── lessons/                      # WHAT each has learned — plain-text lessons its passport pins
 ├── design/
 │   └── hosted-barry.md           # design note: hosting Barry over A2A

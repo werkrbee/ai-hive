@@ -1573,6 +1573,22 @@ class Engine:
         self.write(self.item_path(item_id), item)
         return item
 
+    def quality_request(self, quality, config, use, present):
+        """Ask an adopter to accept a quality evaluation's use on configuration config,
+        through the queue (agents-hive's quality.py). present names the owner, the outcome,
+        the use, the adopters, the evidence, the review and a plain report. It doesn't
+        expire: a change to the configuration voids it."""
+        if not isinstance(use, str) or not use.strip():
+            raise EngineError("a quality acceptance names the use it covers")
+        created = stamp(self.clock())
+        source = {"quality": quality["quality"], "version": quality["version"], "config": config, "use": use}
+        item_id = check_audit.digest({"kind": "quality", "source": source, "present": present, "createdAt": created})
+        self.append_audit({"kind": "quality.requested", "quality": config, "item": item_id})
+        item = {"id": item_id, "kind": "quality", "source": source, "agent": None, "present": present,
+                "createdAt": created, "expiresAt": None, "status": "open", "answer": None}
+        self.write(self.item_path(item_id), item)
+        return item
+
     def close_item(self, item_id, status, answer=None):
         path = self.item_path(item_id)
         if path.is_file():
@@ -1598,7 +1614,7 @@ class Engine:
     def settle(self, item):
         """Bring an open item up to date with its run, the source of truth: expire it when it
         is due, and close it if the run answered it some other way, such as by a cancel."""
-        if item["status"] != "open" or item["kind"] in ("drift", "team"):
+        if item["status"] != "open" or item["kind"] in ("drift", "team", "quality"):
             return item
         path = self.record_path(item["source"]["runId"])
         if not path.is_file():
@@ -1649,7 +1665,7 @@ class Engine:
         if item["status"] != "open":
             raise EngineError(f"item {item['id']} is {item['status']}; only an open item can be answered")
         kind = item["kind"]
-        if kind not in ("drift", "team"):
+        if kind not in ("drift", "team", "quality"):
             return self.answer(item["source"]["runId"], decision, by, reason, item["id"], via, text, direction)
         if decision not in ("approved", "denied"):
             raise EngineError(f"{kind} is answered with approve or deny")
@@ -1661,10 +1677,10 @@ class Engine:
             self.append_audit({"kind": "drift.answered", "agent": item["agent"], "item": item["id"],
                                "decision": decision, "by": by, "via": via})
         else:
-            self.append_audit({"kind": "team.answered", "team": item["source"]["config"], "item": item["id"],
+            self.append_audit({"kind": f"{kind}.answered", kind: item["source"]["config"], "item": item["id"],
                                "decision": decision, "by": by, "via": via})
         self.close_item(item["id"], "answered", answer)
-        what = item["source"]["finding"] if kind == "drift" else f"team {item['source']['team']}"
+        what = item["source"]["finding"] if kind == "drift" else f"{kind} {item['source'][kind]}"
         self.log(f"{'approve' if decision == 'approved' else 'deny'} {what} {item['id']}")
         return json.loads(self.item_path(item["id"]).read_text())
 

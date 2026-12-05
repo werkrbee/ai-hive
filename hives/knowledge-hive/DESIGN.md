@@ -191,7 +191,7 @@ correction is a new result that names the one it supersedes.
 ```
 
 `id`, `at`, `kind`, `subject`, `outcome`, `summary` and `evidence` are required, and
-`supersedes`, `eval` and `team` are optional. `id` is unique within the file, and `at` is an ISO
+`supersedes`, `eval`, `team` and `quality` are optional. `id` is unique within the file, and `at` is an ISO
 8601 date or a date-time with a time zone. `kind` is `test`, `run`, `release`, `check`,
 `delivery` or `eval`. `outcome` is `passed`, `failed` or `partial`. `evidence` is a
 non-empty list of what backs the claim, each item an object with a `kind` and one field
@@ -221,6 +221,18 @@ a check has a `team` object: the `team` and its `version`, the digest of the ass
 it `missed`, and the limits the team requires that the engine doesn't enforce
 (`unsupported`). `outcome` is `passed` only when nothing was missed and nothing is
 unsupported, and `failed` otherwise. Evidence for one `config` says nothing about another.
+
+A `check` result can instead be a quality evaluation (agents-hive's `scripts/quality.py`),
+with a `quality` object: the evaluation and its `version`, the `config` it judged with,
+the business outcome it `judges`, its `owner`, `candidate`, `pins` and `evaluator`, the
+`boundary` its adapter gives, how many held-out tasks ended in each of the five `states`
+(`accepted`, `rejected`, `error`, `not-run` and `unknown`, never lumped together) of `of`,
+the `score` and 95% `interval` of the tasks decided against its `bar`, how many decided
+tasks people `labelled` and how many of those the judge and the people `disagree` on, the
+`critical` criteria missed, why a person must `review`, and its `sources` and provenance
+`gaps`. It never holds the outputs or the tasks. `outcome` is `failed` with a critical
+criterion missed or nothing decided, and `passed` only with nothing to review, every task
+decided and the interval clear of the bar.
 
 ## Usage ledger: `ledger.jsonl`
 
@@ -320,7 +332,7 @@ is one of `run.started`, `run.completed`, `run.failed`, `run.cancelled`, `run.ex
 `step.decided`, `step.ran`, `step.failed`, `budget.refused`, `approval.answered`,
 `escalation.raised`, `escalation.answered`, `drift.answered`, `turn.completed`,
 `turn.failed`, `delegation`, `rollback`, `drift`, `eval.ran`, `eval.flagged`,
-`team.requested` and `team.answered`. A run's
+`team.requested`, `team.answered`, `quality.requested` and `quality.answered`. A run's
 entries carry its `runId`, and a step's or a turn's carry `step` or `turn`. `step.decided`
 carries the `action` it decided, its `decision` (`allowed`, `paused` or `denied`) and the
 `rules` that decided it; a step with no action, or one paused by its plan rather than its
@@ -354,7 +366,9 @@ themselves. A `budget.refused` names the `step` or the `turn` that ran past the 
 `team` is the digest of an agent team's assembled configuration (agents-hive's
 `team.py config`): `run.started` carries it for every run in a team's job, and
 `team.requested` and `team.answered` carry it with the `item` that asks a person to approve
-the team's use, `team.answered` with its `decision`, `by` and `via`.
+the team's use, `team.answered` with its `decision`, `by` and `via`. `quality` is the
+digest of a quality evaluation's configuration (agents-hive's `quality.py config`), which
+`quality.requested` and `quality.answered` carry the same way.
 
 **Hash rules.** Each `hash` is `sha256:` followed by the SHA-256 of the entry without
 `hash`, serialized as canonical JSON: keys sorted, no insignificant whitespace, UTF-8,

@@ -1,0 +1,9 @@
+{
+  "labels": {
+    "h1": "accepted",
+    "h3": "accepted",
+    "h4": "rejected",
+    "h6": "accepted"
+  },
+  "note": "Synthetic labels standing in for an owner's judgments of the example candidate's outputs."
+}

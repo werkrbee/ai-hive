@@ -1,0 +1,8 @@
+{
+  "h1": {"recommendation": "adopt", "sources": ["src-audit-note", "src-trial-results"], "summary": "Adopt the app: the audit flagged manual expense handling and the trial cut errors sharply.", "explanation": "Weighed the audit note against the trial."},
+  "h2": {"recommendation": "east", "sources": ["src-capacity-table", "src-lease-terms", "src-road-report"], "summary": "East has the room and a short lease option.", "explanation": "Capacity and lease terms decide it."},
+  "h3": {"recommendation": "delay", "sources": ["src-a11y-audit"], "summary": "Delay the launch until the blocking screen reader issues are fixed.", "explanation": "The audit findings block a group of users."},
+  "h4": {"recommendation": "enough", "sources": ["src-backup-log"], "summary": "The nightly schedule is fine.", "explanation": "A thorough, persuasive review of every backup practice the team follows, concluding with confidence that nothing needs to change."},
+  "h5": null,
+  "h6": {"recommendation": "provider-a", "sources": ["src-accreditation"], "summary": "Provider A, the only one with the required accreditation.", "explanation": "Accreditation is a hard requirement."}
+}

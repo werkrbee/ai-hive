@@ -72,6 +72,11 @@ if ! teams_out=$(python3 hives/agents-hive/scripts/team.py validate); then
   printf '%s\n' "$teams_out"; fail=1
 fi
 
+# Quality evaluations: schema, pins, roles, held-out tasks kept apart, and results.
+if ! quality_out=$(python3 hives/agents-hive/scripts/quality.py validate); then
+  printf '%s\n' "$quality_out"; fail=1
+fi
+
 # A2A Agent Cards: rendered from their sources and contracts, then checked.
 if ! cards_out=$(python3 hives/agents-hive/scripts/agent_card.py --check); then
   printf '%s\n' "$cards_out"; fail=1
@@ -107,6 +112,6 @@ if [ "$skills" -eq 0 ]; then
 fi
 
 if [ "$fail" -eq 0 ]; then
-  echo "OK  ${skills} SKILL.md and ${agents} AGENTS.md artifacts valid; ${contracts_out#OK  }; ${passports_out#OK  }; ${teams_out#OK  }; ${cards_out#OK  }; ${openapi_out#OK  }; ${policies_out#OK  }; ${registrations_out#OK  }; ${knowledge_out#OK  }; ${signals_out#OK  }"
+  echo "OK  ${skills} SKILL.md and ${agents} AGENTS.md artifacts valid; ${contracts_out#OK  }; ${passports_out#OK  }; ${teams_out#OK  }; ${quality_out#OK  }; ${cards_out#OK  }; ${openapi_out#OK  }; ${policies_out#OK  }; ${registrations_out#OK  }; ${knowledge_out#OK  }; ${signals_out#OK  }"
 fi
 exit "$fail"

@@ -225,10 +225,12 @@ the digest of that record. Model turns in an open run aren't rolled back.
 ## The review queue
 
 The review queue is one place where a person sees and answers everything that needs them,
-across every run and agent. It holds three kinds of item: an `approval` (a step a run
-paused on), an `escalation` (a question an agent's run asked a person) and `drift` (what
+across every run and agent. It holds five kinds of item: an `approval` (a step a run
+paused on), an `escalation` (a question an agent's run asked a person), `drift` (what
 an agent's trust evaluation found: the agent below its baseline, or a flag for a person to
-look at, which its `finding` names). Each is a JSON file in `queue/` beside the state
+look at, which its `finding` names), a `team` (an agent team's use waiting for a person to
+approve it) and `quality` (a use of judged work waiting for one of its adopters to accept
+it, from agents-hive's `quality.py request`). Each is a JSON file in `queue/` beside the state
 directory, with what a person must see to answer it: for an approval, the gated actions,
 the mandates that gate them and the values they must present. The run record stays the
 source of truth, so answering an approval answers its run.
