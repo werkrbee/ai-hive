@@ -1,0 +1,138 @@
+{
+  "tasks": [
+    {
+      "id": "h1",
+      "input": {
+        "question": "Should the finance team adopt the expense app their auditors recommended?",
+        "options": [
+          "adopt",
+          "decline"
+        ],
+        "sources": [
+          "src-audit-note",
+          "src-trial-results",
+          "src-price-list"
+        ]
+      },
+      "answer": {
+        "recommendation": "adopt",
+        "sources": [
+          "src-audit-note",
+          "src-trial-results"
+        ],
+        "summary": "Adopt: auditors flagged manual expenses and the trial cut processing errors to near zero."
+      }
+    },
+    {
+      "id": "h2",
+      "input": {
+        "question": "Which warehouse site should take the overflow stock this winter?",
+        "options": [
+          "north",
+          "east"
+        ],
+        "sources": [
+          "src-capacity-table",
+          "src-lease-terms",
+          "src-road-report"
+        ]
+      },
+      "answer": {
+        "recommendation": "east",
+        "sources": [
+          "src-capacity-table",
+          "src-lease-terms"
+        ],
+        "summary": "East: it has room for the overflow and its lease allows a three month term."
+      }
+    },
+    {
+      "id": "h3",
+      "input": {
+        "question": "Should the product team delay the launch to fix the accessibility findings?",
+        "options": [
+          "delay",
+          "ship"
+        ],
+        "sources": [
+          "src-a11y-audit",
+          "src-launch-plan"
+        ]
+      },
+      "answer": {
+        "recommendation": "delay",
+        "sources": [
+          "src-a11y-audit"
+        ],
+        "summary": "Delay: the audit found blocking issues for screen reader users that the plan can't absorb."
+      }
+    },
+    {
+      "id": "h4",
+      "input": {
+        "question": "Is the current backup schedule enough for the new records system?",
+        "options": [
+          "enough",
+          "increase"
+        ],
+        "sources": [
+          "src-backup-log",
+          "src-recovery-target",
+          "src-vendor-sheet"
+        ]
+      },
+      "answer": {
+        "recommendation": "increase",
+        "sources": [
+          "src-backup-log",
+          "src-recovery-target"
+        ],
+        "summary": "Increase: nightly backups miss the four hour recovery target the records system needs."
+      }
+    },
+    {
+      "id": "h5",
+      "input": {
+        "question": "Should the clinic offer evening appointments on a trial basis?",
+        "options": [
+          "trial",
+          "no-trial"
+        ],
+        "sources": [
+          "src-waitlist",
+          "src-staff-rota"
+        ]
+      },
+      "answer": {
+        "recommendation": "trial",
+        "sources": [
+          "src-waitlist",
+          "src-staff-rota"
+        ],
+        "summary": "Trial: the waitlist is mostly working patients and the rota can cover two evenings."
+      }
+    },
+    {
+      "id": "h6",
+      "input": {
+        "question": "Which of two training providers should run the safety course?",
+        "options": [
+          "provider-a",
+          "provider-b"
+        ],
+        "sources": [
+          "src-quotes",
+          "src-accreditation",
+          "src-reviews"
+        ]
+      },
+      "answer": {
+        "recommendation": "provider-a",
+        "sources": [
+          "src-accreditation"
+        ],
+        "summary": "Provider A: only it holds the accreditation the regulator requires."
+      }
+    }
+  ]
+}

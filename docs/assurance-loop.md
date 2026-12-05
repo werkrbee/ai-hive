@@ -391,6 +391,75 @@ free grant. A locked immutability policy can't be shortened or removed until its
 ends, so the container is kept for at least that long; it is created through the deploy's
 gated steps with the maintainer's approval.
 
+## Quality evidence
+
+Added after acceptance (#414). A trust evaluation says whether an agent still behaves as
+it did when it was approved, against cases with an accepted answer. Much useful work, a
+research brief or a recommendation, has no one mechanically correct answer, and a job
+that finished can still be a poor result. A quality evaluation judges that work the same
+way the loop judges everything else: against pinned evidence, held until a person
+accepts it, with what it can't tell kept visible.
+
+**The definition.** One JSON file per evaluation at
+`hives/agents-hive/quality/<name>/quality.json`, checked against
+`schema/quality.schema.json`. It names the business outcome being judged, the account
+accountable for accepting it, and the candidate: an agent by its passport, or another
+piece of work by name. It pins by version and digest the rubric, the practice tasks, the
+held-out tasks, and people's labels for some of the held-out tasks, and names the
+evaluator, with its model configuration when it is a model. Sources are listed as
+metadata only: what kind of data each is, what it may be used for, how it was
+transformed and what isn't known about where it came from. Raw content stays out, and
+validation refuses a pinned file that looks like it holds a secret or personal data.
+
+**Practice and held-out tasks.** The candidate may see and practise on the practice tasks,
+which never judge improvement. Only held-out tasks do, and the candidate sees their
+inputs, never their answers. A held-out task that shares an id, an input or a run of
+eight words with a practice task is contaminated and refused. Four roles are named: who
+may propose changes, who maintains the tests, who evaluates, and who adopts. No proposer
+holds any of the other three, and no evaluator adopts. A proposed change that touches
+the definition, the rubric, the held-out tasks, the labels or the judge's code is
+refused, and so is one that carries a held-out answer, whether as the answer itself, its
+summary or its task's input.
+
+**The trust boundary.** A use says what separation between candidate and judge it
+depends on: tamper-evident, where a change to the judge is caught by its digest, or
+independent, where the candidate can't reach the judge at all. The only adapter today is
+a writable checkout, which gives tamper evidence and nothing more. The judge reads pinned
+copies, refuses to start when a digest doesn't match, and checks again before it scores,
+so a change made during a run makes every task an error rather than a pass. That is
+evidence of tampering, not a barrier to it: anything that can write the repo can write
+the judge. A use that requires independent separation is held in a checkout, and says so.
+Creating credentials or changing repository protections to give real separation is
+deployment work outside this design.
+
+**Calibration.** Each held-out task ends in one of five states, kept apart: accepted,
+rejected, error, not run, or unknown, when a criterion is one the judge can't decide.
+Only the result is judged, never the explanation, however convincing. The score is the
+share accepted of the tasks decided, with a 95% Wilson interval, and the result records
+how many labelled tasks the judge and the people differ on. A person must review when
+fewer tasks were decided than the method needs, the interval spans the bar, any task is
+error, not run or unknown, nothing decided has a label, or disagreement exceeds what the
+evaluation allows. A missed critical criterion, such as an invented source, fails the
+evaluation whatever the score. It passes only when its interval clears the bar with
+nothing to review. The result is a `check` in the evaluation's `results.jsonl`, with a
+`quality` object naming the configuration it judged with, and never the outputs or
+tasks themselves.
+
+**Acceptance.** A passing evaluation is evidence, not acceptance. A use is accepted
+through the review queue, as a `quality` item one of the evaluation's adopters answers,
+presenting the owner, the outcome, the use, the evidence, the independent review and a
+plain report. `quality.py approval` holds the use until the boundary meets its
+requirement, the latest result on this configuration passed, a candidate agent passes
+its own promotion (critical cases and exact pins included), and an adopter who isn't an
+evaluator accepted this use on this configuration. Any change to a pinned file, the
+definition or the judge gives a new configuration, so earlier evidence and acceptance no
+longer count. Observability points at a quality result by its `results.jsonl` id, as it
+does at any other, and evaluates nothing itself.
+
+**Out of scope here.** Judging which skill runs and what it hands over, checking the
+business records a workflow changed, and a protected evaluator in a deployment, are
+follow-ups in #414 itself and in the deployment work.
+
 ## Out of scope here
 
 Signing passports and Agent Cards, until a caller needs to verify them without trusting

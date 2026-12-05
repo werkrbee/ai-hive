@@ -1,0 +1,34 @@
+{
+  "$schema": "../../schema/quality.schema.json",
+  "quality": "brief-usefulness",
+  "version": 1,
+  "outcome": "A decision brief an owner can act on without redoing the research: the right call, the sources it turns on, and a short summary.",
+  "owner": "@werkrbee",
+  "candidate": { "passport": "barry" },
+  "rubric": { "path": "rubric.json", "version": 1, "sha256": "6d3979d4c49a911dbe233de65fcd8ffcf179d71fa834aa1be04ce905f4f2d2f1" },
+  "practice": { "path": "practice.json", "version": 1, "sha256": "f7458ad2ec0403c7d138aa40721259cf3aa51aab59d824a85721c0869fffda5c" },
+  "heldout": { "path": "heldout.json", "version": 1, "sha256": "38e753f167f32fdeaca84ffbc8bc2bde88fe47d32e34f99e39c5d96c68cbd800" },
+  "evaluator": { "kind": "deterministic", "name": "brief-judge", "version": 1 },
+  "roles": {
+    "proposer": ["barry"],
+    "maintainer": ["usr_example_maintainer"],
+    "evaluator": ["brief-judge"],
+    "adopter": ["usr_example_owner"]
+  },
+  "requires": "tamper-evident",
+  "calibration": {
+    "labels": { "path": "labels.json", "version": 1, "sha256": "a31cbdbf9d389c6d9838bc35706e106a7736c7245ad6a658b4a54949ee7245fc" },
+    "bar": 0.8,
+    "min_samples": 20,
+    "max_disagreement": 0.2
+  },
+  "sources": [
+    {
+      "id": "synthetic-briefs",
+      "kind": "synthetic",
+      "usage": "Offline tests and examples of the quality method only; not evidence about any real team or decision.",
+      "transformations": ["written by hand for this example", "answers and labels set by the example's maintainer"],
+      "gaps": ["six held-out tasks are too few to judge a real candidate", "the labels stand in for an owner's judgments and were not given by one"]
+    }
+  ]
+}

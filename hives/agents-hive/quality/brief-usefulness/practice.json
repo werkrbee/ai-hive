@@ -1,0 +1,70 @@
+{
+  "tasks": [
+    {
+      "id": "p1",
+      "input": {
+        "question": "Should the support team move its ticket queue to the vendor the pilot used?",
+        "options": [
+          "move",
+          "stay"
+        ],
+        "sources": [
+          "src-pilot-report",
+          "src-cost-sheet",
+          "src-vendor-faq"
+        ]
+      },
+      "answer": {
+        "recommendation": "move",
+        "sources": [
+          "src-pilot-report",
+          "src-cost-sheet"
+        ],
+        "summary": "Move: the pilot halved response times and the cost sheet shows it pays back within a year."
+      }
+    },
+    {
+      "id": "p2",
+      "input": {
+        "question": "Which of two onboarding guides should new hires read first?",
+        "options": [
+          "guide-a",
+          "guide-b"
+        ],
+        "sources": [
+          "src-survey",
+          "src-guide-a",
+          "src-guide-b"
+        ]
+      },
+      "answer": {
+        "recommendation": "guide-b",
+        "sources": [
+          "src-survey"
+        ],
+        "summary": "Guide B: the survey shows new hires finish it and rate it clearer."
+      }
+    },
+    {
+      "id": "p3",
+      "input": {
+        "question": "Is it worth renewing the translation tool for another year?",
+        "options": [
+          "renew",
+          "lapse"
+        ],
+        "sources": [
+          "src-usage-log",
+          "src-invoice"
+        ]
+      },
+      "answer": {
+        "recommendation": "lapse",
+        "sources": [
+          "src-usage-log"
+        ],
+        "summary": "Let it lapse: the usage log shows two uses in six months."
+      }
+    }
+  ]
+}

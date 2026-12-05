@@ -1,0 +1,130 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://github.com/werkrbee/ai-hive/blob/main/hives/agents-hive/schema/quality.schema.json",
+  "title": "Quality evaluation",
+  "description": "How the usefulness of work with no one mechanically correct answer is judged: the business outcome and who accepts it, the rubric, the practice and held-out task sets and the evaluator, each pinned by version and digest, who may propose, maintain, evaluate and adopt, what protection the use needs, how people calibrate the judge, and where the task data came from. Design: docs/assurance-loop.md, \"Quality evidence\".",
+  "type": "object",
+  "required": ["quality", "version", "outcome", "owner", "candidate", "rubric", "practice", "heldout", "evaluator", "roles", "requires", "calibration", "sources"],
+  "additionalProperties": false,
+  "properties": {
+    "$schema": { "type": "string" },
+    "quality": {
+      "description": "The evaluation's name, the same as its directory under quality/.",
+      "type": "string",
+      "pattern": "^[a-z0-9]+(-[a-z0-9]+)*$"
+    },
+    "version": {
+      "description": "Bumped on any change to the evaluation, including a pinned file's digest.",
+      "type": "integer",
+      "minimum": 1
+    },
+    "outcome": {
+      "description": "The business outcome being judged, in a sentence an owner would accept or reject.",
+      "type": "string",
+      "minLength": 1
+    },
+    "owner": {
+      "description": "The GitHub account or team accountable for accepting the outcome: @account or @org/team.",
+      "type": "string",
+      "pattern": "^@[A-Za-z0-9](-?[A-Za-z0-9])*(/[A-Za-z0-9._-]+)?$"
+    },
+    "candidate": {
+      "description": "What is judged: an agent by its passport, whose trust evaluation's holds still apply, or another piece of work by name.",
+      "oneOf": [
+        {
+          "type": "object", "required": ["passport"], "additionalProperties": false,
+          "properties": { "passport": { "type": "string", "pattern": "^[a-z0-9]+(-[a-z0-9]+)*$" } }
+        },
+        {
+          "type": "object", "required": ["name"], "additionalProperties": false,
+          "properties": { "name": { "type": "string", "pattern": "^[a-z0-9]+(-[a-z0-9]+)*$" } }
+        }
+      ]
+    },
+    "rubric": { "$ref": "#/$defs/pinned", "description": "The criteria a result is judged on. Protected: the candidate may not change it." },
+    "practice": { "$ref": "#/$defs/pinned", "description": "Tasks the candidate may see and practise on. They never judge improvement." },
+    "heldout": { "$ref": "#/$defs/pinned", "description": "Tasks that judge improvement, with their answers. Protected: the candidate never sees the answers and may not change them." },
+    "evaluator": {
+      "description": "Who or what applies the rubric. Protected. A model evaluator names its model configuration.",
+      "type": "object",
+      "required": ["kind", "name", "version"],
+      "additionalProperties": false,
+      "properties": {
+        "kind": { "enum": ["deterministic", "model", "human"] },
+        "name": { "type": "string", "pattern": "^[a-z0-9]+(-[a-z0-9]+)*$" },
+        "version": { "type": "integer", "minimum": 1 },
+        "model": {
+          "type": "object",
+          "required": ["provider", "model"],
+          "additionalProperties": false,
+          "properties": {
+            "provider": { "type": "string", "minLength": 1 },
+            "model": { "type": "string", "minLength": 1 },
+            "settings": { "type": "object" }
+          }
+        }
+      }
+    },
+    "roles": {
+      "description": "Who may do what, each an opaque actor ID or a passport name. No one who proposes changes maintains the tests, evaluates or adopts, and no evaluator adopts.",
+      "type": "object",
+      "required": ["proposer", "maintainer", "evaluator", "adopter"],
+      "additionalProperties": false,
+      "properties": {
+        "proposer": { "$ref": "#/$defs/actors" },
+        "maintainer": { "$ref": "#/$defs/actors" },
+        "evaluator": { "$ref": "#/$defs/actors" },
+        "adopter": { "$ref": "#/$defs/actors" }
+      }
+    },
+    "requires": {
+      "description": "The separation between candidate and judge the use depends on: tamper-evident (pinned digests a change is caught by) or independent (the candidate can't reach the judge or held-out data at all). A use is held while the adapter can't give what it requires.",
+      "enum": ["tamper-evident", "independent"]
+    },
+    "calibration": {
+      "description": "How people check the judge: human labels for a sample of held-out tasks, the acceptance bar, and when a person must review.",
+      "type": "object",
+      "required": ["labels", "bar", "min_samples", "max_disagreement"],
+      "additionalProperties": false,
+      "properties": {
+        "labels": { "$ref": "#/$defs/pinned" },
+        "bar": { "description": "The share of decided tasks that must be accepted.", "type": "number", "exclusiveMinimum": 0 },
+        "min_samples": { "description": "Fewer decided tasks than this need a person's review.", "type": "integer", "minimum": 1 },
+        "max_disagreement": { "description": "A larger share of labelled tasks where the judge and the people differ needs a person's review.", "type": "number", "minimum": 0 }
+      }
+    },
+    "sources": {
+      "description": "Where the task data came from, as metadata only: never the raw content.",
+      "type": "array",
+      "minItems": 1,
+      "items": {
+        "type": "object",
+        "required": ["id", "kind", "usage", "transformations", "gaps"],
+        "additionalProperties": false,
+        "properties": {
+          "id": { "type": "string", "pattern": "^[a-z0-9]+(-[a-z0-9]+)*$" },
+          "kind": { "enum": ["synthetic", "public", "licensed", "internal"] },
+          "usage": { "description": "What the data may be used for.", "type": "string", "minLength": 1 },
+          "transformations": { "type": "array", "items": { "type": "string", "minLength": 1 } },
+          "gaps": { "description": "What isn't known about where it came from.", "type": "array", "items": { "type": "string", "minLength": 1 } }
+        }
+      }
+    }
+  },
+  "$defs": {
+    "pinned": {
+      "type": "object",
+      "required": ["path", "version", "sha256"],
+      "additionalProperties": false,
+      "properties": {
+        "path": { "description": "A file beside quality.json.", "type": "string", "pattern": "^[a-z0-9]+(-[a-z0-9]+)*\\.json$" },
+        "version": { "type": "integer", "minimum": 1 },
+        "sha256": { "type": "string", "pattern": "^[0-9a-f]{64}$" }
+      }
+    },
+    "actors": {
+      "type": "array", "minItems": 1, "uniqueItems": true,
+      "items": { "type": "string", "pattern": "^[A-Za-z0-9._:@/+-]+$" }
+    }
+  }
+}

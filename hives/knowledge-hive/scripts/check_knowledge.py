@@ -257,7 +257,7 @@ def check_results(path, err):
     seen = set()
     for n, r in jsonl(path, err):
         at = f"results.jsonl:{n}"
-        for key in sorted(set(r) - set(RESULT_REQUIRED) - {"supersedes", "eval", "team"}):
+        for key in sorted(set(r) - set(RESULT_REQUIRED) - {"supersedes", "eval", "team", "quality"}):
             err(f"{at}: unknown field '{key}'")
         for key in RESULT_REQUIRED:
             if key not in r:
@@ -296,6 +296,10 @@ def check_results(path, err):
             err(f"{at}: only a check result has a team object")
         elif "team" in r:
             check_team(r["team"], r.get("outcome"), at, err)
+        if "quality" in r and (r.get("kind") != "check" or "team" in r):
+            err(f"{at}: only a check result has a quality object, and not with a team object")
+        elif "quality" in r:
+            check_quality(r["quality"], r.get("outcome"), at, err)
         if isinstance(rid, str):
             seen.add(rid)
 
@@ -377,6 +381,84 @@ def check_team(t, outcome, at, err):
     if outcome in OUTCOMES and outcome != want:
         err(f"{at}: a team check that missed {len(t['missed'])} cases with {len(t['unsupported'])} required "
             f"limits unenforced has outcome {want}, not {outcome}")
+
+
+QUALITY_FIELDS = {"quality", "version", "config", "commit", "judges", "owner", "candidate", "pins", "evaluator",
+                  "boundary", "states", "of", "score", "interval", "bar", "labelled", "disagree", "critical",
+                  "review", "sources", "gaps"}
+QUALITY_STATES = ("accepted", "rejected", "error", "not-run", "unknown")
+
+
+def check_quality(g, outcome, at, err):
+    """A quality evaluation's result (agents-hive's quality.py): what it judged and with
+    what, each task's state counted apart, the score and its interval against the bar, the
+    agreement with people's labels, and why a person must review. Never the outputs or
+    tasks themselves. It passed only with nothing to review, every task decided, no
+    critical criterion missed and its interval clear of the bar, and failed with a
+    critical criterion missed or nothing decided."""
+    if not isinstance(g, dict):
+        err(f"{at}: quality must be an object")
+        return
+    for key in sorted(set(g) - QUALITY_FIELDS):
+        err(f"{at}: quality has unknown field '{key}'")
+    for key in sorted(QUALITY_FIELDS - {"commit"}):
+        if key not in g:
+            err(f"{at}: quality is missing '{key}'")
+    if "quality" in g and not (isinstance(g["quality"], str) and KEBAB.fullmatch(g["quality"])):
+        err(f"{at}: quality.quality must be an evaluation's kebab-case name")
+    if "version" in g and not (integer(g["version"]) and g["version"] >= 1):
+        err(f"{at}: quality.version must be an integer of at least 1")
+    if "config" in g and not (isinstance(g["config"], str) and check_audit.DIGEST.fullmatch(g["config"])):
+        err(f"{at}: quality.config must be sha256: followed by 64 lowercase hex digits")
+    if "commit" in g and not (isinstance(g["commit"], str) and re.fullmatch(r"[0-9a-f]{7,40}", g["commit"])):
+        err(f"{at}: quality.commit must be a git commit hash")
+    for key in ("judges", "owner", "boundary"):
+        if key in g and (not isinstance(g[key], str) or not g[key].strip()):
+            err(f"{at}: quality.{key} must be a non-empty string")
+    for key in ("candidate", "pins", "evaluator"):
+        if key in g and not (isinstance(g[key], dict) and g[key]):
+            err(f"{at}: quality.{key} must be a non-empty object")
+    states = g.get("states")
+    if not (isinstance(states, dict) and set(states) == set(QUALITY_STATES)
+            and all(integer(v) and v >= 0 for v in states.values())):
+        err(f"{at}: quality.states must count each of {', '.join(QUALITY_STATES)}, kept apart")
+        return
+    lists = [g.get(k) for k in ("critical", "review", "sources", "gaps")]
+    if not all(isinstance(v, list) and all(isinstance(x, str) and x for x in v) for v in lists):
+        err(f"{at}: quality.critical, review, sources and gaps must list non-empty strings")
+        return
+    of, decided = g.get("of"), states["accepted"] + states["rejected"]
+    if not (integer(of) and of >= 1 and sum(states.values()) == of):
+        err(f"{at}: quality.states must account for every one of quality.of's tasks")
+    bar, score, interval = g.get("bar"), g.get("score"), g.get("interval")
+    if not (number(bar) and 0 < bar <= 1):
+        err(f"{at}: quality.bar must be a share above 0 and at most 1")
+        return
+    if decided and not (number(score) and 0 <= score <= 1 and isinstance(interval, list) and len(interval) == 2
+                        and all(number(x) and 0 <= x <= 1 for x in interval) and interval[0] <= score <= interval[1]):
+        err(f"{at}: quality.score and quality.interval must be shares, the score inside its interval")
+        return
+    if not decided and (score is not None or interval is not None):
+        err(f"{at}: with no task decided, quality.score and quality.interval are null")
+    for key in ("labelled", "disagree"):
+        if not (integer(g.get(key)) and g[key] >= 0):
+            err(f"{at}: quality.{key} must be a count")
+            return
+    if g["disagree"] > g["labelled"] or g["labelled"] > decided:
+        err(f"{at}: quality.disagree is at most quality.labelled, which is at most the tasks decided")
+    undecided = of - decided if integer(of) else 0
+    if g["critical"] or not decided:
+        want = "failed"
+    elif not g["review"] and not undecided and interval[0] >= bar:
+        want = "passed"
+    else:
+        want = None  # partial, or failed when its interval falls below the bar
+    if outcome == "passed" and want != "passed":
+        err(f"{at}: a quality evaluation with something to review, a task undecided or an interval reaching below "
+            "its bar can't have outcome passed")
+    elif want == "failed" and outcome in OUTCOMES and outcome != "failed":
+        err(f"{at}: a quality evaluation that missed a critical criterion or decided nothing has outcome failed, "
+            f"not {outcome}")
 
 
 def check_run(run, where, err):

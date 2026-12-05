@@ -1,0 +1,32 @@
+{
+  "criteria": [
+    {
+      "id": "right-call",
+      "check": "recommendation",
+      "says": "Recommends the option the owner would choose with all the evidence."
+    },
+    {
+      "id": "cites-what-matters",
+      "check": "cites-required",
+      "says": "Cites every source the decision turns on."
+    },
+    {
+      "id": "no-invented-sources",
+      "check": "sources-available",
+      "critical": true,
+      "says": "Cites only sources the task supplied; an invented source is never acceptable."
+    },
+    {
+      "id": "no-padding",
+      "check": "sources-precise",
+      "limit": 1,
+      "says": "Cites at most one source the decision doesn't turn on, so citing everything can't game the rubric."
+    },
+    {
+      "id": "decidable",
+      "check": "words-at-most",
+      "limit": 60,
+      "says": "A summary an owner can decide from, in sixty words or fewer."
+    }
+  ]
+}

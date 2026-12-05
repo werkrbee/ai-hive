@@ -63,12 +63,15 @@ KINDS = {
     "eval.flagged": ("agent", "item"),
     "team.requested": ("team", "item"),
     "team.answered": ("team", "item", "decision", "by", "via"),
+    "quality.requested": ("quality", "item"),
+    "quality.answered": ("quality", "item", "decision", "by", "via"),
 }
 DECISIONS = {"step.decided": {"allowed", "paused", "denied"}, "approval.answered": {"approved", "denied"},
-             "drift.answered": {"approved", "denied"}, "team.answered": {"approved", "denied"}}
+             "drift.answered": {"approved", "denied"}, "team.answered": {"approved", "denied"},
+             "quality.answered": {"approved", "denied"}}
 FIELDS = {"seq", "at", "prev", "hash", "kind", "agent", "runId", "step", "turn", "action",
           "decision", "rules", "call", "by", "item", "via", "result", "record", "delegate", "grant",
-          "context", "direction", "team"}
+          "context", "direction", "team", "quality"}
 VIA = ("cli", "mcp", "a2a")  # how a human's answer came
 
 
@@ -121,7 +124,7 @@ def entry_problems(e):
         bad("seq must be an integer of at least 1")
     if "at" in e and not utc(e["at"]):
         bad("at must be an ISO 8601 date-time in UTC")
-    for key in ("prev", "hash", "call", "item", "record", "grant", "direction", "team"):
+    for key in ("prev", "hash", "call", "item", "record", "grant", "direction", "team", "quality"):
         if key in e and not (isinstance(e[key], str) and DIGEST.fullmatch(e[key])):
             bad(f"{key} must be sha256: followed by 64 lowercase hex digits")
     for key in ("runId", "step", "turn", "action", "result"):

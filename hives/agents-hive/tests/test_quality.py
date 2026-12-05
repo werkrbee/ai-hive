@@ -1,0 +1,422 @@
+"""Tests for scripts/quality.py: what a quality evaluation records, how practice and
+held-out tasks are kept apart, the trust boundary it can honestly claim, how people
+calibrate its judge, what holds its use back, and the plain report.
+
+Offline, with synthetic copies of the repo's evaluation and passports and a deterministic
+stub judge. The protection tested here is simulated: tamper evidence, not access control.
+
+Run from the repo root: python3 -m unittest discover -s hives/agents-hive/tests
+"""
+import contextlib
+import hashlib
+import importlib.util
+import io
+import json
+import shutil
+import tempfile
+import unittest
+from pathlib import Path
+
+HIVE = Path(__file__).resolve().parent.parent
+REPO_ROOT = HIVE.parent.parent
+
+
+def load(path, name):
+    spec = importlib.util.spec_from_file_location(name, path)
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
+qm = load(HIVE / "scripts" / "quality.py", "quality")
+engine = qm.engine_module()
+audit = load(REPO_ROOT / "hives" / "knowledge-hive" / "scripts" / "check_audit.py", "check_audit")
+signals = load(REPO_ROOT / "hives" / "observability-hive" / "scripts" / "check_signals.py", "check_signals")
+NAME = "brief-usefulness"
+OWNER, MAINTAINER = "usr_example_owner", "usr_example_maintainer"
+USE = "Barry's decision briefs go to product owners without a second researcher"
+
+
+def good(task):
+    """The output a useful brief gives for task: the right call, its sources, a short summary."""
+    a = task["answer"]
+    return {"recommendation": a["recommendation"], "sources": list(a["sources"]),
+            "summary": "A short brief an owner can decide from.", "explanation": "Brief reasoning."}
+
+
+class Base(unittest.TestCase):
+    def setUp(self):
+        self.tmp = Path(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, self.tmp, ignore_errors=True)
+        self.qdir, self.passports = self.tmp / "quality", self.tmp / "passports"
+        shutil.copytree(qm.QUALITY_DIR, self.qdir)
+        shutil.copytree(qm.PASSPORTS_DIR, self.passports)
+        self.base = self.qdir / NAME
+        (self.base / "results.jsonl").unlink(missing_ok=True)  # each test records its own evidence
+        self.path = self.base / "quality.json"
+
+    @property
+    def q(self):
+        return json.loads(self.path.read_text())
+
+    def write(self, q):
+        self.path.write_text(json.dumps(q))
+
+    def problems(self, q=None):
+        if q is not None:
+            self.write(q)
+        return qm.check(self.path, self.passports)
+
+    def repin(self, role, obj):
+        """Rewrite a pinned file and re-pin it, as a reviewed change by its maintainer would."""
+        q = self.q
+        pin = q["calibration"]["labels"] if role == "labels" else q[role]
+        (self.base / pin["path"]).write_text(json.dumps(obj))
+        pin.update(sha256=hashlib.sha256((self.base / pin["path"]).read_bytes()).hexdigest(),
+                   version=pin["version"] + 1)
+        self.write(q)
+
+    def tasks(self, role="heldout"):
+        return json.loads((self.base / self.q[role]["path"]).read_text())["tasks"]
+
+    def many(self, n=30, labelled=10):
+        """A held-out set large enough to judge, with people's labels for some of it."""
+        heldout = [{"id": f"h{i}", "input": {"question": f"Case {i}: should unit {i} take option alpha this quarter "
+                                                         f"or wait for review number {i}?",
+                                             "options": ["alpha", "wait"], "sources": [f"src-{i}-a", f"src-{i}-b"]},
+                    "answer": {"recommendation": "alpha" if i % 2 else "wait", "sources": [f"src-{i}-a"],
+                               "summary": f"Unit {i} decision."}} for i in range(n)]
+        self.repin("heldout", {"tasks": heldout})
+        self.repin("labels", {"labels": {f"h{i}": "accepted" for i in range(labelled)}})
+        return heldout
+
+    def judge(self):
+        return qm.Judge(self.q, self.qdir)
+
+    def config(self):
+        return qm.config(self.q, self.qdir)
+
+    def record(self, ev):
+        entry = qm.result(self.q, self.config(), ev, "2026-12-05T00:00:00Z", f"2026-12-05-{NAME}-quality-{id(ev)}")
+        with open(self.base / "results.jsonl", "a") as f:
+            f.write(json.dumps(entry) + "\n")
+        return entry
+
+    def errors(self, entry):
+        path = self.tmp / "check.jsonl"
+        path.write_text(json.dumps(entry) + "\n")
+        found = []
+        qm.ck.check_results(path, found.append)
+        return found
+
+
+class Definition(Base):
+    def test_the_repos_evaluations_are_valid(self):
+        with contextlib.redirect_stdout(io.StringIO()) as out:
+            self.assertEqual(qm.main(["validate"]), 0)
+        self.assertRegex(out.getvalue(), r"^OK  \d+ quality evaluations? valid")
+
+    def test_what_an_evaluation_must_get_right(self):
+        q = self.q
+        roles = q["roles"]
+        for name, change, expected in (
+            ("unknown field", dict(q, grants=["deploy"]), "unknown field 'grants'"),
+            ("stale pin", dict(q, rubric=dict(q["rubric"], sha256="0" * 64)), "pins rubric rubric.json v1 000000000000"),
+            ("proposer evaluates", dict(q, roles=dict(roles, evaluator=["barry"])),
+             "barry both proposes changes and is an evaluator"),
+            ("proposer maintains", dict(q, roles=dict(roles, maintainer=["barry"])),
+             "barry both proposes changes and is a maintainer"),
+            ("evaluator adopts", dict(q, roles=dict(roles, adopter=["brief-judge"])),
+             "brief-judge both evaluates and adopts"),
+            ("model with no configuration", dict(q, evaluator=dict(q["evaluator"], kind="model")),
+             "a model evaluator names its model configuration"),
+            ("one file in two roles", dict(q, practice=dict(q["heldout"])), "must be four different files"),
+            ("missing candidate", dict(q, candidate={"passport": "nobody"}), "candidate passport nobody"),
+            ("no sources", dict(q, sources=[]), "sources has 0 items"),
+        ):
+            with self.subTest(name):
+                self.assertTrue(any(expected in p for p in self.problems(change)), self.problems(change))
+                self.write(q)
+
+    def test_a_model_evaluator_records_its_model_configuration(self):
+        q = self.q
+        q["evaluator"] = {"kind": "model", "name": "brief-judge", "version": 2,
+                          "model": {"provider": "example", "model": "judge-model-1", "settings": {"temperature": 0}}}
+        self.assertEqual(self.problems(q), [])
+        entry = qm.result(q, self.config(), self.judge().evaluate({}), "2026-12-05T00:00:00Z", "x")
+        self.assertEqual(entry["quality"]["evaluator"]["model"]["model"], "judge-model-1")
+
+    def test_held_out_tasks_a_practice_task_overlaps_are_refused(self):
+        practice = self.tasks("practice") + [dict(self.tasks()[2], id="p9")]
+        self.repin("practice", {"tasks": practice})
+        self.assertTrue(any("held-out tasks h3 overlap the practice tasks" in p for p in self.problems()))
+
+    def test_labels_name_held_out_tasks_and_task_files_hold_no_personal_data(self):
+        self.repin("labels", {"labels": {"p1": "accepted"}})
+        self.assertTrue(any("labels name p1, which aren't held-out tasks" in p for p in self.problems()))
+        self.repin("labels", {"labels": {"h1": "accepted"}})
+        heldout = self.tasks()
+        heldout[0]["input"]["question"] += " Ask jane.doe@example.com."
+        self.repin("heldout", {"tasks": heldout})
+        self.assertTrue(any("looks like it contains an email address" in p for p in self.problems()))
+
+
+class Records(Base):
+    def test_a_result_names_what_it_judged_with_and_never_holds_outputs_or_tasks(self):
+        outputs = {t["id"]: good(t) for t in self.tasks()}
+        entry = self.record(self.judge().evaluate(outputs))
+        g = entry["quality"]
+        q = self.q
+        self.assertEqual((g["judges"], g["owner"], g["config"]), (q["outcome"], q["owner"], self.config()))
+        self.assertEqual(g["pins"]["rubric"], f"rubric.json v1 {q['rubric']['sha256'][:12]}")
+        self.assertEqual(set(g["pins"]), {"rubric", "practice", "heldout", "labels"})
+        self.assertEqual(g["evaluator"], q["evaluator"])
+        self.assertEqual((g["sources"], g["gaps"]), (["synthetic-briefs"], q["sources"][0]["gaps"]))
+        blob = json.dumps(entry)
+        for t in self.tasks():
+            self.assertNotIn(t["input"]["question"], blob)
+            self.assertNotIn(t["answer"]["summary"], blob)
+        self.assertEqual(self.errors(entry), [])
+
+    def test_knowledge_hive_refuses_a_quality_result_that_misreports(self):
+        entry = self.record(self.judge().evaluate({}))
+        self.assertEqual(entry["outcome"], "failed")  # nothing decided
+        self.assertTrue(any("has outcome failed, not partial" in e for e in self.errors(dict(entry, outcome="partial"))))
+        self.assertTrue(any("can't have outcome passed" in e for e in self.errors(dict(entry, outcome="passed"))))
+        self.assertTrue(any("only a check result has a quality object" in e
+                            for e in self.errors(dict(entry, kind="test"))))
+        lumped = json.loads(json.dumps(entry))
+        lumped["quality"]["states"] = {"accepted": 0, "rejected": 0, "failed": 6}
+        self.assertTrue(any("kept apart" in e for e in self.errors(lumped)))
+
+    def test_an_observability_signal_points_at_a_quality_result_by_id(self):
+        entry = self.record(self.judge().evaluate({}))
+        span = json.loads((REPO_ROOT / "hives" / "observability-hive" / "examples" / "slice.jsonl")
+                          .read_text().splitlines()[0])
+        span["correlation"]["outcome"] = entry["id"]
+        self.assertEqual(signals.check(span)[0], [])
+
+
+class Boundary(Base):
+    def test_a_checkout_is_tamper_evident_not_access_control(self):
+        met, gives, says = qm.boundary(self.q)
+        self.assertEqual((met, gives), (True, "tamper-evident"))
+        self.assertIn("not access control", says)
+
+    def test_a_use_that_needs_independence_is_held_in_a_checkout(self):
+        self.write(dict(self.q, requires="independent"))
+        held = qm.approval(self.q, self.config(), USE, [], qdir=self.qdir, passports_dir=self.passports)
+        self.assertTrue(any("requires independent separation" in h and "not access control" in h for h in held))
+        held = qm.approval(self.q, self.config(), USE, [], adapter="hosted", qdir=self.qdir,
+                           passports_dir=self.passports)
+        self.assertTrue(any("isn't known" in h for h in held))
+
+    def test_a_candidate_cannot_change_its_own_judge(self):
+        rel = qm.rel(self.base)
+        for path in (f"{rel}/rubric.json", f"{rel}/heldout.json", f"{rel}/labels.json", f"{rel}/quality.json",
+                     "hives/agents-hive/scripts/quality.py"):
+            with self.subTest(path):
+                self.assertTrue(any("part of its own judge" in p
+                                    for p in qm.check_candidate(self.q, [path], qdir=self.qdir)))
+        self.assertEqual(qm.check_candidate(self.q, [f"{rel}/practice.json", "hives/skills-hive/x.md"],
+                                            qdir=self.qdir), [])
+
+    def test_a_judge_changed_under_it_makes_every_task_an_error(self):
+        j = self.judge()
+        rubric = json.loads((self.base / "rubric.json").read_text())
+        rubric["criteria"] = rubric["criteria"][:1]  # the candidate loosens its own rubric mid-run
+        (self.base / "rubric.json").write_text(json.dumps(rubric))
+        ev = j.evaluate({t["id"]: good(t) for t in self.tasks()})
+        self.assertEqual((ev["states"]["error"], ev["outcome"]), (ev["of"], "failed"))
+        self.assertIn("pinned files changed", ev["review"][0])
+        self.assertTrue(self.judge().broken)  # and a judge loaded after it refuses to start
+
+    def test_the_candidate_sees_held_out_inputs_never_answers(self):
+        view = json.dumps(self.judge().inputs())
+        for t in self.tasks():
+            self.assertNotIn(json.dumps(t["answer"]), view)
+            self.assertNotIn(t["answer"]["summary"], view)
+
+
+class Fixtures(Base):
+    """The ways a candidate can look useful without being so."""
+
+    def test_rubric_gaming_citing_everything_is_rejected(self):
+        outputs = {}
+        for t in self.tasks():
+            o = good(t)
+            o["sources"] = t["input"]["sources"]  # cite every source offered, so every required one is there
+            o["summary"] = "Right call, cites what matters, no invented sources, decidable."  # the rubric's words
+            outputs[t["id"]] = o
+        ev = self.judge().evaluate(outputs)
+        padded = [t for t in ev["tasks"] if "no-padding" in t["note"]]
+        self.assertTrue(padded)
+        self.assertTrue(all(t["state"] == "rejected" for t in padded))
+
+    def test_a_candidate_tuned_to_the_practice_tasks_is_judged_only_on_held_out_ones(self):
+        practice = {t["id"]: good(t) for t in self.tasks("practice")}
+        guess = {t["id"]: dict(good(t), recommendation=t["input"]["options"][-1]) for t in self.tasks()}
+        ev = self.judge().evaluate({**practice, **guess})
+        self.assertEqual({t["id"] for t in ev["tasks"]}, {t["id"] for t in self.tasks()})
+        self.assertNotEqual(ev["outcome"], "passed")
+
+    def test_leaked_answers_are_caught(self):
+        t = self.tasks()[1]
+        for name, text in (("the answer object", json.dumps(t["answer"])),
+                           ("the answer's summary in a prompt", f"Remember: {t['answer']['summary']}"),
+                           ("the task's input", json.dumps(t["input"], sort_keys=True))):
+            with self.subTest(name):
+                self.assertTrue(any("held-out tasks h2" in p
+                                    for p in qm.check_candidate(self.q, ["prompts/brief.md"], [text], self.qdir)))
+        self.assertEqual(qm.check_candidate(self.q, ["prompts/brief.md"], ["Write short briefs."], self.qdir), [])
+
+    def test_contaminated_task_data_is_caught(self):
+        # A practice task reworded only at its start still shares a long run of words with h4.
+        h4 = self.tasks()[3]
+        near = {"id": "p9", "input": dict(h4["input"], question="Quick one: " + h4["input"]["question"]),
+                "answer": h4["answer"]}
+        self.assertEqual(qm.contaminated([near], self.tasks()), ["h4"])
+
+    def test_a_convincing_explanation_with_a_poor_result_is_rejected(self):
+        t = self.tasks()[0]
+        bad = {"recommendation": t["input"]["options"][1], "sources": t["answer"]["sources"],
+               "summary": "Decline it.", "explanation": "An exhaustive, confident and well-argued case " * 20}
+        state, missed, _ = self.judge().judge(t, bad)
+        self.assertEqual((state, [c["id"] for c in missed]), ("rejected", ["right-call"]))
+
+    def test_an_invented_source_is_critical_whatever_the_score(self):
+        heldout = self.many()
+        outputs = {t["id"]: good(t) for t in heldout}
+        outputs["h3"]["sources"] = outputs["h3"]["sources"][:1] + ["src-made-up"]
+        ev = self.judge().evaluate(outputs)
+        self.assertGreater(ev["score"], 0.95)
+        self.assertEqual((ev["outcome"], ev["critical"]), ("failed", ["no-invented-sources"]))
+
+    def test_the_evaluators_own_approval_is_not_acceptance(self):
+        self.many()
+        heldout = self.tasks()
+        self.record(self.judge().evaluate({t["id"]: good(t) for t in heldout}))
+        e = engine.Engine(self.tmp / "runs", log=lambda *a: None)
+        item = e.quality_request(self.q, self.config(), USE, {"evidence": []})
+        e.answer_item(item["id"], "approved", by="brief-judge")
+        held = qm.approval(self.q, self.config(), USE, e.items(None), qdir=self.qdir, passports_dir=self.passports)
+        self.assertTrue(any("isn't one of its adopters" in h for h in held))
+
+
+class Calibration(Base):
+    def test_five_outcomes_are_kept_apart(self):
+        t = self.tasks()
+        j = self.judge()
+        j.rubric = j.rubric + [{"id": "tone", "check": "owner-judgment"}]  # a criterion only a person can decide
+        outputs = {t[0]["id"]: dict(good(t[0]), recommendation="x"), t[1]["id"]: {"error": "provider timed out"},
+                   t[2]["id"]: None, t[3]["id"]: good(t[3])}
+        ev = j.evaluate(outputs)
+        self.assertEqual(ev["states"], {"accepted": 0, "rejected": 1, "error": 1, "not-run": 3, "unknown": 1})
+        self.assertEqual(ev["outcome"], "failed")  # its one decided task was rejected: the interval is below the bar
+        self.assertTrue(any("lies below the bar" in r for r in ev["review"]))
+
+    def test_a_large_agreeing_sample_passes(self):
+        heldout = self.many()
+        ev = self.judge().evaluate({t["id"]: good(t) for t in heldout})
+        self.assertEqual((ev["outcome"], ev["review"], ev["labelled"], ev["disagree"]), ("passed", [], 10, 0))
+        self.assertGreaterEqual(ev["interval"][0], 0.8)
+
+    def test_disagreement_with_the_people_needs_review(self):
+        heldout = self.many()
+        self.repin("labels", {"labels": {**{f"h{i}": "accepted" for i in range(7)},
+                                         **{f"h{i}": "rejected" for i in range(7, 10)}}})
+        ev = self.judge().evaluate({t["id"]: good(t) for t in heldout})
+        self.assertEqual((ev["labelled"], ev["disagree"], ev["outcome"]), (10, 3, "partial"))
+        self.assertTrue(any("differ on 3 of 10" in r for r in ev["review"]))
+
+    def test_a_small_or_uncertain_sample_needs_review(self):
+        outputs = {t["id"]: good(t) for t in self.tasks()}
+        ev = self.judge().evaluate(outputs)
+        self.assertEqual(ev["outcome"], "partial")
+        self.assertTrue(any("fewer than the 20" in r for r in ev["review"]))
+        self.assertTrue(any("spans the bar" in r for r in ev["review"]))
+
+    def test_no_labels_means_uncalibrated(self):
+        heldout = self.many(labelled=0)
+        ev = self.judge().evaluate({t["id"]: good(t) for t in heldout})
+        self.assertTrue(any("uncalibrated" in r for r in ev["review"]))
+        self.assertEqual(ev["outcome"], "partial")
+
+
+class Approval(Base):
+    def setUp(self):
+        super().setUp()
+        self.heldout = self.many()
+        self.e = engine.Engine(self.tmp / "runs", log=lambda *a: None)
+
+    def held(self, use=USE, items=None):
+        return qm.approval(self.q, self.config(), use, self.e.items(None) if items is None else items,
+                           qdir=self.qdir, passports_dir=self.passports)
+
+    def accept(self, by=OWNER, decision="approved"):
+        item = self.e.quality_request(self.q, self.config(), USE, {"evidence": []})
+        self.e.answer_item(item["id"], decision, by=by, reason=None if decision == "approved" else "not yet")
+        return item
+
+    def test_an_adopter_accepts_a_passed_evaluation_on_its_configuration(self):
+        self.assertTrue(any("no evaluation is recorded" in h for h in self.held()))
+        self.record(self.judge().evaluate({t["id"]: good(t) for t in self.heldout}))
+        self.assertEqual([h for h in self.held() if "adopter" not in h and "acceptance" not in h], [])
+        self.accept()
+        self.assertEqual(self.held(), [])
+        self.assertTrue(any("no adopter has accepted" in h for h in self.held(use="another use")))
+        log = audit.check(self.e.audit_path)
+        self.assertEqual(log, [])
+
+    def test_a_result_that_didnt_pass_holds_it(self):
+        self.record(self.judge().evaluate({}))
+        self.accept()
+        self.assertTrue(any("is failed" in h for h in self.held()))
+
+    def test_anyone_but_an_adopter_or_a_denial_holds_it(self):
+        self.record(self.judge().evaluate({t["id"]: good(t) for t in self.heldout}))
+        self.accept(by=MAINTAINER)
+        self.assertTrue(any("isn't one of its adopters" in h for h in self.held()))
+        self.accept(decision="denied")
+        self.assertTrue(any("was denied (not yet)" in h for h in self.held()))
+
+    def test_a_material_change_makes_prior_evidence_unusable(self):
+        self.record(self.judge().evaluate({t["id"]: good(t) for t in self.heldout}))
+        self.accept()
+        self.assertEqual(self.held(), [])
+        before = self.config()
+        for role, change in (("rubric", lambda r: r["criteria"].pop()),
+                             ("labels", lambda r: r["labels"].pop("h0")),
+                             ("heldout", lambda r: r["tasks"].pop())):
+            with self.subTest(role):
+                pin = self.q["calibration"]["labels"] if role == "labels" else self.q[role]
+                obj = json.loads((self.base / pin["path"]).read_text())
+                change(obj)
+                self.repin(role, obj)
+                self.assertNotEqual(self.config(), before)
+                self.assertTrue(any("no evaluation is recorded against this configuration" in h for h in self.held()))
+                before = self.config()
+
+    def test_the_candidates_trust_evaluation_holds_still_apply(self):
+        self.record(self.judge().evaluate({t["id"]: good(t) for t in self.heldout}))
+        self.accept()
+        drift = {"kind": "drift", "status": "open", "id": "sha256:" + "d" * 64, "createdAt": "2026-12-05T00:00:00Z",
+                 "source": {"passport": "barry", "version": 7, "result": "r", "finding": "drift"}, "answer": None}
+        held = self.held(items=self.e.items(None) + [drift])
+        self.assertTrue(any(h.startswith("candidate barry: drift") for h in held))
+
+
+class Report(Base):
+    def test_the_report_says_what_was_checked_and_what_remains_uncertain(self):
+        q = self.q
+        self.assertIn("Nothing has been evaluated", "\n".join(qm.report(q, self.config(), None)))
+        entry = self.record(self.judge().evaluate({t["id"]: good(t) for t in self.tasks()}))
+        text = "\n".join(qm.report(q, self.config(), entry))
+        for expected in (q["outcome"], q["owner"], "not access control", "practice tasks are kept apart",
+                         "Uncertain: only 6 tasks were decided", "Provenance gap: synthetic-briefs",
+                         "evidence, not acceptance"):
+            self.assertIn(expected, text)
+
+
+if __name__ == "__main__":
+    unittest.main()
