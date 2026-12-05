@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.26.0](https://github.com/werkrbee/ai-hive/compare/v0.25.0...v0.26.0) (2026-12-05)
+
+
+### Features
+
+* **agents-hive:** judge useful work with no one right answer ([#435](https://github.com/werkrbee/ai-hive/issues/435)) ([11292e1](https://github.com/werkrbee/ai-hive/commit/11292e156e75f546842b9aa953097d6e76243aaa)), closes [#414](https://github.com/werkrbee/ai-hive/issues/414)
+
 ## [0.25.0](https://github.com/werkrbee/ai-hive/compare/v0.24.0...v0.25.0) (2026-12-04)
 
 
