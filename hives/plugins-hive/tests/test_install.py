@@ -43,7 +43,8 @@ class PackInstall(unittest.TestCase):
     def install(self, pack, *extra):
         """Install a pack with only the given fields, as packs/demo/pack.json."""
         (self.tmp / "packs" / "demo").mkdir(parents=True, exist_ok=True)
-        (self.tmp / "packs" / "demo" / "pack.json").write_text(json.dumps(dict({"name": "demo"}, **pack)))
+        base = {"name": "demo", "description": "A test pack.", "version": "1.0.0", "harnesses": []}
+        (self.tmp / "packs" / "demo" / "pack.json").write_text(json.dumps(dict(base, **pack)))
         said = []
 
         def run(cmd, check):
@@ -105,10 +106,26 @@ class PackInstall(unittest.TestCase):
         self.assertEqual(self.install({"knowledge": "yes"})[0], 1)
         self.assertEqual(self.install({"workflows": "word-count"})[0], 1)
 
-    def test_an_unknown_plan_fails_the_install(self):
-        with self.assertRaises(subprocess.CalledProcessError):
-            self.install({"workflows": ["no-such-plan"]})
-        self.assertFalse((self.product / "workflows").exists())
+    def test_an_unknown_plan_is_refused_before_anything_installs(self):
+        code, out = self.install({"knowledge": True, "workflows": ["no-such-plan"]})
+        self.assertEqual(code, 1)
+        self.assertIn("workflows: no-such-plan isn't in workflows-hive", out)
+        self.assertIn("Nothing was installed", out)
+        self.assertEqual(files(self.product), {})
+
+    def test_an_unknown_field_is_refused_before_anything_installs(self):
+        code, out = self.install({"knowledge": True, "skils": ["barry"]})
+        self.assertEqual(code, 1)
+        self.assertIn("skils isn't a pack field", out)
+        self.assertEqual(files(self.product), {})
+
+    def test_an_existing_product_is_untouched_when_the_pack_is_refused(self):
+        (self.product / "knowledge").mkdir()
+        (self.product / "knowledge" / "STATE.md").write_text("the product's own state\n")
+        before = files(self.product)
+        code, _ = self.install({"knowledge": True, "harnesses": ["no-such-harness"], "rules": ["queen-charter"]})
+        self.assertEqual(code, 1)
+        self.assertEqual(files(self.product), before)
 
     def test_werkrbee_core_starts_knowledge(self):
         pack = json.loads((HIVE / "packs" / "werkrbee-core" / "pack.json").read_text())

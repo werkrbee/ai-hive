@@ -36,6 +36,8 @@ install, and for which harnesses. `knowledge` is true to start the product's
 ```json
 {
   "name": "werkrbee-core",
+  "description": "The core werkrbee pack — …",
+  "version": "1.0.0",
   "harnesses": ["claude-code", "cursor", "github-copilot"],
   "skills": ["barry", "patricia", "discover-outcomes"],
   "rules": ["queen-charter"],
@@ -54,9 +56,11 @@ product writes its own; a pack for a product line that shares plans would name t
 plugins-hive/
 ├── packs/
 │   └── werkrbee-core/pack.json   # a curated bundle across the hives
-├── tests/                        # installing a pack's knowledge and workflows into a product
+├── schema/pack.schema.json       # every field a pack can have, and nothing else
+├── tests/                        # the checker, and installing a pack into a product
 ├── scripts/
-│   └── install.py                # fan out one pack to every hive's installer
+│   ├── check_pack.py             # the one checker: schema, and every name a pack uses
+│   └── install.py                # check, then fan out one pack to every hive's installer
 ├── LICENSE
 └── README.md
 ```
@@ -110,11 +114,23 @@ repos are archived. If your hives live somewhere else, pass that directory with
 
 ## Adding a pack
 
-1. Create `packs/<name>/pack.json` with `harnesses` and any of `skills`, `rules`,
-   `mcp`, `agents`, `workflows` (arrays of artifact names) and `knowledge` (true or
-   false).
-2. Update the packs table above.
-3. Install it: `python3 scripts/install.py <name> --dir /path/to/project`.
+1. Create `packs/<name>/pack.json` against
+   [`schema/pack.schema.json`](schema/pack.schema.json): `name` (its directory),
+   `description`, `version` and `harnesses`, and any of `skills`, `rules`, `mcp`, `agents`,
+   `workflows` (arrays of artifact names) and `knowledge` (true or false). The schema
+   allows no other field; a new one is added to the schema first, with whoever owns it.
+2. Check it: `python3 scripts/check_pack.py <name>`. It checks the schema, and that every
+   skill, ruleset, MCP server, persona and plan the pack names exists in its hive and every
+   harness is in `harnesses.json`. CI runs it on every pack.
+3. Update the packs table above.
+4. Install it: `python3 scripts/install.py <name> --dir /path/to/project`.
+
+`check_pack.py` is the one checker. `install.py` runs it before calling any hive's
+installer, so a pack it refuses changes nothing in the product. A pass means the pack's
+internal structure is valid, and that's all: it isn't conformance with the Agent Plugins
+format, evidence of how a client behaves, a decision about where the pack may be installed,
+or an approval. Whether a skill's own references are complete is the skill's check
+(skills-hive's `skill_card.py`), which this one doesn't repeat.
 
 ## License
 
