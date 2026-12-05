@@ -1,0 +1,87 @@
+{
+  "skill": "discover-outcomes",
+  "owner": "@werkrbee",
+  "job": "Find the need behind a proposed feature before anyone builds it, and hand planning an outcome it can check the work against.",
+  "inputs": [
+    "the request as asked",
+    "any task context already available, such as the issue, earlier answers or supplied evidence",
+    "answers to the one to three questions that change scope, when the context doesn't hold them"
+  ],
+  "output": "An outcome brief in the shape of references/outcome-brief.md: who needs help and with what, the desired outcome and how it will be observed, the options compared, a recommendation and acceptance criteria, with unknowns marked rather than guessed.",
+  "start": "both",
+  "phases": [
+    {
+      "phase": "discover",
+      "inputs": [
+        "the request",
+        "task context"
+      ],
+      "references": [],
+      "handoff": "the user, situation, job, current workaround and friction, with assumptions labelled"
+    },
+    {
+      "phase": "brief",
+      "inputs": [
+        "what discovery found",
+        "the options compared"
+      ],
+      "references": [
+        "references/outcome-brief.md"
+      ],
+      "handoff": "the outcome brief, to Barry or the requesting agent, as intake for planning",
+      "requires": [
+        "Job to accomplish",
+        "Desired outcome",
+        "Acceptance criteria"
+      ]
+    }
+  ],
+  "limitations": [
+    "It discovers and recommends; it doesn't approve sending, spending, deploying or merging.",
+    "It never invents customer quotes, metrics, owners or returns, so a brief built from little evidence says unknown a lot.",
+    "A brief proves the plan is aimed at a need, not that shipping it helped: outcome validation comes after delivery.",
+    "How a real model chooses it isn't verified on any harness; the selection evidence here is simulated."
+  ],
+  "evidence": [
+    {
+      "date": "2026-12-05",
+      "level": "format",
+      "what": "skill_card.py check",
+      "skill": "sha256:c4ccfdd95e8bc0cb4c1f464bd6f12d06c4c8eb27989771df541219465dc00291"
+    },
+    {
+      "date": "2026-12-05",
+      "level": "simulated",
+      "harness": "codex",
+      "cases": "selection",
+      "what": "cases/discover-outcomes/selection.json",
+      "skill": "sha256:c4ccfdd95e8bc0cb4c1f464bd6f12d06c4c8eb27989771df541219465dc00291",
+      "result": {
+        "ambiguous": 1,
+        "matched": 8
+      }
+    },
+    {
+      "date": "2026-12-05",
+      "level": "simulated",
+      "harness": "cursor",
+      "cases": "selection",
+      "what": "cases/discover-outcomes/selection.json",
+      "skill": "sha256:c4ccfdd95e8bc0cb4c1f464bd6f12d06c4c8eb27989771df541219465dc00291",
+      "result": {
+        "ambiguous": 1,
+        "matched": 8
+      }
+    },
+    {
+      "date": "2026-12-05",
+      "level": "simulated",
+      "cases": "handoffs",
+      "what": "cases/discover-outcomes/handoffs.json",
+      "skill": "sha256:c4ccfdd95e8bc0cb4c1f464bd6f12d06c4c8eb27989771df541219465dc00291",
+      "result": {
+        "matched": 6
+      }
+    }
+  ]
+}

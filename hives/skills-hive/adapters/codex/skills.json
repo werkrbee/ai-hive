@@ -1,0 +1,27 @@
+{
+  "harness": "codex",
+  "checked": "2026-12-05",
+  "sources": ["https://learn.chatgpt.com/docs/build-skills"],
+  "level": "documented",
+  "start": {
+    "prefix": "$",
+    "how": "type `$` and the skill's name, or choose it from `/skills`; in ChatGPT, `@`"
+  },
+  "select": {
+    "supported": true,
+    "basis": "the task matches the skill's description",
+    "turn_off": {
+      "where": "the skill's agents/openai.yaml, a Codex adapter setting rather than an Agent Skills field",
+      "setting": "policy.allow_implicit_invocation: false"
+    }
+  },
+  "hide_from_owner": {
+    "supported": false,
+    "note": "an explicit `$` start still works when implicit selection is off; `[[skills.config]] enabled = false` in ~/.codex/config.toml turns the skill off for everyone"
+  },
+  "loads": {
+    "discovery": "each skill's name, description and file path, within 2% of the context window (8,000 characters when its size is unknown), raised with skills.max_context_tokens",
+    "use": "the whole SKILL.md",
+    "references": "unknown: the documentation doesn't say when references/, scripts/ or assets/ are read"
+  }
+}

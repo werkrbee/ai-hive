@@ -1,0 +1,24 @@
+{
+  "skill": "discover-outcomes",
+  "note": "Synthetic prompts. expect names the one skill that should start (another skill, for an overlap case that isn't this one's job), none, or ambiguous where two skills fit and a person should choose. The simulator's answers are a scripted stand-in for a model.",
+  "cases": [
+    {"id": "solution-first", "kind": "positive", "expect": "discover-outcomes",
+     "prompt": "Build a dashboard of every agent's activity. I'm not sure what customer problem it solves, but leadership asked for it."},
+    {"id": "ambiguous-request", "kind": "positive", "expect": "discover-outcomes",
+     "prompt": "We have an ambiguous product request from a customer about faster onboarding; work out the customer need before implementation."},
+    {"id": "business-goal", "kind": "positive", "expect": "discover-outcomes",
+     "prompt": "Translate our business goal of fewer churned customers into agent work, with discovery first."},
+    {"id": "started-by-name", "kind": "positive", "expect": "discover-outcomes",
+     "prompt": "{start}discover-outcomes for the export feature request"},
+    {"id": "routine-fix", "kind": "negative", "expect": "none",
+     "prompt": "Fix the typo in the README heading."},
+    {"id": "explicit-edit", "kind": "negative", "expect": "none",
+     "prompt": "Rename the variable total to subtotal in invoice.py and run the tests."},
+    {"id": "clear-criteria", "kind": "negative", "expect": "none",
+     "prompt": "Add a --dry-run flag to install.sh that prints each copy instead of making it; the acceptance check is that nothing is written."},
+    {"id": "plan-ambiguous-feature", "kind": "overlap", "expect": "ambiguous",
+     "prompt": "Chief of staff: decompose this ambiguous product request into delegated work, after customer discovery."},
+    {"id": "review-before-merge", "kind": "overlap", "expect": "patricia",
+     "prompt": "Review this pull request against the charter before merge."}
+  ]
+}
