@@ -7,6 +7,11 @@ product's knowledge/ directory, and which workflow plans to place in it. This
 installer resolves the sibling hives (ai-hive's hives/) and invokes each hive's own
 installer, so the whole House ships together.
 
+Before it runs any of them it checks the pack with check_pack.py, the one checker for
+schema/pack.schema.json and the names a pack uses, so a misspelled field or a missing
+skill, ruleset, server, persona, plan or harness stops the install before anything in
+the product changes.
+
 Usage:
   python3 scripts/install.py werkrbee-core --dir /path/to/project
   python3 scripts/install.py werkrbee-core --dry-run
@@ -18,6 +23,9 @@ import subprocess
 import sys
 from pathlib import Path
 
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import check_pack  # noqa: E402
+
 REPO_ROOT = Path(__file__).resolve().parent.parent
 
 
@@ -28,11 +36,6 @@ def resolve_hives_dir(override):
     if (REPO_ROOT / "hives").is_dir():
         return REPO_ROOT / "hives"
     return REPO_ROOT.parent
-
-
-def hive_path(hives_dir, name):
-    p = hives_dir / f"{name}-hive"
-    return p if p.is_dir() else None
 
 
 def run(cmd, dry):
@@ -55,16 +58,17 @@ def main(argv=None):
     if not manifest_path.is_file():
         print(f"pack not found: {manifest_path}", file=sys.stderr)
         sys.exit(1)
-    pack = json.loads(manifest_path.read_text())
-    if not isinstance(pack.get("knowledge", False), bool):
-        print(f"{manifest_path}: knowledge must be true or false", file=sys.stderr)
-        sys.exit(1)
-    workflows = pack.get("workflows", [])
-    if not isinstance(workflows, list) or not all(isinstance(w, str) and w for w in workflows):
-        print(f"{manifest_path}: workflows must be a list of plan names", file=sys.stderr)
-        sys.exit(1)
-
     hives_dir = resolve_hives_dir(args.hives_dir)
+    errs = check_pack.check(manifest_path, hives_dir)
+    if errs:
+        for e in errs:
+            print(f"{manifest_path}: {e}", file=sys.stderr)
+        print(f"Nothing was installed. Every hive ships in the ai-hive monorepo; run this from its "
+              f"hives/plugins-hive, or pass --hives-dir pointing at its hives/ (looked in {hives_dir}).",
+              file=sys.stderr)
+        sys.exit(1)
+    pack = json.loads(manifest_path.read_text())
+    workflows = pack.get("workflows", [])
     harnesses = pack.get("harnesses", [])
     hflags = []
     for h in harnesses:
@@ -74,77 +78,52 @@ def main(argv=None):
     print(f"  harnesses: {', '.join(harnesses)}")
     print(f"  hives dir: {hives_dir}\n")
 
-    missing = []
-
     # 1) skills (global capabilities)
     if pack.get("skills"):
-        d = hive_path(hives_dir, "skills")
-        if d:
-            cmd = ["bash", str(d / "scripts/install.sh"), "--global"] + hflags
-            for s in pack["skills"]:
-                cmd += ["--skill", s]
-            run(cmd, args.dry_run)
-        else:
-            missing.append("skills-hive")
+        d = hives_dir / "skills-hive"
+        cmd = ["bash", str(d / "scripts/install.sh"), "--global"] + hflags
+        for s in pack["skills"]:
+            cmd += ["--skill", s]
+        run(cmd, args.dry_run)
 
     # 2) rules (per-project instruction files; one call per ruleset)
     if pack.get("rules"):
-        d = hive_path(hives_dir, "rules")
-        if d:
-            for r in pack["rules"]:
-                cmd = ["bash", str(d / "scripts/install.sh"), "--dir", args.dir, "--ruleset", r] + hflags
-                run(cmd, args.dry_run)
-        else:
-            missing.append("rules-hive")
+        d = hives_dir / "rules-hive"
+        for r in pack["rules"]:
+            cmd = ["bash", str(d / "scripts/install.sh"), "--dir", args.dir, "--ruleset", r] + hflags
+            run(cmd, args.dry_run)
 
     # 3) mcp (tool configs merged into the project)
     if pack.get("mcp"):
-        d = hive_path(hives_dir, "mcp")
-        if d:
-            cmd = ["python3", str(d / "scripts/install.py"), "--dir", args.dir] + hflags
-            for s in pack["mcp"]:
-                cmd += ["--server", s]
-            run(cmd, args.dry_run)
-        else:
-            missing.append("mcp-hive")
+        d = hives_dir / "mcp-hive"
+        cmd = ["python3", str(d / "scripts/install.py"), "--dir", args.dir] + hflags
+        for s in pack["mcp"]:
+            cmd += ["--server", s]
+        run(cmd, args.dry_run)
 
     # 4) agents (personas rendered into the project)
     if pack.get("agents"):
-        d = hive_path(hives_dir, "agents")
-        if d:
-            cmd = ["python3", str(d / "scripts/install.py"), "--dir", args.dir] + hflags
-            for a in pack["agents"]:
-                cmd += ["--agent", a]
-            run(cmd, args.dry_run)
-        else:
-            missing.append("agents-hive")
+        d = hives_dir / "agents-hive"
+        cmd = ["python3", str(d / "scripts/install.py"), "--dir", args.dir] + hflags
+        for a in pack["agents"]:
+            cmd += ["--agent", a]
+        run(cmd, args.dry_run)
 
     # 5) knowledge (the product's knowledge/ directory, started from the template; never overwritten)
     if pack.get("knowledge"):
-        d = hive_path(hives_dir, "knowledge")
-        if d:
-            cmd = ["python3", str(d / "scripts/install.py"), "--dir", args.dir]
-            run(cmd + (["--dry-run"] if args.dry_run else []), False)
-        else:
-            missing.append("knowledge-hive")
+        d = hives_dir / "knowledge-hive"
+        cmd = ["python3", str(d / "scripts/install.py"), "--dir", args.dir]
+        run(cmd + (["--dry-run"] if args.dry_run else []), False)
 
     # 6) workflows (plans placed in the product's workflows/; the engine runs from ai-hive)
     if workflows:
-        d = hive_path(hives_dir, "workflows")
-        if d:
-            cmd = ["python3", str(d / "scripts/install.py"), "--dir", args.dir]
-            for w in workflows:
-                cmd += ["--workflow", w]
-            run(cmd + (["--dry-run"] if args.dry_run else []), False)
-        else:
-            missing.append("workflows-hive")
+        d = hives_dir / "workflows-hive"
+        cmd = ["python3", str(d / "scripts/install.py"), "--dir", args.dir]
+        for w in workflows:
+            cmd += ["--workflow", w]
+        run(cmd + (["--dry-run"] if args.dry_run else []), False)
 
     print()
-    if missing:
-        print(f"WARNING: could not find {', '.join(missing)} under {hives_dir}.", file=sys.stderr)
-        print("Every hive ships in the ai-hive monorepo (git clone https://github.com/werkrbee/ai-hive);", file=sys.stderr)
-        print("run this from its hives/plugins-hive, or pass --hives-dir pointing at its hives/.", file=sys.stderr)
-        sys.exit(2)
     print(f"Pack '{pack['name']}' installed.")
 
 

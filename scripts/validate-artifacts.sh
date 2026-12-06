@@ -7,7 +7,7 @@
 # team against its schema, its members' passports and its results, every agents-hive
 # A2A Agent Card against the A2A spec, every rules-hive approval policy against its
 # schema and its cases, every agents-hive caller registration against its policy and its
-# cases, knowledge-hive's template and examples, and observability-hive's signal examples.
+# cases, every plugins-hive pack against its schema and the hives, knowledge-hive's template and examples, and observability-hive's signal examples.
 # Fails if no SKILL.md is found at all (e.g. hives not checked out).
 # Exit non-zero on any failure (the hook tolerates failures; CI does not).
 set -uo pipefail
@@ -104,6 +104,12 @@ if ! registrations_out=$(python3 hives/agents-hive/scripts/registrations.py); th
   printf '%s\n' "$registrations_out"; fail=1
 fi
 
+# plugins-hive packs: the schema, and every skill, ruleset, server, persona, plan and
+# harness a pack names. Internal structure only.
+if ! packs_out=$(python3 -B hives/plugins-hive/scripts/check_pack.py); then
+  printf '%s\n' "$packs_out"; fail=1
+fi
+
 # knowledge-hive: the template and worked examples against the format in DESIGN.md.
 if ! knowledge_out=$(python3 hives/knowledge-hive/scripts/check_knowledge.py); then
   printf '%s\n' "$knowledge_out"; fail=1
@@ -119,6 +125,6 @@ if [ "$skills" -eq 0 ]; then
 fi
 
 if [ "$fail" -eq 0 ]; then
-  echo "OK  ${skills} SKILL.md and ${agents} AGENTS.md artifacts valid; ${contracts_out#OK  }; ${passports_out#OK  }; ${teams_out#OK  }; ${quality_out#OK  }; ${skill_cards_out#OK  }; ${cards_out#OK  }; ${openapi_out#OK  }; ${policies_out#OK  }; ${registrations_out#OK  }; ${knowledge_out#OK  }; ${signals_out#OK  }"
+  echo "OK  ${skills} SKILL.md and ${agents} AGENTS.md artifacts valid; ${contracts_out#OK  }; ${passports_out#OK  }; ${teams_out#OK  }; ${quality_out#OK  }; ${skill_cards_out#OK  }; ${cards_out#OK  }; ${openapi_out#OK  }; ${policies_out#OK  }; ${registrations_out#OK  }; ${packs_out#OK  }; ${knowledge_out#OK  }; ${signals_out#OK  }"
 fi
 exit "$fail"

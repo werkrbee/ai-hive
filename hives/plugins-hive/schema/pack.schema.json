@@ -1,0 +1,47 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://github.com/werkrbee/ai-hive/blob/main/hives/plugins-hive/schema/pack.schema.json",
+  "title": "Pack",
+  "description": "A plugins-hive pack: which artifacts from each hive to install, and for which harnesses. This is ai-hive's internal pack contract. A pack that passes it has a valid internal structure; that says nothing about Agent Plugins conformance, how a client behaves, where it may be installed or whether it is approved.",
+  "type": "object",
+  "required": ["name", "description", "version", "harnesses"],
+  "additionalProperties": false,
+  "properties": {
+    "$schema": { "type": "string" },
+    "name": {
+      "description": "The pack's name, the same as its directory under packs/.",
+      "type": "string",
+      "pattern": "^[a-z0-9]+(-[a-z0-9]+)*$"
+    },
+    "description": {
+      "description": "What the pack bundles, in a sentence or two.",
+      "type": "string",
+      "minLength": 1
+    },
+    "version": {
+      "description": "The pack's own version, major.minor.patch.",
+      "type": "string",
+      "pattern": "^(0|[1-9][0-9]*)\\.(0|[1-9][0-9]*)\\.(0|[1-9][0-9]*)$"
+    },
+    "harnesses": {
+      "description": "Harness ids from harnesses.json to install for. Needed whenever the pack names skills, rules, MCP servers or agents.",
+      "$ref": "#/$defs/names"
+    },
+    "skills": { "description": "Skills under skills-hive/skills/.", "$ref": "#/$defs/names" },
+    "rules": { "description": "Rulesets under rules-hive/rules/.", "$ref": "#/$defs/names" },
+    "mcp": { "description": "MCP servers under mcp-hive/servers/, by the name in their mcp.json.", "$ref": "#/$defs/names" },
+    "agents": { "description": "Personas under agents-hive/agents/.", "$ref": "#/$defs/names" },
+    "knowledge": {
+      "description": "Whether to start the product's knowledge/ directory from knowledge-hive's template. It never overwrites an existing one.",
+      "type": "boolean"
+    },
+    "workflows": { "description": "Plans under workflows-hive/workflows/ to place in the product's workflows/. Existing plans are never overwritten.", "$ref": "#/$defs/names" }
+  },
+  "$defs": {
+    "names": {
+      "type": "array",
+      "uniqueItems": true,
+      "items": { "type": "string", "pattern": "^[a-z0-9]+(-[a-z0-9]+)*$" }
+    }
+  }
+}
