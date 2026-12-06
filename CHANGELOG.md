@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.28.0](https://github.com/werkrbee/ai-hive/compare/v0.27.0...v0.28.0) (2026-12-06)
+
+
+### Features
+
+* **plugins-hive:** check every pack against a schema before installing it ([#451](https://github.com/werkrbee/ai-hive/issues/451)) ([0716866](https://github.com/werkrbee/ai-hive/commit/071686680e381de0a809e77139a1e988f7043728)), closes [#419](https://github.com/werkrbee/ai-hive/issues/419)
+
 ## [0.27.0](https://github.com/werkrbee/ai-hive/compare/v0.26.0...v0.27.0) (2026-12-05)
 
 
