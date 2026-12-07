@@ -20,9 +20,10 @@ configuration, saying why, through the same queue.
     is the gate a person or a host asks before new use.
   - record writes the release record to packs/<pack>/results.jsonl, in knowledge-hive's
     results format, once a person has approved and nothing else holds the use back.
-  - revoke records that a person revoked a release: a new record superseding it, and an
-    audit entry. New use is held from then on. Nothing installed is removed, nothing
-    connected is disconnected, and shared MCP servers another package uses are untouched.
+  - revoke records that a person revoked a release: a new record superseding it, then an
+    audit entry naming that record's digest. New use is held from then on. Nothing
+    installed is removed, nothing connected is disconnected, and shared MCP servers another
+    package uses are untouched.
 
 Approval grants nothing: no account, data, tool permission or authority to act. The
 approval policy still decides every consequential action, at run time, in its own hive.
@@ -32,7 +33,8 @@ Usage:
   python3 scripts/package_approval.py status PACK --target T --use TEXT --scope S --audience ID [--dir PROJECT]
   python3 scripts/package_approval.py record PACK --target T --use TEXT --scope S --audience ID --owner ID
   python3 scripts/package_approval.py revoke PACK --release ID --reason TEXT [--by ID]
-  python3 scripts/package_approval.py check     every pack's release records, in CI
+  python3 scripts/package_approval.py [--audit PATH] check     every pack's release records, in CI;
+                                                               with --audit, against the audit log too
 """
 import argparse
 import hashlib
@@ -300,8 +302,12 @@ LIMITATIONS = ("copies already installed keep working until their owner removes 
 
 
 def revoke(e, name, release_id, reason, by, at=None, packs=PACKS):
-    """Record that a person revoked a release: a new record that supersedes it, and an audit
-    entry naming that record's digest. Returns the new entry."""
+    """Record that a person revoked a release: a new record that supersedes it, then an audit
+    entry naming that record's digest. Returns the new entry.
+
+    The record goes first, so a failure between the two writes leaves a revocation without
+    its audit entry, which holds new use and which check reports, and never an audit entry
+    naming a record that doesn't exist."""
     rpath = results_file(name, packs)
     found = [r for r in release_records(name, packs) if r["id"] == release_id]
     if not found:
@@ -319,17 +325,57 @@ def revoke(e, name, release_id, reason, by, at=None, packs=PACKS):
                         "new use is held",
              "evidence": [{"kind": "note", "text": f"revoked by {by}: {reason}"}],
              "package": pkg}
-    e.package_revoke(pkg["config"], digest(entry), by)
     append(rpath, entry)
+    try:
+        e.package_revoke(pkg["config"], digest(entry), by)
+    except Exception as err:
+        raise ValueError(f"{entry['id']} is recorded and new use is held, but its audit entry wasn't written "
+                         f"({err}); package_approval.py --audit PATH check reports it") from err
     return entry
 
 
-def check(packs=PACKS):
-    """Every pack's release records against knowledge-hive's results format: (errors, files)."""
+def revocations(packs=PACKS):
+    """Every pack's revocation records: (relative path, record) pairs."""
+    out = []
+    for path in sorted(Path(packs).glob("*/results.jsonl")):
+        for r in release_records(path.parent.name, packs):
+            if "revoked" in r["package"]:
+                out.append((path.parent.relative_to(Path(packs).parent) / "results.jsonl", r))
+    return out
+
+
+def check_revocations(audit, packs=PACKS):
+    """A revocation record and its package.revoked audit entry, each without the other."""
+    errs, logged = [], {}
+    for n, line in enumerate(Path(audit).read_text().splitlines(), 1):
+        if line.strip():
+            a = json.loads(line)
+            if a.get("kind") == "package.revoked":
+                logged.setdefault(a.get("record"), []).append((n, a))
+    recorded = set()
+    for rel, r in revocations(packs):
+        d = digest(r)
+        recorded.add(d)
+        if not any(a.get("package") == r["package"]["config"] for _, a in logged.get(d, [])):
+            errs.append(f"{rel}: revocation {r['id']} has no package.revoked entry in {Path(audit).name}; "
+                        "new use is held, but who revoked it isn't in the audit log")
+    for d, entries in logged.items():
+        if d not in recorded:
+            for n, _ in entries:
+                errs.append(f"{Path(audit).name} line {n}: package.revoked names record {d}, "
+                            "which matches no revocation record under packs/")
+    return errs
+
+
+def check(packs=PACKS, audit=None):
+    """Every pack's release records against knowledge-hive's results format and, given an
+    audit log, every revocation against its package.revoked entry: (errors, files)."""
     errs, files = [], sorted(Path(packs).glob("*/results.jsonl"))
     for path in files:
         rel = path.relative_to(Path(packs).parent)
         ck.check_results(path, lambda m, rel=rel: errs.append(m.replace("results.jsonl", str(rel), 1)))
+    if audit is not None:
+        errs += check_revocations(audit, packs)
     return errs, len(files)
 
 
@@ -358,14 +404,19 @@ def main(argv=None):
     p.add_argument("--release", required=True, help="The release record's id in packs/<pack>/results.jsonl")
     p.add_argument("--reason", required=True)
     p.add_argument("--by", help="Who revokes, as an opaque ID (default: $WORKFLOWS_HIVE_ACTOR)")
-    sub.add_parser("check", help="Check every pack's release records against knowledge-hive's results format")
+    sub.add_parser("check", help="Check every pack's release records against knowledge-hive's results format, "
+                                 "and against the audit log when --audit is given")
     args = ap.parse_args(argv)
     if args.command == "check":
-        errs, files = check()
+        if args.audit and not Path(args.audit).is_file():
+            print(f"FAIL  no audit log at {args.audit}")
+            return 1
+        errs, files = check(audit=args.audit)
         for err in errs:
             print(f"FAIL  {err}")
         if not errs:
-            print(f"OK  {files} pack release record file{'' if files == 1 else 's'} valid")
+            print(f"OK  {files} pack release record file{'' if files == 1 else 's'} valid"
+                  + (f", revocations match {args.audit}" if args.audit else ""))
         return 1 if errs else 0
     e = run.Engine(args.state_dir, audit=args.audit, actor=os.environ.get("WORKFLOWS_HIVE_ACTOR"),
                    queue=args.queue_dir, log=lambda *_: None)

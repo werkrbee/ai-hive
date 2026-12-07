@@ -246,8 +246,11 @@ never proof that contents are unchanged. There is no exception path that keeps a
 approval: a person approves the changed contents, saying why, through the same queue.
 
 **Disable or retire.** `revoke --release <id> --reason …` asks for an interactive terminal,
-like any queue answer. It writes a record that supersedes the release, and an audit entry.
-`status` holds new use from then on. Revoking doesn't remove installed copies, stop work
+like any queue answer. It writes a record that supersedes the release, then an audit entry
+naming that record's digest. `status` holds new use from then on. Because the record comes
+first, a failure between the two writes leaves a revocation without its audit entry, never an
+audit entry without its record. `package_approval.py --audit PATH check` reports either
+mismatch. Revoking doesn't remove installed copies, stop work
 already under way, or disconnect MCP servers other packages use, and the record says so. Remove
 copies with each harness's own tools, and roll back runs with workflows-hive's rollback, under
 its own approvals. A version approved before stays approved, so returning to it needs no new
