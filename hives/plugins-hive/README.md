@@ -115,7 +115,9 @@ from `harnesses.json`, and what writing there would do:
 - **keep** for a product's `knowledge/` and plans, which are never overwritten, and for an MCP
   config that isn't valid JSON;
 - **merge** into an MCP config, adding or replacing the pack's servers and keeping the rest;
-- **replace** what this pack installed and nobody has changed since;
+- **replace** what this pack installed and nobody has changed since, or an instruction or
+  agent file that holds this pack's ruleset or agent and nothing else (the hive's installer
+  rewrites the whole file, so a file with anything more is a conflict);
 - **conflict** for anything else already there, such as the product's own `CLAUDE.md`, a skill
   this pack didn't install, a name that differs only by case or a link. `--replace` accepts
   them.

@@ -159,6 +159,19 @@ class Scope(unittest.TestCase):
         self.assertIn("CLAUDE.md (claude-code): exists and wasn't installed by this pack", out)
         self.assertEqual((self.proj / "CLAUDE.md").read_text(), "the product's own instructions\n")
 
+    def test_instructions_that_add_to_the_ruleset_are_a_conflict(self):
+        """rules-hive rewrites the whole file, so holding the ruleset's text isn't enough."""
+        charter = (HIVES / "rules-hive/rules/queen-charter/AGENTS.md").read_text()
+        mixed = "# Our product\n\nThe product's own notes.\n\n" + charter
+        (self.proj / "CLAUDE.md").write_text(mixed)
+        code, out = self.install("--scope", "project", rules=["queen-charter"])
+        self.assertEqual(code, 1)
+        self.assertIn("CLAUDE.md (claude-code): exists and wasn't installed by this pack", out)
+        self.assertEqual((self.proj / "CLAUDE.md").read_text(), mixed)
+        (self.proj / "CLAUDE.md").write_text(charter)
+        p = self.plan("project", rules=["queen-charter"])
+        self.assertEqual([e["action"] for e in p["entries"]], ["replace"])
+
     def test_a_name_that_differs_only_by_case_is_a_conflict(self):
         (self.proj / ".claude/skills/Patricia").mkdir(parents=True)
         p = self.plan("project", skills=["patricia"])

@@ -189,8 +189,10 @@ def action(kind, src, dest, recorded):
     now = digest(dest)
     if kind == "skills" and now == digest(src):
         return "unchanged", "already the same content"
-    if kind in ("rules", "agents") and dest.is_file() and body(src.read_text()) in dest.read_text():
-        return "replace", f"already holds this {SINGULAR[kind]}; written again from its source"
+    # The hive's installer rewrites the whole file, so only a file that is this artifact and
+    # nothing else (frontmatter aside) is safe to write again; anything more is the product's.
+    if kind in ("rules", "agents") and dest.is_file() and body(dest.read_text()) == body(src.read_text()):
+        return "replace", f"holds only this {SINGULAR[kind]}; written again from its source"
     if recorded.get(str(dest)) == now:
         return "replace", "installed by this pack and unchanged since"
     if str(dest) in recorded:
