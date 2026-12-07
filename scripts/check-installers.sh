@@ -266,6 +266,8 @@ else
 fi
 run "plugins-hive install.py --dry-run" \
   python3 hives/plugins-hive/scripts/install.py --dir "$proj" --hives-dir hives --dry-run
+run "plugins-hive install.py --scope project --dry-run" \
+  python3 hives/plugins-hive/scripts/install.py --scope project --dir "$proj" --hives-dir hives --dry-run
 run "projects-hive init.py --dry-run" \
   python3 hives/projects-hive/scripts/init.py --name ci-smoke --dir "$sandbox/new" --hives-dir hives --dry-run
 # knowledge-hive and workflows-hive: a real install into the sandbox project, then a second

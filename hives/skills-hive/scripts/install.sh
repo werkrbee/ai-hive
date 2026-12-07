@@ -3,6 +3,7 @@
 # Usage:
 #   ./scripts/install.sh                    # defaults: Barry + discovery -> Cursor
 #   ./scripts/install.sh --global --harness cursor --skill barry
+#   ./scripts/install.sh --dir /path/to/project --harness cursor --skill barry
 #   ./scripts/install.sh --all --global --harness cursor --harness claude-code
 #
 # Written for macOS's default Bash 3.2 — no associative arrays, no mapfile.
@@ -12,6 +13,7 @@ set -euo pipefail
 REPO_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 SKILLS_SRC="${REPO_ROOT}/skills"
 GLOBAL=false
+PROJECT_DIR=""
 TARGETS=()
 INSTALL_ALL_SKILLS=false
 SKILL_NAMES=()
@@ -32,6 +34,7 @@ Install skills-hive skills into agent harness directories.
 
 Options:
   --global          Install to user-global paths (default: project .agents/skills/)
+  --dir DIR         The project for project scope (default: this hive's own folder, as before)
   --all             Install every skill in skills/
   --skill NAME      Install one skill and its dependencies (repeatable)
   --harness NAME    Target harness (repeatable); see the list below
@@ -70,6 +73,7 @@ copy_skill() {
 while [ $# -gt 0 ]; do
   case "$1" in
     --global) GLOBAL=true; shift ;;
+    --dir) PROJECT_DIR="$2"; shift 2 ;;
     --all) INSTALL_ALL_SKILLS=true; shift ;;
     --skill) SKILL_NAMES+=("$2"); shift 2 ;;
     --harness) TARGETS+=("$2"); shift 2 ;;
@@ -77,6 +81,15 @@ while [ $# -gt 0 ]; do
     *) echo "unknown option: $1" >&2; usage; exit 1 ;;
   esac
 done
+
+if [ "$GLOBAL" = true ] && [ -n "$PROJECT_DIR" ]; then
+  echo "--global and --dir name different places; pass one" >&2
+  exit 1
+fi
+if [ -n "$PROJECT_DIR" ] && [ ! -d "$PROJECT_DIR" ]; then
+  echo "no such project directory: ${PROJECT_DIR}" >&2
+  exit 1
+fi
 
 if [ ${#TARGETS[@]} -eq 0 ]; then
   TARGETS=(cursor)
@@ -125,7 +138,7 @@ for harness in "${TARGETS[@]}"; do
     dest_root="$(harness_path global "$harness")"
   else
     rel="$(harness_path project "$harness")"
-    dest_root="${rel:+${REPO_ROOT}/${rel}}"
+    dest_root="${rel:+${PROJECT_DIR:-$REPO_ROOT}/${rel}}"
   fi
   if [ -z "$dest_root" ]; then
     echo "unknown harness: ${harness}" >&2

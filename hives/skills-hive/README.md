@@ -148,17 +148,26 @@ chmod +x scripts/install.sh
 
 # All skills → Cursor + Claude Code (global)
 ./scripts/install.sh --global --all --harness cursor --harness claude-code
+
+# Barry → one project's Claude Code skills dir, for whoever works in that project
+./scripts/install.sh --dir /path/to/project --harness claude-code --skill barry
 ```
 
 The script installs Barry by default and includes `discover-outcomes` whenever
 Barry is selected. It is written for macOS's default Bash 3.2 (no associative arrays).
 It reads the House's harness registry (`harnesses.json`) with `python3`, which ships
-with git on macOS and with most Linux distributions.
+with git on macOS and with most Linux distributions. `--global` installs into your
+personal folders and `--dir` into a project's; with neither, project paths are made inside
+this hive's own folder, as they always were.
 
 ### Option 3 — install script (Windows)
 
 Windows harnesses use directory **junctions** instead of copies/symlinks — they
 match how Copilot already links skills and need no Admin or Developer Mode.
+
+A junction is a development link, not a release snapshot: what a harness reads follows
+this checkout, so editing or pulling it changes the installed skill. The script links into
+your personal folders only; it has no project scope.
 
 ```powershell
 .\scripts\install.ps1                 # link into every installed Windows harness
