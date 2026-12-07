@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.31.0](https://github.com/werkrbee/ai-hive/compare/v0.30.0...v0.31.0) (2026-12-07)
+
+
+### Features
+
+* **plugins-hive:** approve a specific package for specific people ([#466](https://github.com/werkrbee/ai-hive/issues/466)) ([6abfbb2](https://github.com/werkrbee/ai-hive/commit/6abfbb204b23c31044cd52c79a2ae0ded9c97936))
+
 ## [0.30.0](https://github.com/werkrbee/ai-hive/compare/v0.29.0...v0.30.0) (2026-12-07)
 
 
