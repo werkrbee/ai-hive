@@ -56,11 +56,15 @@ product writes its own; a pack for a product line that shares plans would name t
 plugins-hive/
 ├── packs/
 │   └── werkrbee-core/pack.json   # a curated bundle across the hives
-├── schema/pack.schema.json       # every field a pack can have, and nothing else
-├── tests/                        # the checker, the plan, and installing a pack into a product
+├── schema/
+│   ├── pack.schema.json          # every field a pack can have, and nothing else
+│   └── agent-plugins/1.0.0/      # the Agent Plugins schemas, pinned with their digests
+├── targets/                      # codex.json, cursor.json: what each client documents for export
+├── tests/                        # the checker, the plan, installing a pack, and exporting one
 ├── scripts/
 │   ├── check_pack.py             # the one checker: schema, and every name a pack uses
 │   ├── install_plan.py           # where a pack would install, shown before anything is written
+│   ├── export_pack.py            # a pack as an Agent Plugins package for one target, with its report
 │   └── install.py                # check, plan, then fan out one pack to every hive's installer
 ├── LICENSE
 └── README.md
@@ -141,6 +145,57 @@ anyone or enforce who may read the files: in a project, that is whoever can read
 Knowledge and workflows don't depend on a harness, and an install never overwrites a product's
 own state, logs or plans.
 
+## Exporting a pack
+
+`export_pack.py` turns a pack into an [Agent Plugins](https://agent-plugins.org/specification)
+1.0.0 package for one target, and reports what carries. It generates the package from the
+pack's canonical sources: a root `plugin.json`, `skills/<name>/` with each skill's
+references, scripts and assets, `mcp.json` when a server carries, the license, and
+`provenance.json` with each component's source and digest, the pinned schemas' digests and
+the commit. No skill is copied by hand.
+
+```bash
+python3 scripts/export_pack.py werkrbee-core --target codex           # the report only
+python3 scripts/export_pack.py my-pack --target cursor --out ./my-pack-cursor
+```
+
+Each component the pack names gets one answer for the target:
+
+- **portable core**: Agent Plugins 1.0.0 standardizes it (skills and MCP servers), and the
+  target documents it;
+- **supported client extension**: the target documents an equivalent in its extension
+  namespace, with a source;
+- **optional/omitted**: left out on purpose, and nothing the pack needs goes with it. A
+  product's `knowledge/` is its own state, so it is always omitted;
+- **required/unsupported**: the pack needs it and the target documents no equivalent. An MCP
+  server that relies on a placeholder Agent Plugins never expands, such as `${WORKSPACE}`, or
+  on a Server Card fetched at install time lands here, as does a skill with a link to a file
+  outside it.
+
+Rules, agents and workflows are controls: a ruleset is the pack's ground rules, an agent's
+tool limits are a data boundary, and a plan carries its approval gates. If one would be lost,
+the target isn't qualified and nothing is written, even when the package format is valid. A
+README note or an ignored extension isn't enforcement. So `werkrbee-core` is refused for both
+targets today, because neither documents a way to carry the Charter or the review agents in an
+Agent Plugins package. A pack of skills and servers that carry can qualify.
+
+The report keeps three levels apart. **Static validation** checks the package against the
+pinned schemas in `schema/agent-plugins/1.0.0/`, the specification's normative rules (paths
+stay inside the package, including through links; one transport form per server; matching
+versions) and the [Agent Skills](https://agentskills.io/specification) constraints.
+**Simulated loading** is a scripted loader that follows the specification's discovery and
+failure rules with the target's documented support; it proves nothing about the client.
+**Native behavior** is a real load in the client, which no target records yet. Package-format
+validity and a usable configuration are separate answers.
+
+Nothing is fetched while exporting or testing, and no MCP endpoint is contacted. The schemas
+are pinned with their digests in `pin.json`, and each target profile in `targets/` records what
+its client's documentation says, with sources and the date checked. A profile can claim only
+skills and MCP servers as portable, an extension only with a namespace, evidence and a source,
+and native behavior only with a recorded run. `export_pack.py --check` checks all of that, and
+CI runs it. `--out` writes a local directory, only for a qualified target, and never over files
+already there. Exporting publishes and distributes nothing.
+
 ## Getting the hives
 
 Every hive lives in the [ai-hive](https://github.com/werkrbee/ai-hive) monorepo,
@@ -164,7 +219,7 @@ repos are archived. If your hives live somewhere else, pass that directory with
 `check_pack.py` is the one checker. `install.py` runs it before calling any hive's
 installer, so a pack it refuses changes nothing in the product. A pass means the pack's
 internal structure is valid, and that's all: it isn't conformance with the Agent Plugins
-format, evidence of how a client behaves, a decision about where the pack may be installed,
+format (that is `export_pack.py`'s static validation), evidence of how a client behaves, a decision about where the pack may be installed,
 or an approval. Whether a skill's own references are complete is the skill's check
 (skills-hive's `skill_card.py`), which this one doesn't repeat.
 

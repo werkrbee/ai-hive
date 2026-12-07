@@ -1,0 +1,21 @@
+{
+  "$comment": "Agent Plugins 1.0.0, pinned byte-for-byte from the public specification so nothing is fetched at export or test time. The specification's text governs where it and these schemas differ. To re-pin, download the files again, compare, and update the digests and the date.",
+  "spec": "https://agent-plugins.org/specification",
+  "version": "1.0.0",
+  "checked": "2026-12-07",
+  "files": {
+    "mcp.schema.json": {
+      "url": "https://agent-plugins.org/schemas/1.0.0/mcp.schema.json",
+      "sha256": "6539175bfcdf43085855183e86da40ea94b166547a72b47ae9a0a390516d3acb"
+    },
+    "plugin.schema.json": {
+      "url": "https://agent-plugins.org/schemas/1.0.0/plugin.schema.json",
+      "sha256": "0a4aad95ce337878ad38802ebf0daa3fde76abe3f65400c86bcbb1ec0b3ab883"
+    }
+  },
+  "skills": {
+    "spec": "https://agentskills.io/specification",
+    "checked": "2026-12-07",
+    "constraints": "name 1-64 of a-z, 0-9 and single hyphens, not starting or ending with one, matching its directory; description 1-1024 characters; compatibility 1-500 characters if present; metadata a map of string keys to string values"
+  }
+}
