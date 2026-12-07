@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.30.0](https://github.com/werkrbee/ai-hive/compare/v0.29.0...v0.30.0) (2026-12-07)
+
+
+### Features
+
+* **plugins-hive:** export a pack as an Agent Plugins package with a support report ([#460](https://github.com/werkrbee/ai-hive/issues/460)) ([4891e31](https://github.com/werkrbee/ai-hive/commit/4891e3142b4a4a29d2c939f5a4315e7a5212a01c)), closes [#424](https://github.com/werkrbee/ai-hive/issues/424)
+
 ## [0.29.0](https://github.com/werkrbee/ai-hive/compare/v0.28.0...v0.29.0) (2026-12-07)
 
 
