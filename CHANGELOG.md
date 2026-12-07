@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.29.0](https://github.com/werkrbee/ai-hive/compare/v0.28.0...v0.29.0) (2026-12-07)
+
+
+### Features
+
+* **plugins-hive:** plan where a pack installs before writing anything ([#454](https://github.com/werkrbee/ai-hive/issues/454)) ([34f44f3](https://github.com/werkrbee/ai-hive/commit/34f44f32e9c3eba75c47f7d884b74eb73c8a2c9b)), closes [#423](https://github.com/werkrbee/ai-hive/issues/423)
+
 ## [0.28.0](https://github.com/werkrbee/ai-hive/compare/v0.27.0...v0.28.0) (2026-12-06)
 
 
