@@ -1,12 +1,13 @@
 #!/usr/bin/env python3
 """Read and answer the review queue: everything that needs a person, across runs and agents.
 
-The queue holds five kinds of item. An approval is a step a run paused on, an escalation
+The queue holds six kinds of item. An approval is a step a run paused on, an escalation
 is a question an agent's run asked a person, drift is what an agent's trust evaluation
 found: the agent below its baseline, or a flag, as its finding says, a team is an agent
-team's use waiting for a person to approve it (agents-hive's team.py request), and quality
+team's use waiting for a person to approve it (agents-hive's team.py request), quality
 is a use of judged work waiting for one of its adopters to accept it (agents-hive's
-quality.py request). Each is a JSON file in the queue directory. The run record stays the source of truth for an approval or an
+quality.py request), and a package is a plugins-hive package's use by an audience waiting
+for a person to approve it (plugins-hive's package_approval.py request). Each is a JSON file in the queue directory. The run record stays the source of truth for an approval or an
 escalation, so answering one answers its run, through the engine in run.py. An approval
 in an open run, an agent's loop, can be answered with direction for what the agent does
 next; denied with direction, the call is declined and the run carries on.
@@ -49,6 +50,9 @@ def summary(item):
         where = f"team {source['team']} v{source['version']} for {source['use']!r}, tenant {source['tenant']}"
     elif item["kind"] == "quality":
         where = f"quality {source['quality']} v{source['version']} for {source['use']!r}"
+    elif item["kind"] == "package":
+        where = (f"package {source['package']} {source['version']} for {source['use']!r}, "
+                 f"{source['scope']} {source['audience']}")
     else:
         where = f"passport {source['passport']} v{source['version']}: {source['finding']}"
     until = f", expires {item['expiresAt']}" if item["status"] == "open" and item["expiresAt"] else ""
@@ -103,9 +107,10 @@ def main():
     ls.add_argument("--all", action="store_true", help="Include answered and expired items")
     sub.add_parser("show", help="Show an item and what it presents").add_argument("id")
     for name, help_text in (("approve", "Approve an approval (the step runs), drift (promotion may go ahead) "
-                                        "a team's use (its job may start) or a quality use (accepted)"),
+                                        "a team's use (its job may start), a quality use (accepted) or a "
+                                        "package's use by its audience"),
                             ("deny", "Deny an approval (the run fails), drift (promotion stays held), a "
-                                     "team's use or a quality use"),
+                                     "team's use, a quality use or a package's use"),
                             ("answer", "Answer an escalation")):
         p = sub.add_parser(name, help=help_text)
         p.add_argument("id")

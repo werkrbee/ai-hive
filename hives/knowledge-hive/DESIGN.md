@@ -191,7 +191,7 @@ correction is a new result that names the one it supersedes.
 ```
 
 `id`, `at`, `kind`, `subject`, `outcome`, `summary` and `evidence` are required, and
-`supersedes`, `eval`, `team` and `quality` are optional. `id` is unique within the file, and `at` is an ISO
+`supersedes`, `eval`, `team`, `quality` and `package` are optional. `id` is unique within the file, and `at` is an ISO
 8601 date or a date-time with a time zone. `kind` is `test`, `run`, `release`, `check`,
 `delivery` or `eval`. `outcome` is `passed`, `failed` or `partial`. `evidence` is a
 non-empty list of what backs the claim, each item an object with a `kind` and one field
@@ -233,6 +233,19 @@ tasks people `labelled` and how many of those the judge and the people `disagree
 `gaps`. It never holds the outputs or the tasks. `outcome` is `failed` with a critical
 criterion missed or nothing decided, and `passed` only with nothing to review, every task
 decided and the interval clear of the bar.
+
+A `release` result can be a package release and its approval (plugins-hive's
+`package_approval.py`), and only a release has a `package` object: the `package` and its
+`version`, the `config` digest of the exact contents approved (each component's digest and
+category in an export for the `target`, the target's profile, the pinned schemas and the
+access), the `scope` (`personal`, `project` or `organization`), the `audience` as an opaque
+ID, the approved `use`, the accountable `owner` as an opaque ID, the `publisher` (its
+`source` and `commit`, or `null`), the `components`, the dependency `closure`, the `access`
+it needs, what enforces the audience (`enforcement`) and the review queue `item` a person
+approved. An approved release is `passed`. A revocation is a later release record that
+`supersedes` it, `failed`, with `revoked`: who revoked it (`by`, an opaque ID), `at`, the
+`reason` and the `limitations` (what revoking doesn't do). The version is a label: evidence
+for one `config` says nothing about another.
 
 ## Usage ledger: `ledger.jsonl`
 
@@ -332,7 +345,8 @@ is one of `run.started`, `run.completed`, `run.failed`, `run.cancelled`, `run.ex
 `step.decided`, `step.ran`, `step.failed`, `budget.refused`, `approval.answered`,
 `escalation.raised`, `escalation.answered`, `drift.answered`, `turn.completed`,
 `turn.failed`, `delegation`, `rollback`, `drift`, `eval.ran`, `eval.flagged`,
-`team.requested`, `team.answered`, `quality.requested` and `quality.answered`. A run's
+`team.requested`, `team.answered`, `quality.requested`, `quality.answered`,
+`package.requested`, `package.answered` and `package.revoked`. A run's
 entries carry its `runId`, and a step's or a turn's carry `step` or `turn`. `step.decided`
 carries the `action` it decided, its `decision` (`allowed`, `paused` or `denied`) and the
 `rules` that decided it; a step with no action, or one paused by its plan rather than its
@@ -368,7 +382,10 @@ themselves. A `budget.refused` names the `step` or the `turn` that ran past the 
 `team.requested` and `team.answered` carry it with the `item` that asks a person to approve
 the team's use, `team.answered` with its `decision`, `by` and `via`. `quality` is the
 digest of a quality evaluation's configuration (agents-hive's `quality.py config`), which
-`quality.requested` and `quality.answered` carry the same way.
+`quality.requested` and `quality.answered` carry the same way. `package` is the digest of
+the exact package contents an approval covers (plugins-hive's `package_approval.py`), which
+`package.requested` and `package.answered` carry the same way. `package.revoked` carries it
+with `by`, `via` and `record`, the digest of the release record that keeps the reason.
 
 **Hash rules.** Each `hash` is `sha256:` followed by the SHA-256 of the entry without
 `hash`, serialized as canonical JSON: keys sorted, no insignificant whitespace, UTF-8,

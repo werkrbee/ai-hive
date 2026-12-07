@@ -1,0 +1,254 @@
+"""Tests for approving a specific package for specific people (scripts/package_approval.py):
+a personal skill becoming a reviewed shared package, a denied audience, a stale approval, a
+changed dependency and source link, a revoked package and the return to an approved
+version, the seven states kept apart, and the records in knowledge-hive's formats.
+
+Offline: a sandboxed workflows-hive engine with a temporary queue, records and audit log, a
+temporary copy of the hives whose contents the tests change, and no network. Standard
+library only. Run from the repo root:
+  python3 -B -m unittest discover -s hives/plugins-hive/tests
+"""
+import importlib.util
+import json
+import shutil
+import socket
+import sys
+import tempfile
+import unittest
+from pathlib import Path
+from unittest import mock
+
+HIVE = Path(__file__).resolve().parent.parent
+HIVES = HIVE.parent
+sys.path.insert(0, str(HIVE / "scripts"))
+import package_approval as pa  # noqa: E402
+
+ck = pa.ck
+OWNER = "usr_owner"
+REVIEWER = "usr_reviewer"
+USE = "Discover the outcome behind product requests in the web team's project"
+
+
+def load(path, name):
+    spec = importlib.util.spec_from_file_location(name, path)
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
+class Approval(unittest.TestCase):
+    def setUp(self):
+        self.tmp = Path(tempfile.mkdtemp()).resolve()
+        self.addCleanup(shutil.rmtree, self.tmp, ignore_errors=True)
+        self.hives = self.tmp / "house" / "hives"
+        self.hives.mkdir(parents=True)
+        for h in HIVES.iterdir():
+            if h.is_dir() and h.name not in ("skills-hive", "mcp-hive"):
+                (self.hives / h.name).symlink_to(h, target_is_directory=True)
+        for h in ("skills-hive", "mcp-hive"):
+            shutil.copytree(HIVES / h, self.hives / h, ignore=shutil.ignore_patterns("__pycache__"))
+        shutil.copy(HIVES.parent / "harnesses.json", self.tmp / "house" / "harnesses.json")
+        self.packs = self.tmp / "packs"
+        self.run = pa.engine_module()
+        self.e = self.run.Engine(self.tmp / "state" / "runs", log=lambda *_: None, actor=REVIEWER)
+        socket_off = mock.patch.object(socket, "socket", side_effect=AssertionError("no network"))
+        socket_off.start()
+        self.addCleanup(socket_off.stop)
+
+    def pack(self, version="1.0.0", **fields):
+        d = self.packs / "web-discovery"
+        d.mkdir(parents=True, exist_ok=True)
+        base = {"name": "web-discovery", "description": "Outcome discovery for the web team.", "version": version,
+                "harnesses": ["codex"], "skills": ["discover-outcomes"]}
+        (d / "pack.json").write_text(json.dumps(dict(base, **fields)))
+
+    def kw(self):
+        return {"hives": self.hives, "packs": self.packs}
+
+    def held(self, scope="project", audience="proj_web", use=USE, target="codex"):
+        return pa.held("web-discovery", target, use, scope, audience, self.e.items(None), **self.kw())
+
+    def request(self, scope="project", audience="proj_web", target="codex"):
+        return pa.request(self.e, "web-discovery", target, USE, scope, audience, OWNER,
+                          "PR with its Patricia verdict", **self.kw())
+
+    def approve(self, item, decision="approved", reason=None):
+        return self.e.answer_item(item["id"], decision, by=REVIEWER, reason=reason)
+
+    def record(self, scope="project", audience="proj_web"):
+        return pa.record("web-discovery", "codex", USE, scope, audience, OWNER, self.e.items(None), **self.kw())
+
+    def ship(self):
+        """A personal skill, requested, approved by a person and recorded."""
+        self.pack()
+        self.approve(self.request())
+        return self.record()
+
+    def reference(self):
+        return self.hives / "skills-hive/skills/discover-outcomes/references/outcome-brief.md"
+
+    # A personal skill becoming a reviewed shared package.
+
+    def test_a_personal_skill_becomes_a_reviewed_shared_package(self):
+        self.pack()
+        self.assertTrue(any("no person has approved" in h for h in self.held()))
+        item = self.request()
+        self.assertEqual(item["kind"], "package")
+        self.assertEqual(item["present"]["grants"], "nothing: no account, data, tool permission or authority to act")
+        self.assertIn("is waiting for a person", self.held()[0])
+        self.approve(item)
+        self.assertEqual(self.held(), ["a person approved it, but no release record is written yet; "
+                                       "run package_approval.py record"])
+        entry = self.record()
+        self.assertEqual(self.held(), [])
+        pkg = entry["package"]
+        self.assertEqual((pkg["scope"], pkg["audience"], pkg["owner"], pkg["item"]),
+                         ("project", "proj_web", OWNER, item["id"]))
+        self.assertEqual([c["name"] for c in pkg["components"]], ["discover-outcomes"])
+        self.assertTrue(pkg["enforcement"].startswith("None from this install. Who receives these files is "
+                                                      "decided by who can read or clone the project"))
+
+    def test_the_records_pass_knowledge_hives_checks(self):
+        released = self.ship()
+        pa.revoke(self.e, "web-discovery", released["id"], "superseded by a reviewed rewrite", REVIEWER,
+                  packs=self.packs)
+        errs = []
+        ck.check_results(pa.results_file("web-discovery", self.packs), errs.append)
+        self.assertEqual(errs, [])
+        audit = self.e.audit_path.read_text().splitlines()
+        kinds = [json.loads(line)["kind"] for line in audit]
+        self.assertEqual(kinds, ["package.requested", "package.answered", "package.revoked"])
+        errs = []
+        ck.check_audit_log(self.e.audit_path, errs.append)
+        self.assertEqual(errs, [])
+
+    def test_check_refuses_a_revocation_that_supersedes_nothing(self):
+        released = self.ship()
+        bad = dict(released, id="bad-revocation", outcome="failed",
+                   package=dict(released["package"], revoked={"by": REVIEWER, "at": "2026-12-07T00:00:00Z",
+                                                              "reason": "x", "limitations": "y"}))
+        pa.append(pa.results_file("web-discovery", self.packs), bad)
+        errs, files = pa.check(self.packs)
+        self.assertEqual(files, 1)
+        self.assertTrue(any("a revocation supersedes the release it revokes" in e for e in errs), errs)
+
+    def test_the_repositorys_packs_have_valid_release_records(self):
+        self.assertEqual(pa.check()[0], [])
+
+    def test_a_record_isnt_written_without_a_persons_approval(self):
+        self.pack()
+        self.request()
+        with self.assertRaisesRegex(ValueError, "waiting for a person"):
+            self.record()
+        self.assertFalse(pa.results_file("web-discovery", self.packs).exists())
+
+    # A denied audience.
+
+    def test_a_person_can_deny_an_audience(self):
+        self.pack()
+        self.approve(self.request(audience="grp_everyone"), "denied", "too broad for an unreviewed adaptation")
+        self.assertIn("was denied (too broad for an unreviewed adaptation)", self.held(audience="grp_everyone")[0])
+
+    def test_an_organization_audience_is_held_whatever_a_person_says(self):
+        self.pack()
+        self.approve(self.request(scope="organization", audience="org_acme"))
+        held = self.held(scope="organization", audience="org_acme")
+        self.assertTrue(any("organization scope can't be honored" in h for h in held), held)
+
+    def test_an_approval_for_one_audience_doesnt_cover_another(self):
+        self.ship()
+        self.assertTrue(any("no person has approved" in h for h in self.held(audience="proj_mobile")))
+        self.assertTrue(any("no person has approved" in h for h in self.held(use="Something else")))
+
+    # A stale approval, a changed dependency and a changed source link.
+
+    def test_changed_contents_dont_inherit_an_approval_under_the_same_version(self):
+        self.ship()
+        self.reference().write_text(self.reference().read_text() + "\nA new rule.\n")
+        held = self.held()
+        self.assertTrue(any("no person has approved" in h for h in held))
+        self.assertTrue(any("whatever the version says" in h for h in held), held)
+
+    def test_a_changed_dependency_needs_a_fresh_review(self):
+        self.pack(mcp=["fetch"])
+        self.approve(self.request())
+        self.record()
+        self.assertEqual(self.held(), [])
+        server = self.hives / "mcp-hive/servers/fetch/mcp.json"
+        spec = json.loads(server.read_text())
+        spec["config"]["args"] = spec["config"]["args"] + ["--ignore-robots-txt"]
+        server.write_text(json.dumps(spec))
+        self.assertTrue(any("no person has approved" in h for h in self.held()))
+
+    def test_a_reference_replaced_by_a_link_outside_is_held(self):
+        self.ship()
+        outside = self.tmp / "elsewhere.md"
+        outside.write_text(self.reference().read_text())
+        self.reference().unlink()
+        self.reference().symlink_to(outside)
+        held = self.held()
+        self.assertTrue(any("isn't qualified for codex" in h for h in held), held)
+
+    # A revoked package and the return to an approved version.
+
+    def test_revoking_holds_new_use_and_an_approved_version_comes_back(self):
+        v1 = self.ship()
+        original = self.reference().read_text()
+        self.pack("1.1.0")
+        self.reference().write_text(original + "\nVersion 1.1.\n")
+        self.approve(self.request())
+        v11 = self.record()
+        self.assertEqual(self.held(), [])
+        rev = pa.revoke(self.e, "web-discovery", v11["id"], "a reviewer found a wrong instruction", REVIEWER,
+                        packs=self.packs)
+        self.assertEqual((rev["outcome"], rev["supersedes"]), ("failed", v11["id"]))
+        self.assertIn("copies already installed keep working", rev["package"]["revoked"]["limitations"])
+        self.assertIn("work already under way isn't stopped", rev["package"]["revoked"]["limitations"])
+        self.assertTrue(any("was revoked" in h for h in self.held()))
+        self.pack("1.0.0")
+        self.reference().write_text(original)
+        self.assertEqual(self.held(), [], "the version approved before is approved again")
+        self.assertNotEqual(v1["package"]["config"], v11["package"]["config"])
+
+    def test_revoking_touches_nothing_installed_or_connected(self):
+        released = self.ship()
+        installed = self.tmp / "project" / ".agents" / "skills" / "discover-outcomes"
+        shutil.copytree(self.hives / "skills-hive/skills/discover-outcomes", installed)
+        mcp = self.tmp / "project" / ".codex-mcp.json"
+        mcp.write_text('{"servers": {"git": {}}}\n')
+        before = sorted(p.read_bytes() for p in (self.tmp / "project").rglob("*") if p.is_file())
+        pa.revoke(self.e, "web-discovery", released["id"], "retired", REVIEWER, packs=self.packs)
+        self.assertEqual(sorted(p.read_bytes() for p in (self.tmp / "project").rglob("*") if p.is_file()), before)
+
+    def test_a_revocation_needs_a_reason_and_an_existing_release(self):
+        released = self.ship()
+        with self.assertRaises(ValueError):
+            pa.revoke(self.e, "web-discovery", released["id"], " ", REVIEWER, packs=self.packs)
+        with self.assertRaises(ValueError):
+            pa.revoke(self.e, "web-discovery", "no-such-release", "x", REVIEWER, packs=self.packs)
+
+    # Target qualification and the seven states.
+
+    def test_a_pack_its_target_cant_carry_is_held(self):
+        self.pack(rules=["queen-charter"])
+        self.approve(self.request())
+        held = self.held()
+        self.assertTrue(any("isn't qualified for codex: required components don't carry (rules queen-charter)" in h
+                            for h in held), held)
+
+    def test_the_seven_states_stay_apart_and_approval_grants_nothing(self):
+        self.ship()
+        rows = dict(pa.states("web-discovery", "codex", USE, "project", "proj_web", self.e.items(None),
+                              self.tmp / "project", **self.kw()))
+        self.assertEqual(list(rows), list(pa.STATES))
+        self.assertTrue(rows["discoverable"].startswith("yes"))
+        self.assertEqual(rows["approved"], "yes, on these exact contents")
+        self.assertIn("host's assignment", rows["assigned"])
+        self.assertTrue(rows["installed"].startswith("no install record"))
+        self.assertIn("never by this approval", rows["authorized"])
+        self.assertIn("not decided here", rows["enabled"])
+        self.assertIn("not decided here", rows["connected"])
+
+
+if __name__ == "__main__":
+    unittest.main()
