@@ -13,7 +13,9 @@ as Claude Code subagents. Use Barry for planning and coordination, and Patricia 
 diff or PR against the Charter before merge.
 
 **Lifecycle commands.** `/sprint-plan` · `/next` · `/work <issue>` · `/ship` · `/release`,
-in `.claude/commands/`.
+in `.claude/commands/`. Claude Code has a built-in `/ship` of its own, which takes the name
+from ours, so `.claude/settings.json` turns it off (`skillOverrides`, `"ship-local": "off"`).
+Restart Claude Code after changing it.
 
 **Settings.** `.claude/settings.json` holds the shared settings; `settings.local.json` is
 each person's own and isn't committed.
