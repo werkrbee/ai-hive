@@ -132,6 +132,59 @@ class Approval(unittest.TestCase):
         self.assertEqual(files, 1)
         self.assertTrue(any("a revocation supersedes the release it revokes" in e for e in errs), errs)
 
+    def test_a_revocation_and_its_audit_entry_match(self):
+        released = self.ship()
+        pa.revoke(self.e, "web-discovery", released["id"], "retired", REVIEWER, packs=self.packs)
+        self.assertEqual(pa.check(self.packs, self.e.audit_path)[0], [])
+
+    def test_a_failure_after_the_record_leaves_use_held_and_check_reports_it(self):
+        released = self.ship()
+        full = self.run.EngineError("audit log audit.jsonl: [Errno 28] No space left on device")
+        with mock.patch.object(self.e, "append_audit", side_effect=full):
+            with self.assertRaisesRegex(ValueError, "is recorded and new use is held, but its audit entry"):
+                pa.revoke(self.e, "web-discovery", released["id"], "retired", REVIEWER, packs=self.packs)
+        self.assertTrue(any("was revoked" in h for h in self.held()))
+        kinds = [json.loads(line)["kind"] for line in self.e.audit_path.read_text().splitlines()]
+        self.assertNotIn("package.revoked", kinds)
+        self.assertEqual(pa.check(self.packs)[0], [])
+        errs, _ = pa.check(self.packs, self.e.audit_path)
+        self.assertEqual(len(errs), 1, errs)
+        self.assertIn("has no package.revoked entry", errs[0])
+
+    def test_a_failed_record_write_leaves_no_audit_entry(self):
+        released = self.ship()
+        with mock.patch.object(pa, "append", side_effect=OSError(13, "Permission denied")):
+            with self.assertRaises(OSError):
+                pa.revoke(self.e, "web-discovery", released["id"], "retired", REVIEWER, packs=self.packs)
+        kinds = [json.loads(line)["kind"] for line in self.e.audit_path.read_text().splitlines()]
+        self.assertNotIn("package.revoked", kinds)
+        self.assertEqual(self.held(), [])
+        self.assertEqual(pa.check(self.packs, self.e.audit_path)[0], [])
+
+    def test_a_refused_revocation_writes_nothing(self):
+        released = self.ship()
+        before = pa.results_file("web-discovery", self.packs).read_text()
+        with self.assertRaisesRegex(self.run.EngineError, "isn't an actor ID"):
+            pa.revoke(self.e, "web-discovery", released["id"], "retired", "jane@example.com", packs=self.packs)
+        with mock.patch.dict(self.run.os.environ, {self.run.RUN_ENV: "run-123"}):
+            with self.assertRaisesRegex(self.run.EngineError, "from inside run"):
+                pa.revoke(self.e, "web-discovery", released["id"], "retired", REVIEWER, packs=self.packs)
+        self.assertEqual(pa.results_file("web-discovery", self.packs).read_text(), before)
+        self.assertEqual(self.held(), [])
+
+    def test_a_revocation_without_by_records_the_engines_actor(self):
+        released = self.ship()
+        rev = pa.revoke(self.e, "web-discovery", released["id"], "retired", None, packs=self.packs)
+        self.assertEqual(rev["package"]["revoked"]["by"], REVIEWER)
+        self.assertEqual(pa.check(self.packs, self.e.audit_path)[0], [])
+
+    def test_check_reports_an_audit_entry_that_names_no_record(self):
+        released = self.ship()
+        self.e.package_revoke(released["package"]["config"], "sha256:" + "0" * 64, REVIEWER)
+        errs, _ = pa.check(self.packs, self.e.audit_path)
+        self.assertEqual(len(errs), 1, errs)
+        self.assertIn("matches no revocation record", errs[0])
+
     def test_the_repositorys_packs_have_valid_release_records(self):
         self.assertEqual(pa.check()[0], [])
 
