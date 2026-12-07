@@ -109,6 +109,11 @@ fi
 if ! packs_out=$(python3 -B hives/plugins-hive/scripts/check_pack.py); then
   printf '%s\n' "$packs_out"; fail=1
 fi
+# plugins-hive: the pinned Agent Plugins schemas match their digests, and every export target
+# claims support only with sources and a date.
+if ! export_out=$(python3 -B hives/plugins-hive/scripts/export_pack.py --check); then
+  printf '%s\n' "$export_out"; fail=1
+fi
 
 # knowledge-hive: the template and worked examples against the format in DESIGN.md.
 if ! knowledge_out=$(python3 hives/knowledge-hive/scripts/check_knowledge.py); then
@@ -125,6 +130,6 @@ if [ "$skills" -eq 0 ]; then
 fi
 
 if [ "$fail" -eq 0 ]; then
-  echo "OK  ${skills} SKILL.md and ${agents} AGENTS.md artifacts valid; ${contracts_out#OK  }; ${passports_out#OK  }; ${teams_out#OK  }; ${quality_out#OK  }; ${skill_cards_out#OK  }; ${cards_out#OK  }; ${openapi_out#OK  }; ${policies_out#OK  }; ${registrations_out#OK  }; ${packs_out#OK  }; ${knowledge_out#OK  }; ${signals_out#OK  }"
+  echo "OK  ${skills} SKILL.md and ${agents} AGENTS.md artifacts valid; ${contracts_out#OK  }; ${passports_out#OK  }; ${teams_out#OK  }; ${quality_out#OK  }; ${skill_cards_out#OK  }; ${cards_out#OK  }; ${openapi_out#OK  }; ${policies_out#OK  }; ${registrations_out#OK  }; ${packs_out#OK  }; ${export_out#OK  }; ${knowledge_out#OK  }; ${signals_out#OK  }"
 fi
 exit "$fail"

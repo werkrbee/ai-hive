@@ -1,0 +1,24 @@
+{
+  "harness": "codex",
+  "checked": "2026-12-07",
+  "level": "documented",
+  "sources": [
+    "https://developers.openai.com/plugins/build/plugins",
+    "https://learn.chatgpt.com/docs/plugins"
+  ],
+  "format": {
+    "agent_plugins": "1.0.0",
+    "evidence": "the developer guide: \"For a portable Agent Plugins package, add plugin.json at the plugin root and declare the Agent Plugins schema\"; skills come from the root skills/ directory and portable MCP servers from root mcp.json"
+  },
+  "components": {
+    "skills": {"support": "portable", "evidence": "portable packages discover skills from the root skills/ directory"},
+    "mcp": {"support": "portable", "transports": [], "evidence": "portable MCP servers are configured in root mcp.json with a transport type per server; which transports load isn't stated"}
+  },
+  "extensions": {},
+  "not_carried": {
+    "rules": "the plugin overview lists skills, MCP servers, browser extensions and hooks; instruction files such as AGENTS.md aren't a plugin component",
+    "agents": "custom agents aren't listed as a plugin component",
+    "workflows": "no plugin component runs a workflow plan or its approval gates"
+  },
+  "native": "not verified: no Agent Plugins package has been loaded in Codex for this record"
+}

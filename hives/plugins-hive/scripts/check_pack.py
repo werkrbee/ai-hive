@@ -37,32 +37,51 @@ HARNESS_FIELDS = ("skills", "rules", "mcp", "agents")
 TYPES = {"object": dict, "array": list, "string": str, "boolean": bool}
 
 
-def shape(value, schema, where, defs, err):
-    """The subset of JSON Schema the pack schema uses."""
+def shape(value, schema, where, defs, err, noun="a pack field"):
+    """The subset of JSON Schema the pack schema and the pinned Agent Plugins schemas use."""
     if "$ref" in schema:
         schema = {**defs[schema["$ref"].rsplit("/", 1)[1]],
                   **{k: v for k, v in schema.items() if k != "$ref"}}
+    if "oneOf" in schema:
+        fits = []
+        for option in schema["oneOf"]:
+            errs = []
+            shape(value, option, where, defs, errs.append, noun)
+            fits.append(not errs)
+        if fits.count(True) != 1:
+            err(f"{where} matches {fits.count(True)} of the {len(fits)} allowed forms, not exactly one")
+        return
+    if "const" in schema and value != schema["const"]:
+        return err(f"{where} must be {schema['const']!r}")
     kind = schema.get("type")
-    if kind and not isinstance(value, TYPES[kind]):
-        return err(f"{where or 'the pack'} must be {'an' if kind[0] in 'ao' else 'a'} {kind}")
-    if kind == "object":
+    if kind and (not isinstance(value, TYPES[kind]) or (kind != "boolean" and isinstance(value, bool))):
+        return err(f"{where or 'the document'} must be {'an' if kind[0] in 'ao' else 'a'} {kind}")
+    if isinstance(value, dict):
         for key in schema.get("required", []):
             if key not in value:
-                err(f"{key} is required")
-        props = schema.get("properties", {})
+                err(f"{key} is required" if not where else f"{where}.{key} is required")
+        props, extra = schema.get("properties", {}), schema.get("additionalProperties")
+        banned = schema.get("propertyNames", {}).get("not", {}).get("enum", [])
         for key, v in value.items():
+            at = f"{where}.{key}" if where else key
+            if key in banned:
+                err(f"{at} isn't allowed")
             if key in props:
-                shape(v, props[key], key, defs, err)
-            elif schema.get("additionalProperties") is False:
-                err(f"{key} isn't a pack field; the schema describes {', '.join(k for k in props if k != '$schema')}")
-    elif kind == "array":
+                shape(v, props[key], at, defs, err, noun)
+            elif extra is False:
+                err(f"{at} isn't {noun}; the schema describes {', '.join(k for k in props if k != '$schema')}")
+            elif isinstance(extra, dict):
+                shape(v, extra, at, defs, err, noun)
+    elif isinstance(value, list):
         if schema.get("uniqueItems") and len(set(map(json.dumps, value))) != len(value):
             err(f"{where} names something twice")
         for i, v in enumerate(value):
-            shape(v, schema.get("items", {}), f"{where}[{i}]", defs, err)
-    elif kind == "string":
+            shape(v, schema.get("items", {}), f"{where}[{i}]", defs, err, noun)
+    elif isinstance(value, str):
         if len(value) < schema.get("minLength", 0):
             err(f"{where} is empty")
+        if len(value) > schema.get("maxLength", len(value)):
+            err(f"{where} is longer than {schema['maxLength']} characters")
         if "pattern" in schema and not re.search(schema["pattern"], value):
             err(f"{where} {value!r} doesn't match {schema['pattern']}")
 
