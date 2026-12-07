@@ -317,6 +317,9 @@ def revoke(e, name, release_id, reason, by, at=None, packs=PACKS):
         raise ValueError(f"{release_id} is itself a revocation")
     if not isinstance(reason, str) or not reason.strip():
         raise ValueError("a revocation needs a reason")
+    engine = type(e).package_revoke.__globals__  # the engine's own module, with its run marks
+    engine["outside_runs"]()  # its refusals come before anything is written
+    by = engine["actor_id"](by or e.actor)
     at = at or datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
     pkg = dict(old["package"], revoked={"by": by, "at": at, "reason": reason, "limitations": LIMITATIONS})
     entry = {"id": next_id(rpath, at[:10], name), "at": at, "kind": "release",
@@ -328,7 +331,7 @@ def revoke(e, name, release_id, reason, by, at=None, packs=PACKS):
     append(rpath, entry)
     try:
         e.package_revoke(pkg["config"], digest(entry), by)
-    except Exception as err:
+    except engine["EngineError"] as err:
         raise ValueError(f"{entry['id']} is recorded and new use is held, but its audit entry wasn't written "
                          f"({err}); package_approval.py --audit PATH check reports it") from err
     return entry
@@ -345,12 +348,18 @@ def revocations(packs=PACKS):
 
 
 def check_revocations(audit, packs=PACKS):
-    """A revocation record and its package.revoked audit entry, each without the other."""
+    """A revocation record and its package.revoked audit entry, each without the other. The
+    audit log is taken to cover these packs only: an entry for packs kept elsewhere shows up
+    as matching no record."""
     errs, logged = [], {}
     for n, line in enumerate(Path(audit).read_text().splitlines(), 1):
         if line.strip():
-            a = json.loads(line)
-            if a.get("kind") == "package.revoked":
+            try:
+                a = json.loads(line)
+            except json.JSONDecodeError:
+                errs.append(f"{Path(audit).name} line {n}: not a JSON object")
+                continue
+            if isinstance(a, dict) and a.get("kind") == "package.revoked":
                 logged.setdefault(a.get("record"), []).append((n, a))
     recorded = set()
     for rel, r in revocations(packs):

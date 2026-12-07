@@ -250,10 +250,10 @@ like any queue answer. It writes a record that supersedes the release, then an a
 naming that record's digest. `status` holds new use from then on. Because the record comes
 first, a failure between the two writes leaves a revocation without its audit entry, never an
 audit entry without its record. `package_approval.py --audit PATH check` reports either
-mismatch. Revoking doesn't remove installed copies, stop work
-already under way, or disconnect MCP servers other packages use, and the record says so. Remove
-copies with each harness's own tools, and roll back runs with workflows-hive's rollback, under
-its own approvals. A version approved before stays approved, so returning to it needs no new
+mismatch. Revoking doesn't remove installed copies, stop work already under way, or
+disconnect MCP servers other packages use, and the record says so. Remove copies with each
+harness's own tools, and roll back runs with workflows-hive's rollback, under its own
+approvals. A version approved before stays approved, so returning to it needs no new
 review.
 
 **What stays separate.** `status` lists seven states apart:
