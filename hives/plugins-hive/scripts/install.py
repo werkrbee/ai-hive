@@ -12,9 +12,19 @@ schema/pack.schema.json and the names a pack uses, so a misspelled field or a mi
 skill, ruleset, server, persona, plan or harness stops the install before anything in
 the product changes.
 
+Then it builds the installation plan (install_plan.py) and prints it: the scope, who that
+reaches, every component and dependency with its digest, each destination and what writing
+there would do. A scope a harness can't honor, or a write that would overwrite something
+this pack didn't install, refuses the whole install before anything is written; --replace
+accepts the overwrites. --scope personal or project chooses where everything goes. Without
+it, skills go to personal folders and everything else to --dir, as before. After an install
+it records what landed where, with digests; --verify compares the install with that record.
+
 Usage:
+  python3 scripts/install.py werkrbee-core --scope project --dir /path/to/project
+  python3 scripts/install.py werkrbee-core --scope project --dir /path/to/project --dry-run
+  python3 scripts/install.py werkrbee-core --scope project --dir /path/to/project --verify
   python3 scripts/install.py werkrbee-core --dir /path/to/project
-  python3 scripts/install.py werkrbee-core --dry-run
   python3 scripts/install.py werkrbee-core --hives-dir ~/src/ai-hive/hives
 """
 import argparse
@@ -25,6 +35,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import check_pack  # noqa: E402
+import install_plan  # noqa: E402
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
 
@@ -49,7 +60,11 @@ def run(cmd, dry):
 def main(argv=None):
     ap = argparse.ArgumentParser(description="Install a plugins-hive pack across the hives it names.")
     ap.add_argument("pack", nargs="?", default="werkrbee-core", help="Pack name under packs/ (default: werkrbee-core)")
-    ap.add_argument("--dir", default=".", help="Project directory for rules/mcp/agents/knowledge/workflows (default: current)")
+    ap.add_argument("--dir", default=".", help="The project: where project scope installs, and rules/mcp/agents/knowledge/workflows without --scope (default: current)")
+    ap.add_argument("--scope", choices=install_plan.SCOPES,
+                    help="personal, project or organization (always unsupported). Without it: skills personal, the rest in --dir, as before")
+    ap.add_argument("--replace", action="store_true", help="Overwrite the conflicts the plan lists")
+    ap.add_argument("--verify", action="store_true", help="Compare what is installed with the record of the last install, and change nothing")
     ap.add_argument("--hives-dir", default="", help="Directory containing the *-hive dirs, e.g. ai-hive's hives/ (default: ./hives or sibling dirs)")
     ap.add_argument("--dry-run", action="store_true")
     args = ap.parse_args(argv)
@@ -68,20 +83,42 @@ def main(argv=None):
               file=sys.stderr)
         sys.exit(1)
     pack = json.loads(manifest_path.read_text())
+    root, home = Path(args.dir).expanduser().resolve(), Path.home()
+    plan = install_plan.plan(manifest_path, args.scope, root, hives_dir, home)
+    if args.verify:
+        rec = Path(plan["record"])
+        if not rec.is_file():
+            print(f"No record of an install at {rec}.", file=sys.stderr)
+            sys.exit(1)
+        states = install_plan.verify(rec)
+        for dest, state in states:
+            print(f"{dest}: {state}")
+        sys.exit(0 if all(s == "unchanged" for _, s in states) else 1)
+    print(install_plan.preview(plan) + "\n")
+    if plan["unsupported"]:
+        print("Refused: nothing was installed.", file=sys.stderr)
+        sys.exit(1)
+    if install_plan.conflicts(plan) and not args.replace:
+        print("Refused because of the conflicts above: nothing was installed. Pass --replace to overwrite them.",
+              file=sys.stderr)
+        sys.exit(1)
     workflows = pack.get("workflows", [])
     harnesses = pack.get("harnesses", [])
     hflags = []
     for h in harnesses:
         hflags += ["--harness", h]
+    # Where each hive's installer writes: its user-level place, or the project.
+    personal = {k: install_plan.kind_scope(args.scope, k) == "personal" for k in ("skills", "rules", "mcp")}
 
     print(f"Installing pack '{pack['name']}' v{pack.get('version','?')}")
     print(f"  harnesses: {', '.join(harnesses)}")
     print(f"  hives dir: {hives_dir}\n")
 
-    # 1) skills (global capabilities)
+    # 1) skills
     if pack.get("skills"):
         d = hives_dir / "skills-hive"
-        cmd = ["bash", str(d / "scripts/install.sh"), "--global"] + hflags
+        where = ["--global"] if personal["skills"] else ["--dir", str(root)]
+        cmd = ["bash", str(d / "scripts/install.sh")] + where + hflags
         for s in pack["skills"]:
             cmd += ["--skill", s]
         run(cmd, args.dry_run)
@@ -90,13 +127,15 @@ def main(argv=None):
     if pack.get("rules"):
         d = hives_dir / "rules-hive"
         for r in pack["rules"]:
-            cmd = ["bash", str(d / "scripts/install.sh"), "--dir", args.dir, "--ruleset", r] + hflags
+            where = ["--global"] if personal["rules"] else ["--dir", str(root)]
+            cmd = ["bash", str(d / "scripts/install.sh")] + where + ["--ruleset", r] + hflags
             run(cmd, args.dry_run)
 
     # 3) mcp (tool configs merged into the project)
     if pack.get("mcp"):
         d = hives_dir / "mcp-hive"
-        cmd = ["python3", str(d / "scripts/install.py"), "--dir", args.dir] + hflags
+        where = ["--global"] if personal["mcp"] else ["--dir", str(root)]
+        cmd = ["python3", str(d / "scripts/install.py")] + where + hflags
         for s in pack["mcp"]:
             cmd += ["--server", s]
         run(cmd, args.dry_run)
@@ -104,7 +143,7 @@ def main(argv=None):
     # 4) agents (personas rendered into the project)
     if pack.get("agents"):
         d = hives_dir / "agents-hive"
-        cmd = ["python3", str(d / "scripts/install.py"), "--dir", args.dir] + hflags
+        cmd = ["python3", str(d / "scripts/install.py"), "--dir", str(root)] + hflags
         for a in pack["agents"]:
             cmd += ["--agent", a]
         run(cmd, args.dry_run)
@@ -112,19 +151,23 @@ def main(argv=None):
     # 5) knowledge (the product's knowledge/ directory, started from the template; never overwritten)
     if pack.get("knowledge"):
         d = hives_dir / "knowledge-hive"
-        cmd = ["python3", str(d / "scripts/install.py"), "--dir", args.dir]
+        cmd = ["python3", str(d / "scripts/install.py"), "--dir", str(root)]
         run(cmd + (["--dry-run"] if args.dry_run else []), False)
 
     # 6) workflows (plans placed in the product's workflows/; the engine runs from ai-hive)
     if workflows:
         d = hives_dir / "workflows-hive"
-        cmd = ["python3", str(d / "scripts/install.py"), "--dir", args.dir]
+        cmd = ["python3", str(d / "scripts/install.py"), "--dir", str(root)]
         for w in workflows:
             cmd += ["--workflow", w]
         run(cmd + (["--dry-run"] if args.dry_run else []), False)
 
     print()
-    print(f"Pack '{pack['name']}' installed.")
+    if args.dry_run:
+        print("Dry run: nothing was written.")
+        return
+    rec = install_plan.write_record(plan)
+    print(f"Pack '{pack['name']}' installed." + (f" Record: {rec}" if rec else ""))
 
 
 if __name__ == "__main__":

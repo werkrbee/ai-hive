@@ -10,6 +10,11 @@
   Junctions are used (not symlinks) because they match how Copilot already links
   skills and, unlike symlinks, do not require Administrator or Developer Mode.
 
+  Scope: personal folders only; there is no project scope here. A junction is a
+  development link, not a release snapshot: the harness reads this checkout, so an edit
+  or pull changes what is installed. plugins-hive's install_plan.py reports a linked
+  install that way.
+
 .PARAMETER Only
   Install into a single registry harness id; old short labels remain deprecated aliases.
 

@@ -57,10 +57,11 @@ plugins-hive/
 ├── packs/
 │   └── werkrbee-core/pack.json   # a curated bundle across the hives
 ├── schema/pack.schema.json       # every field a pack can have, and nothing else
-├── tests/                        # the checker, and installing a pack into a product
+├── tests/                        # the checker, the plan, and installing a pack into a product
 ├── scripts/
 │   ├── check_pack.py             # the one checker: schema, and every name a pack uses
-│   └── install.py                # check, then fan out one pack to every hive's installer
+│   ├── install_plan.py           # where a pack would install, shown before anything is written
+│   └── install.py                # check, plan, then fan out one pack to every hive's installer
 ├── LICENSE
 └── README.md
 ```
@@ -79,31 +80,66 @@ plugins-hive; override with `--hives-dir`.
 git clone https://github.com/werkrbee/ai-hive.git
 cd ai-hive/hives/plugins-hive
 
-# See exactly what will run, no changes made
-python3 scripts/install.py werkrbee-core --dry-run --dir /path/to/project
+# See the plan, changing nothing
+python3 scripts/install.py werkrbee-core --scope project --dir /path/to/project --dry-run
 
-# Install the whole pack into a project (rules/tools/agents) + globally (skills)
-python3 scripts/install.py werkrbee-core --dir /path/to/project
+# Install the whole pack into one project, for whoever works in it
+python3 scripts/install.py werkrbee-core --scope project --dir /path/to/project
+
+# Later: is what's installed still what was installed?
+python3 scripts/install.py werkrbee-core --scope project --dir /path/to/project --verify
 
 # If the hives live elsewhere
-python3 scripts/install.py werkrbee-core --dir /path/to/project --hives-dir ~/src/ai-hive/hives
+python3 scripts/install.py werkrbee-core --scope project --dir /path/to/project --hives-dir ~/src/ai-hive/hives
 ```
 
-One run installs, for each harness in the pack:
+### Where a pack installs
 
-- **skills** → global skills dirs (`~/.claude/skills`, …)
-- **rules** → the project's instruction files (`CLAUDE.md`, `.cursor/rules/…`, …)
-- **mcp** → the project's MCP configs (`.mcp.json`, `.cursor/mcp.json`, …)
-- **agents** → the project's agent files (`.claude/agents/…`, `.github/agents/…`, …)
-- **knowledge** → the project's `knowledge/`, copied from the template only if the
-  project has none
-- **workflows** → the project's `workflows/<name>/workflow.json`, each placed only if the
-  project doesn't have it
+`--scope` says whose the install is. **project** puts everything in the selected project's
+folders, for whoever works in that project, and nothing in anyone's personal folders; this
+is the scope for company or private material. **personal** puts everything in your own
+folders under your home directory, for you alone. **organization** is always refused today:
+no harness in `harnesses.json` records an organization-managed location, and naming a folder
+or copying files doesn't make an install organization-managed.
 
-Skills install globally (they're reusable capabilities); rules, tools, agents, knowledge
-and workflows install into the target project — matching how each hive is normally
-scoped. Knowledge and workflows don't depend on a harness, and an install never
-overwrites a product's own state, logs or plans.
+Without `--scope`, the installer does what it always did: skills go to your personal folders
+and everything else to `--dir`. The plan says so, and that company skills installed this way
+reach every project you open.
+
+Before anything is written, the installer prints the plan (`install_plan.py`). It shows the
+scope and who it reaches, every component with the digest of what would be copied, including
+dependencies a skill brings (`barry` brings `discover-outcomes`), each destination per harness
+from `harnesses.json`, and what writing there would do:
+
+- **add** where nothing is there yet, and **unchanged** where the same content already is;
+- **keep** for a product's `knowledge/` and plans, which are never overwritten, and for an MCP
+  config that isn't valid JSON;
+- **merge** into an MCP config, adding or replacing the pack's servers and keeping the rest;
+- **replace** what this pack installed and nobody has changed since, or an instruction or
+  agent file that holds this pack's ruleset or agent and nothing else (the hive's installer
+  rewrites the whole file, so a file with anything more is a conflict);
+- **conflict** for anything else already there, such as the product's own `CLAUDE.md`, a skill
+  this pack didn't install, a name that differs only by case or a link. `--replace` accepts
+  them.
+
+A scope a harness can't honor, such as agents in personal scope or Cursor rules outside a
+project, is listed as unsupported and the whole install is refused. Nothing falls back to a
+broader place. A destination that leads outside the selected project, through `..` or a link,
+is refused the same way. `--dry-run` prints the plan and the commands and writes nothing; it
+exits 1 when the real install would be refused.
+
+After an install, `.ai-hive/packs/<pack>.json` under the project (or your home directory, for
+personal scope) records each skill, ruleset and agent the pack placed, where, with the digest
+of what landed. `--verify` compares the install with it: a file changed since, or a skill
+replaced by a link or junction (a development link whose content follows the checkout, which is
+what skills-hive's `install.ps1` makes on Windows), is no longer the recorded snapshot. The
+pack's version label is never taken as proof that contents are unchanged. An install made
+before records existed has none, so its copies read as conflicts; pass `--replace` once.
+
+The plan is for an owner to review. It doesn't approve an audience, grant access, enroll
+anyone or enforce who may read the files: in a project, that is whoever can read or clone it.
+Knowledge and workflows don't depend on a harness, and an install never overwrites a product's
+own state, logs or plans.
 
 ## Getting the hives
 
@@ -123,7 +159,7 @@ repos are archived. If your hives live somewhere else, pass that directory with
    skill, ruleset, MCP server, persona and plan the pack names exists in its hive and every
    harness is in `harnesses.json`. CI runs it on every pack.
 3. Update the packs table above.
-4. Install it: `python3 scripts/install.py <name> --dir /path/to/project`.
+4. Install it: `python3 scripts/install.py <name> --scope project --dir /path/to/project`.
 
 `check_pack.py` is the one checker. `install.py` runs it before calling any hive's
 installer, so a pack it refuses changes nothing in the product. A pass means the pack's
