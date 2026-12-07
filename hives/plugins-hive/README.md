@@ -65,6 +65,7 @@ plugins-hive/
 │   ├── check_pack.py             # the one checker: schema, and every name a pack uses
 │   ├── install_plan.py           # where a pack would install, shown before anything is written
 │   ├── export_pack.py            # a pack as an Agent Plugins package for one target, with its report
+│   ├── package_approval.py       # approve exact contents for one audience; status, record, revoke
 │   └── install.py                # check, plan, then fan out one pack to every hive's installer
 ├── LICENSE
 └── README.md
@@ -195,6 +196,75 @@ skills and MCP servers as portable, an extension only with a namespace, evidence
 and native behavior only with a recorded run. `export_pack.py --check` checks all of that, and
 CI runs it. `--out` writes a local directory, only for a qualified target, and never over files
 already there. Exporting publishes and distributes nothing.
+
+## Approving a package: the owner's guide
+
+`package_approval.py` is how a skill you wrote for yourself becomes something other people
+may use. An approval covers one package's exact contents for one target, one use, one scope
+and one audience, and grants nothing else.
+
+**What you review.** `request` puts the package in workflows-hive's review queue, where a
+person sees everything the approval would cover:
+- the owner;
+- the target and whether the export qualifies there (`export_pack.py`);
+- each component with its digest, and the dependencies it brings;
+- the access it needs, such as each MCP server's command and the environment variables it
+  reads;
+- what enforces the audience in that scope (`install_plan.py`), with anything no harness can
+  honor;
+- the independent review, such as a PR with its Patricia verdict.
+
+A person approves or denies it with `review_queue.py`, and `record` then writes the release
+record to `packs/<pack>/results.jsonl` in knowledge-hive's results format. The answer itself
+is in the hash-chained audit log, with who gave it and how.
+
+```bash
+python3 scripts/package_approval.py request web-discovery --target codex --scope project \
+  --audience proj_web --use "Outcome discovery in the web team's project" --owner usr_owner \
+  --review "PR 123 with its Patricia verdict"
+python3 ../workflows-hive/scripts/review_queue.py approve <id>
+python3 scripts/package_approval.py record web-discovery --target codex --scope project \
+  --audience proj_web --use "Outcome discovery in the web team's project" --owner usr_owner
+python3 scripts/package_approval.py status web-discovery --target codex --scope project \
+  --audience proj_web --use "Outcome discovery in the web team's project" --dir /path/to/project
+```
+
+**Install.** Before new use, ask `status`. It recomputes the contents from the sources every
+time, and exits 1 with what holds the use back:
+- no approval, an open one or a denied one;
+- a target that doesn't qualify;
+- a scope no harness can honor (organization scope always, today);
+- a revocation;
+- or no release record yet.
+
+Then install with `install.py --scope` as usual.
+
+**Update.** Any material change is a new configuration that needs a fresh approval, even
+under the same version. That means a change to a skill, reference, linked file, dependency,
+server setting, target profile, scope, audience or use. A version label or a local hash is
+never proof that contents are unchanged. There is no exception path that keeps an old
+approval: a person approves the changed contents, saying why, through the same queue.
+
+**Disable or retire.** `revoke --release <id> --reason …` asks for an interactive terminal,
+like any queue answer. It writes a record that supersedes the release, and an audit entry.
+`status` holds new use from then on. Revoking doesn't remove installed copies, stop work
+already under way, or disconnect MCP servers other packages use, and the record says so. Remove
+copies with each harness's own tools, and roll back runs with workflows-hive's rollback, under
+its own approvals. A version approved before stays approved, so returning to it needs no new
+review.
+
+**What stays separate.** `status` lists seven states apart:
+- **discoverable:** the pack exists here;
+- **approved:** on these exact contents;
+- **assigned:** who in the audience receives it, which is the host's;
+- **installed:** `install.py`'s record in the project;
+- **enabled:** the harness's;
+- **connected:** each MCP server's own configuration and credentials;
+- **authorized:** never this approval. The approval policy decides each action at run time.
+
+An approval is evidence a person decided, not a lock. The host or wrapper that shares or
+installs the package is what asks `status`, and a catalog listing, a shared folder or an
+install preview never makes access organization-managed.
 
 ## Getting the hives
 

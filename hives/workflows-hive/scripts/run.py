@@ -1589,6 +1589,33 @@ class Engine:
         self.write(self.item_path(item_id), item)
         return item
 
+    def package_request(self, package, config, use, scope, audience, present):
+        """Ask a person to approve a package's use for an audience on configuration config,
+        through the queue (plugins-hive's package_approval.py). present names the owner, the
+        target, the components, the access it needs, what enforces the audience, the evidence
+        and the review. It doesn't expire: a change to the configuration voids it."""
+        if not all(isinstance(v, str) and v.strip() for v in (use, scope, audience)):
+            raise EngineError("a package's approval names the use it covers, its scope and its audience")
+        created = stamp(self.clock())
+        source = {"package": package["name"], "version": package["version"], "config": config, "use": use,
+                  "scope": scope, "audience": audience}
+        item_id = check_audit.digest({"kind": "package", "source": source, "present": present, "createdAt": created})
+        self.append_audit({"kind": "package.requested", "package": config, "item": item_id})
+        item = {"id": item_id, "kind": "package", "source": source, "agent": None, "present": present,
+                "createdAt": created, "expiresAt": None, "status": "open", "answer": None}
+        self.write(self.item_path(item_id), item)
+        return item
+
+    def package_revoke(self, config, record, by=None, via="cli"):
+        """Record a person's revocation of the package release on configuration config. record
+        is the digest of the release record that keeps the reason; the log never holds it.
+        Revoking stops new use and touches nothing installed or connected."""
+        outside_runs()
+        by = actor_id(by or self.actor)
+        self.append_audit({"kind": "package.revoked", "package": config, "record": record, "by": by, "via": via})
+        self.log(f"revoke package {config}")
+        return by
+
     def close_item(self, item_id, status, answer=None):
         path = self.item_path(item_id)
         if path.is_file():
@@ -1614,7 +1641,7 @@ class Engine:
     def settle(self, item):
         """Bring an open item up to date with its run, the source of truth: expire it when it
         is due, and close it if the run answered it some other way, such as by a cancel."""
-        if item["status"] != "open" or item["kind"] in ("drift", "team", "quality"):
+        if item["status"] != "open" or item["kind"] in ("drift", "team", "quality", "package"):
             return item
         path = self.record_path(item["source"]["runId"])
         if not path.is_file():
@@ -1665,7 +1692,7 @@ class Engine:
         if item["status"] != "open":
             raise EngineError(f"item {item['id']} is {item['status']}; only an open item can be answered")
         kind = item["kind"]
-        if kind not in ("drift", "team", "quality"):
+        if kind not in ("drift", "team", "quality", "package"):
             return self.answer(item["source"]["runId"], decision, by, reason, item["id"], via, text, direction)
         if decision not in ("approved", "denied"):
             raise EngineError(f"{kind} is answered with approve or deny")

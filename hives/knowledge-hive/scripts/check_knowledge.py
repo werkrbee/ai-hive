@@ -257,7 +257,7 @@ def check_results(path, err):
     seen = set()
     for n, r in jsonl(path, err):
         at = f"results.jsonl:{n}"
-        for key in sorted(set(r) - set(RESULT_REQUIRED) - {"supersedes", "eval", "team", "quality"}):
+        for key in sorted(set(r) - set(RESULT_REQUIRED) - {"supersedes", "eval", "team", "quality", "package"}):
             err(f"{at}: unknown field '{key}'")
         for key in RESULT_REQUIRED:
             if key not in r:
@@ -300,6 +300,10 @@ def check_results(path, err):
             err(f"{at}: only a check result has a quality object, and not with a team object")
         elif "quality" in r:
             check_quality(r["quality"], r.get("outcome"), at, err)
+        if "package" in r and r.get("kind") != "release":
+            err(f"{at}: only a release result has a package object")
+        elif "package" in r:
+            check_package(r["package"], r.get("outcome"), r.get("supersedes"), at, err)
         if isinstance(rid, str):
             seen.add(rid)
 
@@ -381,6 +385,64 @@ def check_team(t, outcome, at, err):
     if outcome in OUTCOMES and outcome != want:
         err(f"{at}: a team check that missed {len(t['missed'])} cases with {len(t['unsupported'])} required "
             f"limits unenforced has outcome {want}, not {outcome}")
+
+
+PACKAGE_FIELDS = {"package", "version", "config", "target", "scope", "audience", "use", "owner", "publisher",
+                  "components", "closure", "access", "enforcement", "item", "revoked"}
+PACKAGE_SCOPES = ("personal", "project", "organization")
+COMPONENT_FIELDS = {"kind", "name", "digest", "category"}
+
+
+def check_package(p, outcome, supersedes, at, err):
+    """A package release and its approval (plugins-hive's package_approval.py): the exact
+    contents, target, audience and use a person approved through the review queue, and, on a
+    later record that supersedes it, the revocation. An approved release passed; a revoked one
+    failed, superseding the release it revokes."""
+    if not isinstance(p, dict):
+        err(f"{at}: package must be an object")
+        return
+    for key in sorted(set(p) - PACKAGE_FIELDS):
+        err(f"{at}: package has unknown field '{key}'")
+    for key in sorted(PACKAGE_FIELDS - {"revoked"}):
+        if key not in p:
+            err(f"{at}: package is missing '{key}'")
+    if "package" in p and not (isinstance(p["package"], str) and KEBAB.fullmatch(p["package"])):
+        err(f"{at}: package.package must be a pack's kebab-case name")
+    for key in ("config", "item"):
+        if key in p and not (isinstance(p[key], str) and check_audit.DIGEST.fullmatch(p[key])):
+            err(f"{at}: package.{key} must be sha256: followed by 64 lowercase hex digits")
+    for key in ("version", "target", "audience", "use", "enforcement"):
+        if key in p and (not isinstance(p[key], str) or not p[key].strip()):
+            err(f"{at}: package.{key} must be a non-empty string")
+    if "scope" in p and p["scope"] not in PACKAGE_SCOPES:
+        err(f"{at}: package.scope must be one of {', '.join(PACKAGE_SCOPES)}")
+    if "owner" in p and not check_audit.opaque(p["owner"]):
+        err(f"{at}: package.owner must be an opaque ID, never a name or an email")
+    pub = p.get("publisher")
+    if "publisher" in p and not (isinstance(pub, dict) and set(pub) == {"source", "commit"}
+                                 and isinstance(pub["source"], str) and pub["source"]
+                                 and (pub["commit"] is None or (isinstance(pub["commit"], str)
+                                                                and re.fullmatch(r"[0-9a-f]{7,40}", pub["commit"])))):
+        err(f"{at}: package.publisher must hold its source and its commit (a git hash, or null)")
+    comps = p.get("components")
+    if "components" in p and not (isinstance(comps, list) and comps and all(
+            isinstance(c, dict) and set(c) == COMPONENT_FIELDS
+            and all(isinstance(c[k], str) and c[k] for k in COMPONENT_FIELDS)
+            and check_audit.DIGEST.fullmatch(c["digest"]) for c in comps)):
+        err(f"{at}: package.components must list each component's kind, name, digest and category")
+    for key in ("closure", "access"):
+        if key in p and not (isinstance(p[key], list) and all(isinstance(x, (str, dict)) and x for x in p[key])):
+            err(f"{at}: package.{key} must be a list")
+    rev = p.get("revoked")
+    if "revoked" in p and not (isinstance(rev, dict) and set(rev) == {"by", "at", "reason", "limitations"}
+                               and check_audit.opaque(rev["by"]) and is_datetime(rev["at"])
+                               and all(isinstance(rev[k], str) and rev[k].strip() for k in ("reason", "limitations"))):
+        err(f"{at}: package.revoked must hold by (an opaque ID), at, reason and limitations")
+    want = "failed" if "revoked" in p else "passed"
+    if outcome in OUTCOMES and outcome != want:
+        err(f"{at}: a {'revoked' if 'revoked' in p else 'approved'} package release has outcome {want}, not {outcome}")
+    if "revoked" in p and not supersedes:
+        err(f"{at}: a revocation supersedes the release it revokes")
 
 
 QUALITY_FIELDS = {"quality", "version", "config", "commit", "judges", "owner", "candidate", "pins", "evaluator",
