@@ -16,6 +16,9 @@
       "Bash(rm:*)"
     ]
   },
+  "skillOverrides": {
+    "ship-local": "off"
+  },
   "hooks": {
     "PostToolUse": [
       {
