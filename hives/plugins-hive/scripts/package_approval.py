@@ -153,14 +153,16 @@ def asked(items, name, cfg, use, scope, audience):
 
 
 def chained(audit):
-    """The entries in the unbroken part of the audit log's hash chain: (entries, None), or
-    (None, why) when there is no readable log. An entry past the first break doesn't count."""
+    """The entries in the unbroken part of the audit log's hash chain, why there are none,
+    and the problems check_audit.py finds in the log: (entries, None, problems), or
+    (None, why, []) when there is no readable log. An entry past the first break doesn't
+    count, and a log with problems holds every use (see held)."""
     path = Path(audit)
     try:
         text = path.read_text(encoding="utf-8")
     except (OSError, UnicodeDecodeError):
-        return None, f"there's no readable audit log at {path}"
-    _, chain = ck.check_audit.check_text(text, path.name)
+        return None, f"there's no readable audit log at {path}", []
+    problems, chain = ck.check_audit.check_text(text, path.name)
     entries = []
     for line in text.splitlines():
         try:
@@ -169,7 +171,7 @@ def chained(audit):
             continue
         if isinstance(e, dict) and chain.get(e.get("seq")) == e.get("hash"):
             entries.append(e)
-    return entries, None
+    return entries, None, problems
 
 
 def intact(item):
@@ -264,7 +266,11 @@ def held(name, target, use, scope, audience, items, hives=HIVES, targets=export_
         out.append(f"it isn't qualified for {target}: {why}")
     unsupported, _ = scope_support(path, scope, hives)
     out += [f"{scope} scope can't be honored: {u}" for u in unsupported]
-    entries, why = chained(audit)
+    entries, why, problems = chained(audit)
+    if problems:  # a revocation removed or edited mid-log would otherwise read as none
+        more = f", and {len(problems) - 1} more" if len(problems) > 1 else ""
+        out.append(f"the audit log fails its check ({problems[0]}{more}); new use is held until a person "
+                   "looks at it with knowledge-hive's check_audit.py")
     out += queue_tampered(name, cfg, items, entries)
     mine = asked(items, name, cfg, use, scope, audience)
     latest = mine[-1] if mine else None

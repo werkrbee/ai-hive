@@ -441,6 +441,32 @@ class Approval(unittest.TestCase):
         held = self.held()
         self.assertTrue(any("the audit log still records it" in h for h in held), held)
 
+    def revoked_mid_log(self):
+        """Ship and revoke, then ask about another audience, so the revocation's audit entry
+        sits in the middle of the log, and delete the revocation record."""
+        released = self.ship()
+        rev = pa.revoke(self.e, "web-discovery", released["id"], "retired", REVIEWER, packs=self.packs)
+        self.request(audience="proj_other")
+        path = pa.results_file("web-discovery", self.packs)
+        path.write_text("".join(l for l in path.read_text().splitlines(keepends=True) if rev["id"] not in l))
+        return self.e.audit_path.read_text().splitlines(keepends=True)
+
+    def test_a_revocation_entry_removed_mid_log_holds_the_use(self):
+        lines = self.revoked_mid_log()
+        self.e.audit_path.write_text("".join(l for l in lines if '"package.revoked"' not in l))
+        held = self.held()
+        self.assertTrue(any(h.startswith("the audit log fails its check (") for h in held), held)
+
+    def test_a_revocation_entry_edited_mid_log_holds_the_use(self):
+        lines = self.revoked_mid_log()
+        n = next(i for i, l in enumerate(lines) if '"package.revoked"' in l)
+        entry = json.loads(lines[n])
+        entry["by"] = "usr_someone_else"
+        lines[n] = json.dumps(entry) + "\n"
+        self.e.audit_path.write_text("".join(lines))
+        held = self.held()
+        self.assertTrue(any("the audit log fails its check" in h and "was edited" in h for h in held), held)
+
     def test_a_logged_revocation_holds_a_shared_install(self):
         released = self.ship()
         rev = pa.revoke(self.e, "web-discovery", released["id"], "retired", REVIEWER, packs=self.packs)
