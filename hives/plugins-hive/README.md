@@ -208,7 +208,9 @@ and one audience, and grants nothing else.
 The audience is an opaque ID, such as a project or group ID like `proj_web`, never a name,
 team name or email address. Release records are committed to the repository, so whatever
 the audience says stays in git history. The mapping from the ID to real people stays with
-whoever assigns access. `request` and `record` refuse anything else before writing.
+whoever assigns access. `request` and `record` refuse an email address, or anything with a
+space, before writing. A single-word name such as `webteam` still gets past that check, so
+choosing an ID that names no one is up to you.
 
 **What you review.** `request` puts the package in workflows-hive's review queue, where a
 person sees everything the approval would cover:
