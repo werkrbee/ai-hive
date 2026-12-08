@@ -20,9 +20,16 @@ accepts the overwrites. --scope personal or project chooses where everything goe
 it, skills go to personal folders and everything else to --dir, as before. After an install
 it records what landed where, with digests; --verify compares the install with that record.
 
+A shared scope (project, and organization once a harness records one) installs only a
+package a person approved for that use and audience: install.py asks package_approval.py the
+same question status answers, and refuses to write while anything holds the use back, such
+as a missing, denied, stale or revoked approval, or an answer the audit log doesn't back.
+--target, --use and --audience name the approval. --scope personal is unchanged.
+
 Usage:
-  python3 scripts/install.py werkrbee-core --scope project --dir /path/to/project
-  python3 scripts/install.py werkrbee-core --scope project --dir /path/to/project --dry-run
+  python3 scripts/install.py werkrbee-core --scope project --dir /path/to/project \
+    --target codex --use "Outcome discovery in the web team's project" --audience proj_web
+  python3 scripts/install.py werkrbee-core --scope personal --dir /path/to/project --dry-run
   python3 scripts/install.py werkrbee-core --scope project --dir /path/to/project --verify
   python3 scripts/install.py werkrbee-core --dir /path/to/project
   python3 scripts/install.py werkrbee-core --hives-dir ~/src/ai-hive/hives
@@ -38,6 +45,7 @@ import check_pack  # noqa: E402
 import install_plan  # noqa: E402
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
+SHARED = ("project", "organization")
 
 
 def resolve_hives_dir(override):
@@ -67,7 +75,15 @@ def main(argv=None):
     ap.add_argument("--verify", action="store_true", help="Compare what is installed with the record of the last install, and change nothing")
     ap.add_argument("--hives-dir", default="", help="Directory containing the *-hive dirs, e.g. ai-hive's hives/ (default: ./hives or sibling dirs)")
     ap.add_argument("--dry-run", action="store_true")
+    approval = ap.add_argument_group("approval", "what a shared-scope install checks first (package_approval.py)")
+    approval.add_argument("--target", help="The export target the approval names, e.g. codex")
+    approval.add_argument("--use", help="The use the approval covers, as it was requested")
+    approval.add_argument("--audience", help="The audience the approval names, as an opaque ID")
+    approval.add_argument("--state-dir", help="workflows-hive's run records (default: the engine's own)")
+    approval.add_argument("--queue-dir", help="The review queue (default: queue/ beside --state-dir)")
+    approval.add_argument("--audit", metavar="PATH", help="The audit log (default: audit.jsonl beside --state-dir)")
     args = ap.parse_args(argv)
+    shared = args.scope in SHARED and not args.verify
 
     manifest_path = REPO_ROOT / "packs" / args.pack / "pack.json"
     if not manifest_path.is_file():
@@ -98,6 +114,27 @@ def main(argv=None):
     if plan["unsupported"]:
         print("Refused: nothing was installed.", file=sys.stderr)
         sys.exit(1)
+    if shared and not (args.target and args.use and args.audience):
+        print(f"Refused: {args.scope} scope installs only an approved package, and nothing was installed. Pass "
+              "--target, --use and --audience as the approval names them (see package_approval.py status).",
+              file=sys.stderr)
+        sys.exit(1)
+    if shared:
+        import package_approval  # only a shared scope needs it
+        state = Path(args.state_dir or package_approval.engine_module().DEFAULT_STATE_DIR).expanduser()
+        reasons = package_approval.install_holds(
+            args.pack, args.target, args.use, args.scope, args.audience,
+            Path(args.queue_dir).expanduser() if args.queue_dir else state.parent / "queue",
+            Path(args.audit).expanduser() if args.audit else state.parent / "audit.jsonl",
+            hives_dir, REPO_ROOT / "packs")
+        if reasons:
+            print(f"Held: {args.pack} isn't approved for {args.use!r} for {args.scope} {args.audience} "
+                  f"on {args.target}:", file=sys.stderr)
+            for r in reasons:
+                print(f"  - {r}", file=sys.stderr)
+            print("Refused: nothing was installed. package_approval.py status says the same.", file=sys.stderr)
+            sys.exit(1)
+        print(f"Approved: {args.pack} for {args.use!r} for {args.scope} {args.audience} on {args.target}.\n")
     if install_plan.conflicts(plan) and not args.replace:
         print("Refused because of the conflicts above: nothing was installed. Pass --replace to overwrite them.",
               file=sys.stderr)

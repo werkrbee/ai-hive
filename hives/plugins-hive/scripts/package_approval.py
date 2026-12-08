@@ -16,10 +16,14 @@ configuration, saying why, through the same queue.
     audience, the evidence and the review.
   - status rechecks the actual contents and says what holds the use back, or that it is
     approved, and lists the seven states (discoverable, approved, assigned, installed,
-    enabled, connected, authorized) apart. It exits 1 while anything holds the use back; it
-    is the gate a person or a host asks before new use.
+    enabled, connected, authorized) apart. It exits 1 while anything holds the use back.
+    install.py asks the same question (install_holds) before it writes at a shared scope.
+    A person's answer counts only when the hash-chained audit log backs it with a matching
+    package.answered entry; the queue item alone isn't evidence.
   - record writes the release record to packs/<pack>/results.jsonl, in knowledge-hive's
-    results format, once a person has approved and nothing else holds the use back.
+    results format, once a person has approved and nothing else holds the use back. Its
+    publisher.commit is null when the working tree has changes git hasn't committed, so the
+    record never names a commit the contents didn't come from.
   - revoke records that a person revoked a release: a new record superseding it, then an
     audit entry naming that record's digest. New use is held from then on. Nothing
     installed is removed, nothing connected is disconnected, and shared MCP servers another
@@ -148,10 +152,36 @@ def asked(items, name, cfg, use, scope, audience):
             and i["source"].get("scope") == scope and i["source"].get("audience") == audience]
 
 
+def answer_logged(audit, item):
+    """Why the audit log doesn't back a person's answer to the queue item, or None when it
+    does: a package.answered entry, in the part of the chain that is unbroken, naming the
+    item and its configuration with the same decision, person and channel."""
+    path = Path(audit)
+    try:
+        text = path.read_text(encoding="utf-8")
+    except (OSError, UnicodeDecodeError):
+        return f"there's no readable audit log at {path}, so who answered {item['id']} can't be confirmed"
+    _, chain = ck.check_audit.check_text(text, path.name)
+    answer = item.get("answer") or {}
+    want = {"kind": "package.answered", "item": item["id"], "package": item["source"].get("config"),
+            "decision": answer.get("decision"), "by": answer.get("by"), "via": answer.get("via")}
+    for line in text.splitlines():
+        try:
+            e = json.loads(line)
+        except ValueError:
+            continue
+        if isinstance(e, dict) and chain.get(e.get("seq")) == e.get("hash") \
+                and all(e.get(k) == v for k, v in want.items()):
+            return None
+    return (f"its approval {item['id']} has no matching package.answered entry in the unbroken part of "
+            f"{path.name}; the queue item alone isn't evidence a person answered")
+
+
 def held(name, target, use, scope, audience, items, hives=HIVES, targets=export_pack.TARGETS, packs=PACKS,
-         need_record=True):
+         need_record=True, *, audit):
     """What holds the package's use back, rechecked from the actual contents, or [] when it
-    is approved. Missing, stale or revoked evidence holds it; nothing here opens it."""
+    is approved. Missing, stale or revoked evidence holds it; nothing here opens it. audit is
+    the audit log that must back the person's answer."""
     path = pack_path(name, packs)
     if not path.is_file():
         return [f"no pack {name} under packs/"]
@@ -190,6 +220,10 @@ def held(name, target, use, scope, audience, items, hives=HIVES, targets=export_
     elif answer.get("decision") != "approved":
         out.append(f"its approval {latest['id']} was {answer.get('decision', latest['status'])}"
                    + (f" ({answer['reason']})" if answer.get("reason") else ""))
+    else:
+        unbacked = answer_logged(audit, latest)
+        if unbacked:
+            out.append(unbacked)
     records = matching(release_records(name, packs), cfg, use, scope, audience)
     if records and "revoked" in records[-1]["package"]:
         rev = records[-1]["package"]["revoked"]
@@ -200,11 +234,11 @@ def held(name, target, use, scope, audience, items, hives=HIVES, targets=export_
 
 
 def states(name, target, use, scope, audience, items, root=None, hives=HIVES, targets=export_pack.TARGETS,
-           packs=PACKS):
+           packs=PACKS, *, audit):
     """The seven states, kept apart: what this repository can say about each, and which owner
     decides the rest."""
     path = pack_path(name, packs)
-    reasons = held(name, target, use, scope, audience, items, hives, targets, packs)
+    reasons = held(name, target, use, scope, audience, items, hives, targets, packs, audit=audit)
     rec = None
     if root is not None:
         rec = install_plan.record_path(scope if scope != "organization" else "project", Path(root), Path.home()) \
@@ -259,11 +293,25 @@ def append(records_path, entry):
         f.write(json.dumps(entry, ensure_ascii=False, separators=(", ", ": ")) + "\n")
 
 
+def source_commit(hives):
+    """The commit the sources came from, or None when there is none to name: not a git
+    checkout, or a working tree with changes, tracked or not, that git hasn't committed."""
+    def git(*args):
+        return export_pack.subprocess.run(["git", "-C", str(hives), *args], capture_output=True, text=True,
+                                          check=True).stdout
+    try:
+        if git("status", "--porcelain").strip():
+            return None
+        return git("rev-parse", "HEAD").strip() or None
+    except (OSError, export_pack.subprocess.CalledProcessError):
+        return None
+
+
 def record(name, target, use, scope, audience, owner, items, at=None, hives=HIVES, targets=export_pack.TARGETS,
-           packs=PACKS):
+           packs=PACKS, *, audit):
     """Write the release record once a person approved and nothing else holds the use back.
     Returns the entry."""
-    reasons = held(name, target, use, scope, audience, items, hives, targets, packs, need_record=False)
+    reasons = held(name, target, use, scope, audience, items, hives, targets, packs, need_record=False, audit=audit)
     if reasons:
         raise ValueError("held: " + "; ".join(reasons))
     path = pack_path(name, packs)
@@ -272,11 +320,7 @@ def record(name, target, use, scope, audience, owner, items, at=None, hives=HIVE
     item = asked(items, name, cfg, use, scope, audience)[-1]
     _, enforcement = scope_support(path, scope, hives)
     at = at or datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
-    try:
-        commit = export_pack.subprocess.run(["git", "-C", str(hives), "rev-parse", "HEAD"], capture_output=True,
-                                            text=True, check=True).stdout.strip() or None
-    except (OSError, export_pack.subprocess.CalledProcessError):
-        commit = None
+    commit = source_commit(hives)
     rpath = results_file(name, packs)
     entry = {"id": next_id(rpath, at[:10], name), "at": at, "kind": "release",
              "subject": f"{name} {pack['version']} for {target}",
@@ -295,6 +339,26 @@ def record(name, target, use, scope, audience, owner, items, at=None, hives=HIVE
                          "enforcement": enforcement, "item": item["id"]}}
     append(rpath, entry)
     return entry
+
+
+def queue_items(queue):
+    """Every item in the review queue at queue, oldest first, read without the engine: a
+    package item has no run to settle, and nothing here writes."""
+    found = []
+    for path in sorted(Path(queue).expanduser().glob("*.json")):
+        try:
+            item = json.loads(path.read_text())
+        except (OSError, ValueError):
+            continue
+        if isinstance(item, dict) and isinstance(item.get("source"), dict) and "kind" in item:
+            found.append(item)
+    return sorted(found, key=lambda i: i.get("createdAt") or "")
+
+
+def install_holds(name, target, use, scope, audience, queue, audit, hives=HIVES, packs=PACKS):
+    """What holds a shared-scope install back: the same answer status gives, from the queue
+    and audit log at those paths. install.py refuses to write while this isn't empty."""
+    return held(name, target, use, scope, audience, queue_items(queue), hives, packs=packs, audit=audit)
 
 
 LIMITATIONS = ("copies already installed keep working until their owner removes them, work already "
@@ -435,7 +499,8 @@ def main(argv=None):
             print(f"asked: {item['id']}; a person answers it with review_queue.py approve or deny")
             return 0
         if args.command == "record":
-            entry = record(args.pack, args.target, args.use, args.scope, args.audience, args.owner, e.items(None))
+            entry = record(args.pack, args.target, args.use, args.scope, args.audience, args.owner, e.items(None),
+                           audit=e.audit_path)
             print(f"recorded {entry['id']} in packs/{args.pack}/results.jsonl")
             return 0
         if args.command == "revoke":
@@ -443,7 +508,8 @@ def main(argv=None):
             entry = revoke(e, args.pack, args.release, args.reason, run.actor_id(args.by or e.actor))
             print(f"revoked {args.release} with {entry['id']}: new use is held. {LIMITATIONS.capitalize()}.")
             return 0
-        rows = states(args.pack, args.target, args.use, args.scope, args.audience, e.items(None), args.dir)
+        rows = states(args.pack, args.target, args.use, args.scope, args.audience, e.items(None), args.dir,
+                      audit=e.audit_path)
         for state, text in rows:
             print(f"{state:<13} {text}")
         return 0 if rows[1][1].startswith("yes") else 1

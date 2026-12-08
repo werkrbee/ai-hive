@@ -266,8 +266,17 @@ else
 fi
 run "plugins-hive install.py --dry-run" \
   python3 hives/plugins-hive/scripts/install.py --dir "$proj" --hives-dir hives --dry-run
-run "plugins-hive install.py --scope project --dry-run" \
-  python3 hives/plugins-hive/scripts/install.py --scope project --dir "$proj" --hives-dir hives --dry-run
+# A project-scope install writes only an approved package: with an empty review queue the
+# approval check holds it, says why, and nothing is written.
+out=$(python3 hives/plugins-hive/scripts/install.py --scope project --dir "$proj" --hives-dir hives --dry-run \
+  --target codex --use "CI smoke" --audience proj_ci --state-dir "$sandbox/approval/runs" 2>&1); code=$?
+if [ "$code" -eq 1 ] && printf '%s\n' "$out" | grep -q '^Held: werkrbee-core' \
+  && printf '%s\n' "$out" | grep -q 'Refused: nothing was installed'; then
+  pass "plugins-hive install.py --scope project holds an unapproved package"
+else
+  flunk "plugins-hive install.py --scope project holds an unapproved package"
+  printf '%s\n' "$out" | sed 's/^/      /'
+fi
 run "projects-hive init.py --dry-run" \
   python3 hives/projects-hive/scripts/init.py --name ci-smoke --dir "$sandbox/new" --hives-dir hives --dry-run
 # knowledge-hive and workflows-hive: a real install into the sandbox project, then a second
