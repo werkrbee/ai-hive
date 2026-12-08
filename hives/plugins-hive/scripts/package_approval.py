@@ -198,6 +198,31 @@ def queue_tampered(name, cfg, items, entries):
     return out
 
 
+def revocations_logged(name, cfg, entries, records, packs=PACKS):
+    """What the audit log says about revocations that the release records no longer show: a
+    package.revoked entry for this configuration whose record is missing from
+    packs/<pack>/results.jsonl or no longer has the digest the entry names, or whose record
+    is among records (this use, scope and audience) though a later record follows it. The log is the
+    record of who revoked; the file is a copy someone can edit."""
+    if entries is None:
+        return []
+    by_digest = {digest(r): r for r in release_records(name, packs) if "revoked" in r["package"]}
+    out = []
+    for e in entries:
+        if e.get("kind") != "package.revoked" or e.get("package") != cfg:
+            continue
+        r = by_digest.get(e.get("record"))
+        if r is None:
+            out.append(f"the audit log records that {e.get('by')} revoked this configuration (entry {e.get('seq')}), "
+                       f"but no revocation record in packs/{name}/results.jsonl has the digest it names, so the "
+                       "record was removed or edited")
+        elif r in records and r != records[-1]:
+            rev = r["package"]["revoked"]
+            out.append(f"its release was revoked on {rev['at']} by {rev['by']} ({rev['reason']}), and the audit "
+                       "log still records it, whatever later records say")
+    return out
+
+
 def answer_logged(entries, why, item):
     """Why the audit log doesn't back a person's answer to the queue item, or None when it
     does: a package.answered entry, in the part of the chain that is unbroken, naming the
@@ -263,6 +288,7 @@ def held(name, target, use, scope, audience, items, hives=HIVES, targets=export_
         if unbacked:
             out.append(unbacked)
     records = matching(release_records(name, packs), cfg, use, scope, audience)
+    out += revocations_logged(name, cfg, entries, records, packs)
     if records and "revoked" in records[-1]["package"]:
         rev = records[-1]["package"]["revoked"]
         out.append(f"its release was revoked on {rev['at']} by {rev['by']} ({rev['reason']})")

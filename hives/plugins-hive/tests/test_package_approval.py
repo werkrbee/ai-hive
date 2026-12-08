@@ -414,6 +414,42 @@ class Approval(unittest.TestCase):
         self.assertEqual(self.held(), [], "the version approved before is approved again")
         self.assertNotEqual(v1["package"]["config"], v11["package"]["config"])
 
+    def test_a_deleted_revocation_record_doesnt_bring_the_release_back(self):
+        released = self.ship()
+        rev = pa.revoke(self.e, "web-discovery", released["id"], "retired", REVIEWER, packs=self.packs)
+        path = pa.results_file("web-discovery", self.packs)
+        path.write_text("".join(l for l in path.read_text().splitlines(keepends=True) if rev["id"] not in l))
+        self.assertEqual(pa.release_records("web-discovery", self.packs), [released])
+        held = self.held()
+        self.assertTrue(any("the audit log records that usr_reviewer revoked this configuration" in h
+                            and "removed or edited" in h for h in held), held)
+
+    def test_an_edited_revocation_record_doesnt_bring_the_release_back(self):
+        released = self.ship()
+        rev = pa.revoke(self.e, "web-discovery", released["id"], "retired", REVIEWER, packs=self.packs)
+        path = pa.results_file("web-discovery", self.packs)
+        edited = dict(rev, package=dict(rev["package"], audience="proj_other"))
+        path.write_text(path.read_text().replace(json.dumps(rev, ensure_ascii=False, separators=(", ", ": ")),
+                                                 json.dumps(edited, ensure_ascii=False, separators=(", ", ": "))))
+        held = self.held()
+        self.assertTrue(any("removed or edited" in h for h in held), held)
+
+    def test_a_record_appended_after_a_logged_revocation_doesnt_undo_it(self):
+        released = self.ship()
+        pa.revoke(self.e, "web-discovery", released["id"], "retired", REVIEWER, packs=self.packs)
+        pa.append(pa.results_file("web-discovery", self.packs), dict(released, id="by-hand"))
+        held = self.held()
+        self.assertTrue(any("the audit log still records it" in h for h in held), held)
+
+    def test_a_logged_revocation_holds_a_shared_install(self):
+        released = self.ship()
+        rev = pa.revoke(self.e, "web-discovery", released["id"], "retired", REVIEWER, packs=self.packs)
+        path = pa.results_file("web-discovery", self.packs)
+        path.write_text("".join(l for l in path.read_text().splitlines(keepends=True) if rev["id"] not in l))
+        held = pa.install_holds("web-discovery", "codex", USE, "project", "proj_web", self.e.queue_dir,
+                                self.e.audit_path, **self.kw())
+        self.assertTrue(any("removed or edited" in h for h in held), held)
+
     def test_revoking_touches_nothing_installed_or_connected(self):
         released = self.ship()
         installed = self.tmp / "project" / ".agents" / "skills" / "discover-outcomes"
