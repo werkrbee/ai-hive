@@ -29,7 +29,7 @@ as a missing, denied, stale or revoked approval, or an answer the audit log does
 Usage:
   python3 scripts/install.py werkrbee-core --scope project --dir /path/to/project \
     --target codex --use "Outcome discovery in the web team's project" --audience proj_web
-  python3 scripts/install.py werkrbee-core --scope personal --dir /path/to/project --dry-run
+  python3 scripts/install.py werkrbee-core --scope personal --dry-run
   python3 scripts/install.py werkrbee-core --scope project --dir /path/to/project --verify
   python3 scripts/install.py werkrbee-core --dir /path/to/project
   python3 scripts/install.py werkrbee-core --hives-dir ~/src/ai-hive/hives
@@ -122,11 +122,14 @@ def main(argv=None):
     if shared:
         import package_approval  # only a shared scope needs it
         state = Path(args.state_dir or package_approval.engine_module().DEFAULT_STATE_DIR).expanduser()
-        reasons = package_approval.install_holds(
-            args.pack, args.target, args.use, args.scope, args.audience,
-            Path(args.queue_dir).expanduser() if args.queue_dir else state.parent / "queue",
-            Path(args.audit).expanduser() if args.audit else state.parent / "audit.jsonl",
-            hives_dir, REPO_ROOT / "packs")
+        try:
+            reasons = package_approval.install_holds(
+                args.pack, args.target, args.use, args.scope, args.audience,
+                Path(args.queue_dir).expanduser() if args.queue_dir else state.parent / "queue",
+                Path(args.audit).expanduser() if args.audit else state.parent / "audit.jsonl",
+                hives_dir, REPO_ROOT / "packs")
+        except ValueError as err:
+            reasons = [str(err)]
         if reasons:
             print(f"Held: {args.pack} isn't approved for {args.use!r} for {args.scope} {args.audience} "
                   f"on {args.target}:", file=sys.stderr)

@@ -152,29 +152,66 @@ def asked(items, name, cfg, use, scope, audience):
             and i["source"].get("scope") == scope and i["source"].get("audience") == audience]
 
 
-def answer_logged(audit, item):
-    """Why the audit log doesn't back a person's answer to the queue item, or None when it
-    does: a package.answered entry, in the part of the chain that is unbroken, naming the
-    item and its configuration with the same decision, person and channel."""
+def chained(audit):
+    """The entries in the unbroken part of the audit log's hash chain: (entries, None), or
+    (None, why) when there is no readable log. An entry past the first break doesn't count."""
     path = Path(audit)
     try:
         text = path.read_text(encoding="utf-8")
     except (OSError, UnicodeDecodeError):
-        return f"there's no readable audit log at {path}, so who answered {item['id']} can't be confirmed"
+        return None, f"there's no readable audit log at {path}"
     _, chain = ck.check_audit.check_text(text, path.name)
-    answer = item.get("answer") or {}
-    want = {"kind": "package.answered", "item": item["id"], "package": item["source"].get("config"),
-            "decision": answer.get("decision"), "by": answer.get("by"), "via": answer.get("via")}
+    entries = []
     for line in text.splitlines():
         try:
             e = json.loads(line)
         except ValueError:
             continue
-        if isinstance(e, dict) and chain.get(e.get("seq")) == e.get("hash") \
-                and all(e.get(k) == v for k, v in want.items()):
-            return None
+        if isinstance(e, dict) and chain.get(e.get("seq")) == e.get("hash"):
+            entries.append(e)
+    return entries, None
+
+
+def intact(item):
+    """Whether a queue item still gives its own ID: the engine names each item by the digest
+    of its kind, source, presentation and creation time, so an edit to any of them shows."""
+    return item.get("id") == ck.check_audit.digest({k: item.get(k) for k in ("kind", "source", "present",
+                                                                             "createdAt")})
+
+
+def queue_tampered(name, cfg, items, entries):
+    """What says the queue no longer matches what was written: an item of this package edited
+    since, or an item the audit log names for this configuration missing from the queue. The
+    log is the record; the queue is a copy anyone who can write the folder can change."""
+    out = []
+    ids = {i.get("id") for i in items}
+    named = [] if entries is None else \
+        [e["item"] for e in entries if e.get("kind") == "package.requested" and e.get("package") == cfg]
+    for i in items:
+        if i.get("kind") == "package" and (i["source"].get("package") == name or i.get("id") in named) \
+                and not intact(i):
+            out.append(f"queue item {i.get('id')} was edited after it was written: its contents no longer "
+                       "give its ID")
+    for item_id in dict.fromkeys(named):
+        if item_id not in ids:
+            out.append(f"the audit log names queue item {item_id} for this configuration, but it's missing "
+                       "from the queue, so its answer can't be read")
+    return out
+
+
+def answer_logged(entries, why, item):
+    """Why the audit log doesn't back a person's answer to the queue item, or None when it
+    does: a package.answered entry, in the part of the chain that is unbroken, naming the
+    item and its configuration with the same decision, person and channel."""
+    if entries is None:
+        return f"{why}, so who answered {item['id']} can't be confirmed"
+    answer = item.get("answer") or {}
+    want = {"kind": "package.answered", "item": item["id"], "package": item["source"].get("config"),
+            "decision": answer.get("decision"), "by": answer.get("by"), "via": answer.get("via")}
+    if any(all(e.get(k) == v for k, v in want.items()) for e in entries):
+        return None
     return (f"its approval {item['id']} has no matching package.answered entry in the unbroken part of "
-            f"{path.name}; the queue item alone isn't evidence a person answered")
+            f"the audit log; the queue item alone isn't evidence a person answered")
 
 
 def held(name, target, use, scope, audience, items, hives=HIVES, targets=export_pack.TARGETS, packs=PACKS,
@@ -203,6 +240,8 @@ def held(name, target, use, scope, audience, items, hives=HIVES, targets=export_
         out.append(f"it isn't qualified for {target}: {why}")
     unsupported, _ = scope_support(path, scope, hives)
     out += [f"{scope} scope can't be honored: {u}" for u in unsupported]
+    entries, why = chained(audit)
+    out += queue_tampered(name, cfg, items, entries)
     mine = asked(items, name, cfg, use, scope, audience)
     latest = mine[-1] if mine else None
     answer = (latest or {}).get("answer") or {}
@@ -221,7 +260,7 @@ def held(name, target, use, scope, audience, items, hives=HIVES, targets=export_
         out.append(f"its approval {latest['id']} was {answer.get('decision', latest['status'])}"
                    + (f" ({answer['reason']})" if answer.get("reason") else ""))
     else:
-        unbacked = answer_logged(audit, latest)
+        unbacked = answer_logged(entries, why, latest)
         if unbacked:
             out.append(unbacked)
     records = matching(release_records(name, packs), cfg, use, scope, audience)
@@ -343,15 +382,17 @@ def record(name, target, use, scope, audience, owner, items, at=None, hives=HIVE
 
 def queue_items(queue):
     """Every item in the review queue at queue, oldest first, read without the engine: a
-    package item has no run to settle, and nothing here writes."""
+    package item has no run to settle, and nothing here writes. A file that isn't an item
+    stops it with ValueError, since skipping it could hide a later answer."""
     found = []
     for path in sorted(Path(queue).expanduser().glob("*.json")):
         try:
             item = json.loads(path.read_text())
-        except (OSError, ValueError):
-            continue
-        if isinstance(item, dict) and isinstance(item.get("source"), dict) and "kind" in item:
-            found.append(item)
+        except (OSError, ValueError) as err:
+            raise ValueError(f"queue item {path} can't be read ({err}); nothing is decided until it can") from err
+        if not (isinstance(item, dict) and isinstance(item.get("source"), dict) and "kind" in item):
+            raise ValueError(f"queue item {path} isn't an item; nothing is decided until it is")
+        found.append(item)
     return sorted(found, key=lambda i: i.get("createdAt") or "")
 
 

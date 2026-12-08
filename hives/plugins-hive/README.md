@@ -236,6 +236,9 @@ what holds the use back:
 - no approval, an open one or a denied one;
 - an answer the audit log doesn't back: the queue item says a person approved, but no
   matching `package.answered` entry sits in the unbroken part of the hash-chained log;
+- a queue that no longer matches the log: an item edited since it was written (each item's
+  ID is the digest of its contents), an item the log names for this configuration missing
+  from the queue, or a queue file that can't be read;
 - a target that doesn't qualify;
 - a scope no harness can honor (organization scope always, today);
 - a revocation;
@@ -251,6 +254,11 @@ It reads the same queue and audit log as `package_approval.py`, and takes the sa
 python3 scripts/install.py web-discovery --scope project --dir /path/to/project \
   --target codex --audience proj_web --use "Outcome discovery in the web team's project"
 ```
+
+The audit log is the record and the queue is a copy. The log's chain catches an entry
+that was edited, removed or reordered, but it has no key: someone who can write the log can
+still append a correctly chained entry, so keep it where only the people who answer can
+write it. Team and quality approvals rely on the same log.
 
 That check is the install path only. It doesn't stop someone who copies the files by
 hand, an install with no `--scope` (which still puts rules, MCP servers and agents in the

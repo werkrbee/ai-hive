@@ -365,6 +365,31 @@ class Gate(Fixture):
         self.e.audit_path.write_text("".join(l for l in lines if '"package.answered"' not in l))
         self.assertHeld("no matching package.answered entry", self.gated())
 
+    def test_an_approval_edited_to_another_audience_is_held(self):
+        item = self.approve(self.request())
+        self.record()
+        path = self.e.item_path(item["id"])
+        edited = json.loads(path.read_text())
+        edited["source"]["audience"] = "proj_other"
+        path.write_text(json.dumps(edited))
+        self.assertHeld("was edited after it was written",
+                        self.install("--scope", "project", "--state-dir", str(self.state), "--target", "codex",
+                                     "--use", USE, "--audience", "proj_other", gate=True, **self.fields))
+
+    def test_a_deleted_denial_is_held(self):
+        self.approve(self.request())
+        self.record()
+        denied = self.approve(self.request(), "denied", "no longer for this team")
+        self.e.item_path(denied["id"]).unlink()
+        self.assertHeld("missing from the queue", self.gated())
+
+    def test_a_corrupted_queue_item_is_held(self):
+        self.approve(self.request())
+        self.record()
+        denied = self.approve(self.request(), "denied", "no longer for this team")
+        self.e.item_path(denied["id"]).write_text("{not json}")
+        self.assertHeld("can't be read", self.gated())
+
     def test_another_audience_is_held(self):
         self.approve(self.request(audience="proj_other"))
         self.assertHeld("no person has approved demo", self.gated())

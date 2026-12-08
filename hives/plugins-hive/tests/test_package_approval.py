@@ -233,6 +233,57 @@ class Approval(unittest.TestCase):
         self.e.audit_path.unlink()
         self.assertTrue(any("no readable audit log" in h for h in self.held()))
 
+    def edit_item(self, item, **source):
+        path = self.e.item_path(item["id"])
+        edited = json.loads(path.read_text())
+        edited["source"].update(source)
+        path.write_text(json.dumps(edited))
+
+    def test_an_approval_edited_to_another_audience_holds_the_use(self):
+        self.pack()
+        item = self.approve(self.request())
+        self.record()
+        self.edit_item(item, audience="proj_other")
+        held = self.held(audience="proj_other")
+        self.assertTrue(any("was edited after it was written" in h for h in held), held)
+        with self.assertRaisesRegex(ValueError, "was edited after it was written"):
+            self.record(audience="proj_other")
+
+    def test_an_approval_edited_to_another_use_holds_the_use(self):
+        self.pack()
+        item = self.approve(self.request())
+        self.edit_item(item, use="Anything at all")
+        self.assertTrue(any("was edited after it was written" in h for h in self.held(use="Anything at all")))
+
+    def test_an_approval_with_an_edited_creation_time_holds_the_use(self):
+        self.pack()
+        item = self.approve(self.request())
+        self.record()
+        path = self.e.item_path(item["id"])
+        edited = json.loads(path.read_text())
+        edited["createdAt"] = "2099-01-01T00:00:00Z"
+        path.write_text(json.dumps(edited))
+        self.assertTrue(any("was edited after it was written" in h for h in self.held()))
+
+    def test_a_deleted_denial_doesnt_bring_back_an_earlier_approval(self):
+        self.ship()
+        denied = self.approve(self.request(), "denied", reason="no longer for this team")
+        self.assertTrue(any("was denied" in h for h in self.held()))
+        self.e.item_path(denied["id"]).unlink()
+        held = self.held()
+        self.assertTrue(any(f"names queue item {denied['id']}" in h and "missing from the queue" in h
+                            for h in held), held)
+
+    def test_a_corrupted_queue_item_stops_the_check(self):
+        self.ship()
+        denied = self.approve(self.request(), "denied", reason="no longer for this team")
+        self.e.item_path(denied["id"]).write_text("{not json}")
+        with self.assertRaisesRegex(ValueError, "can't be read"):
+            pa.queue_items(self.e.queue_dir)
+        self.e.item_path(denied["id"]).write_text("[]")
+        with self.assertRaisesRegex(ValueError, "isn't an item"):
+            pa.queue_items(self.e.queue_dir)
+
     # The commit a release record names.
 
     def test_a_working_tree_with_uncommitted_changes_names_no_commit(self):
