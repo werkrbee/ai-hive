@@ -85,11 +85,13 @@ plugins-hive; override with `--hives-dir`.
 git clone https://github.com/werkrbee/ai-hive.git
 cd ai-hive/hives/plugins-hive
 
-# See the plan, changing nothing
-python3 scripts/install.py werkrbee-core --scope project --dir /path/to/project --dry-run
+# Install the whole pack into one project, for whoever works in it, once a person has
+# approved it for that use and audience (see the owner's guide below)
+python3 scripts/install.py werkrbee-core --scope project --dir /path/to/project \
+  --target codex --audience proj_web --use "Outcome discovery in the web team's project"
 
-# Install the whole pack into one project, for whoever works in it
-python3 scripts/install.py werkrbee-core --scope project --dir /path/to/project
+# The same with --dry-run shows the plan and changes nothing; an unapproved package is
+# refused there too, with what holds it back
 
 # Later: is what's installed still what was installed?
 python3 scripts/install.py werkrbee-core --scope project --dir /path/to/project --verify
@@ -229,15 +231,45 @@ python3 scripts/package_approval.py status web-discovery --target codex --scope 
   --audience proj_web --use "Outcome discovery in the web team's project" --dir /path/to/project
 ```
 
-**Install.** Before new use, ask `status`. It recomputes the contents from the sources every
-time, and exits 1 with what holds the use back:
+**Install.** `status` recomputes the contents from the sources every time, and exits 1 with
+what holds the use back:
 - no approval, an open one or a denied one;
+- an answer the audit log doesn't back: the queue item says a person approved, but no
+  matching `package.answered` entry sits in the unbroken part of the hash-chained log;
+- a queue that no longer matches the log: an item edited since it was written (each item's
+  ID is the digest of its contents), an item the log names for this configuration missing
+  from the queue, or a queue file that can't be read;
 - a target that doesn't qualify;
 - a scope no harness can honor (organization scope always, today);
 - a revocation;
 - or no release record yet.
 
-Then install with `install.py --scope` as usual.
+`install.py` asks the same question before it writes at a shared scope. With
+`--scope project` it needs `--target`, `--use` and `--audience` as the approval names
+them, and it refuses to write, printing the reasons, while anything holds the use back.
+It reads the same queue and audit log as `package_approval.py`, and takes the same
+`--state-dir`, `--queue-dir` and `--audit`. `--scope personal` doesn't ask.
+
+```bash
+python3 scripts/install.py web-discovery --scope project --dir /path/to/project \
+  --target codex --audience proj_web --use "Outcome discovery in the web team's project"
+```
+
+The audit log is the record and the queue is a copy. The log's chain catches an entry
+edited, removed or reordered in the middle of the log. It doesn't catch entries cut off its
+end, since package entries have no run record to anchor them, or entries appended to it,
+since the chain has no key. Either takes write access to the log, so keep it where only the
+people who answer can write it. Team and quality approvals rely on the same log.
+
+That check is the install path only. It doesn't stop someone who copies the files by
+hand, an install with no `--scope` (which still puts rules, MCP servers and agents in the
+project, as before), or another tool that writes the same folders, and it doesn't touch
+anything already installed. Revoking or changing a package holds the next install, not the
+copies already in a project.
+
+A release record names the commit its sources came from, and names none
+(`publisher.commit` is null) when the working tree has changes git hasn't committed, so a
+record never claims provenance it doesn't have.
 
 **Update.** Any material change is a new configuration that needs a fresh approval, even
 under the same version. That means a change to a skill, reference, linked file, dependency,
@@ -265,8 +297,9 @@ review.
 - **connected:** each MCP server's own configuration and credentials;
 - **authorized:** never this approval. The approval policy decides each action at run time.
 
-An approval is evidence a person decided, not a lock. The host or wrapper that shares or
-installs the package is what asks `status`, and a catalog listing, a shared folder or an
+An approval is evidence a person decided, and `install.py` enforces it at a shared scope,
+but it isn't a lock on the files. Any other host or wrapper that shares or installs the
+package should ask `status` the same way, and a catalog listing, a shared folder or an
 install preview never makes access organization-managed.
 
 ## Getting the hives
@@ -287,7 +320,9 @@ repos are archived. If your hives live somewhere else, pass that directory with
    skill, ruleset, MCP server, persona and plan the pack names exists in its hive and every
    harness is in `harnesses.json`. CI runs it on every pack.
 3. Update the packs table above.
-4. Install it: `python3 scripts/install.py <name> --scope project --dir /path/to/project`.
+4. Install it: `python3 scripts/install.py <name> --scope personal`, or, once a person has
+   approved it for a project's audience, `python3 scripts/install.py <name> --scope project
+   --dir /path/to/project --target … --use … --audience …`.
 
 `check_pack.py` is the one checker. `install.py` runs it before calling any hive's
 installer, so a pack it refuses changes nothing in the product. A pass means the pack's

@@ -2,7 +2,9 @@
 and project scope land only where they say, an unrelated project and the home directory stay
 untouched, a scope a harness can't honor is refused with no fallback, conflicts and escapes
 are refused before anything is written, the dry run shows the plan, and the record tells a
-snapshot that changed, or a development link, from what was installed.
+snapshot that changed, or a development link, from what was installed. A project-scope
+install writes only a package a person approved and recorded, and each thing that holds
+its use back refuses it.
 
 Every test installs with the real hive installers into temporary fixture roots, with HOME
 (and, for Windows, USERPROFILE) pointed at a fixture. Standard library only; the Windows
@@ -27,6 +29,7 @@ HIVE = Path(__file__).resolve().parent.parent
 HIVES = HIVE.parent
 sys.path.insert(0, str(HIVE / "scripts"))
 import install_plan as ip  # noqa: E402
+import package_approval as pa  # noqa: E402
 
 spec = importlib.util.spec_from_file_location("plugins_install_scope", HIVE / "scripts" / "install.py")
 pi = importlib.util.module_from_spec(spec)
@@ -34,13 +37,14 @@ spec.loader.exec_module(pi)
 
 SKILLS = HIVES / "skills-hive" / "skills"
 REAL_RUN = subprocess.run
+USE = "Review pull requests against the Charter in the web team's project"
 
 
 def files(root):
     return {p.relative_to(root).as_posix(): p.read_bytes() for p in sorted(Path(root).rglob("*")) if p.is_file()}
 
 
-class Scope(unittest.TestCase):
+class Fixture(unittest.TestCase):
     def setUp(self):
         self.tmp = Path(tempfile.mkdtemp()).resolve()
         self.addCleanup(shutil.rmtree, self.tmp, ignore_errors=True)
@@ -56,18 +60,26 @@ class Scope(unittest.TestCase):
         path.write_text(json.dumps(dict(base, **fields)))
         return path
 
-    def install(self, *extra, **fields):
+    def install(self, *extra, gate=False, **fields):
+        """Install the pack with install.py. A project-scope install names an approval; with
+        gate false, as in the tests of where things land, the approval check is passed over
+        (Gate tests it)."""
         self.pack(**fields)
         said = []
+        if "project" in extra and "--verify" not in extra and "--target" not in extra:
+            extra += ("--target", "codex", "--use", USE, "--audience", "proj_web")
+        holds = contextlib.nullcontext() if gate else mock.patch.object(pa, "install_holds", return_value=[])
 
-        def run(cmd, check):
+        def run(cmd, check=False, **kw):
+            if kw:  # not a hive installer: the approval check's own git and export calls
+                return REAL_RUN(cmd, check=check, **kw)
             done = REAL_RUN(cmd, check=False, capture_output=True, text=True)
             said.append(done.stdout + done.stderr)
             if check and done.returncode:
                 raise subprocess.CalledProcessError(done.returncode, cmd)
 
         with mock.patch.object(pi, "REPO_ROOT", self.tmp), mock.patch.object(pi.subprocess, "run", run), \
-                mock.patch.dict(os.environ, {"HOME": str(self.home)}), \
+                mock.patch.dict(os.environ, {"HOME": str(self.home)}), holds, \
                 contextlib.redirect_stdout(io.StringIO()) as out, contextlib.redirect_stderr(io.StringIO()) as err:
             try:
                 pi.main(["demo", "--dir", str(self.proj), "--hives-dir", str(HIVES), *extra])
@@ -82,6 +94,8 @@ class Scope(unittest.TestCase):
     def home_files(self):
         return {k: v for k, v in files(self.home).items() if not k.startswith("Library/")}
 
+
+class Scope(Fixture):
     # Personal versus project, and isolation.
 
     def test_project_scope_lands_in_the_project_only(self):
@@ -270,6 +284,141 @@ class Scope(unittest.TestCase):
         self.assertEqual(Path(p["entries"][0]["dest"]).parent, Path(target))
         self.assertEqual(self.home_files(), {})
 
+
+
+class Gate(Fixture):
+    """A shared-scope install asks package_approval.py what holds the use back, and writes
+    nothing while anything does. The queue, records and audit log are temporary."""
+
+    def setUp(self):
+        super().setUp()
+        self.state = self.tmp / "state" / "runs"
+        self.e = pa.engine_module().Engine(self.state, log=lambda *_: None, actor="usr_reviewer")
+        self.fields = {"skills": ["discover-outcomes"]}
+
+    def kw(self):
+        return {"hives": HIVES, "packs": self.tmp / "packs"}
+
+    def request(self, audience="proj_web"):
+        self.pack(**self.fields)
+        return pa.request(self.e, "demo", "codex", USE, "project", audience, "usr_owner",
+                          "PR with its Patricia verdict", **self.kw())
+
+    def approve(self, item, decision="approved", reason=None):
+        return self.e.answer_item(item["id"], decision, reason=reason)
+
+    def record(self):
+        return pa.record("demo", "codex", USE, "project", "proj_web", "usr_owner", self.e.items(None),
+                         **self.kw(), audit=self.e.audit_path)
+
+    def gated(self, *extra, **fields):
+        return self.install("--scope", "project", "--state-dir", str(self.state), *extra, gate=True,
+                            **(fields or self.fields))
+
+    def assertHeld(self, why, code_out):
+        code, out = code_out
+        self.assertEqual(code, 1, out)
+        self.assertIn("Held: demo isn't approved", out)
+        self.assertIn(why, out)
+        self.assertIn("Refused: nothing was installed", out)
+        self.assertEqual(files(self.proj), {}, "a held install wrote to the project")
+
+    def test_an_approved_recorded_package_installs(self):
+        self.approve(self.request())
+        self.record()
+        code, out = self.gated()
+        self.assertEqual(code, 0, out)
+        self.assertIn(f"Approved: demo for {USE!r} for project proj_web on codex.", out)
+        self.assertTrue((self.proj / ".claude/skills/discover-outcomes/SKILL.md").is_file())
+
+    def test_no_approval_is_held(self):
+        self.assertHeld("no person has approved demo", self.gated())
+
+    def test_an_open_approval_is_held(self):
+        self.request()
+        self.assertHeld("is waiting for a person", self.gated())
+
+    def test_a_denied_approval_is_held(self):
+        self.approve(self.request(), "denied", "not for this team")
+        self.assertHeld("was denied (not for this team)", self.gated())
+
+    def test_an_approval_without_a_release_record_is_held(self):
+        self.approve(self.request())
+        self.assertHeld("no release record is written yet", self.gated())
+
+    def test_a_stale_approval_is_held(self):
+        self.approve(self.request())
+        self.record()
+        self.assertHeld("something changed since, so it doesn't carry over",
+                        self.gated(skills=["discover-outcomes"], version="1.0.1"))
+
+    def test_a_revoked_release_is_held(self):
+        self.approve(self.request())
+        released = self.record()
+        pa.revoke(self.e, "demo", released["id"], "retired", "usr_reviewer", packs=self.tmp / "packs")
+        self.assertHeld("its release was revoked", self.gated())
+
+    def test_an_answer_the_audit_log_doesnt_back_is_held(self):
+        self.approve(self.request())
+        self.record()
+        lines = self.e.audit_path.read_text().splitlines(keepends=True)
+        self.e.audit_path.write_text("".join(l for l in lines if '"package.answered"' not in l))
+        self.assertHeld("no matching package.answered entry", self.gated())
+
+    def test_an_approval_edited_to_another_audience_is_held(self):
+        item = self.approve(self.request())
+        self.record()
+        path = self.e.item_path(item["id"])
+        edited = json.loads(path.read_text())
+        edited["source"]["audience"] = "proj_other"
+        path.write_text(json.dumps(edited))
+        self.assertHeld("was edited after it was written",
+                        self.install("--scope", "project", "--state-dir", str(self.state), "--target", "codex",
+                                     "--use", USE, "--audience", "proj_other", gate=True, **self.fields))
+
+    def test_a_deleted_denial_is_held(self):
+        self.approve(self.request())
+        self.record()
+        denied = self.approve(self.request(), "denied", "no longer for this team")
+        self.e.item_path(denied["id"]).unlink()
+        self.assertHeld("missing from the queue", self.gated())
+
+    def test_a_denial_edited_to_another_kind_is_held(self):
+        self.approve(self.request())
+        self.record()
+        denied = self.approve(self.request(), "denied", "no longer for this team")
+        path = self.e.item_path(denied["id"])
+        edited = json.loads(path.read_text())
+        edited["kind"] = "team"
+        path.write_text(json.dumps(edited))
+        self.assertHeld("was edited after it was written", self.gated())
+
+    def test_a_corrupted_queue_item_is_held(self):
+        self.approve(self.request())
+        self.record()
+        denied = self.approve(self.request(), "denied", "no longer for this team")
+        self.e.item_path(denied["id"]).write_text("{not json}")
+        self.assertHeld("can't be read", self.gated())
+
+    def test_another_audience_is_held(self):
+        self.approve(self.request(audience="proj_other"))
+        self.assertHeld("no person has approved demo", self.gated())
+
+    def test_a_shared_scope_without_the_approval_named_is_refused(self):
+        self.pack(**self.fields)
+        code, out = self.install("--scope", "project", "--target", "codex", gate=True, **self.fields)
+        self.assertEqual(code, 1, out)
+        self.assertIn("project scope installs only an approved package", out)
+        self.assertEqual(files(self.proj), {})
+
+    def test_a_held_dry_run_is_refused_too(self):
+        self.assertHeld("no person has approved demo", self.gated("--dry-run"))
+
+    def test_personal_scope_doesnt_ask(self):
+        with mock.patch.object(pa, "install_holds", side_effect=AssertionError("asked")):
+            code, out = self.install("--scope", "personal", gate=True, **self.fields)
+        self.assertEqual(code, 0, out)
+        self.assertTrue((self.home / ".claude/skills/discover-outcomes/SKILL.md").is_file())
 
 if __name__ == "__main__":
     unittest.main()

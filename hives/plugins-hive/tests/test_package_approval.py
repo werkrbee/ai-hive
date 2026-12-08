@@ -66,7 +66,8 @@ class Approval(unittest.TestCase):
         return {"hives": self.hives, "packs": self.packs}
 
     def held(self, scope="project", audience="proj_web", use=USE, target="codex"):
-        return pa.held("web-discovery", target, use, scope, audience, self.e.items(None), **self.kw())
+        return pa.held("web-discovery", target, use, scope, audience, self.e.items(None), **self.kw(),
+                       audit=self.e.audit_path)
 
     def request(self, scope="project", audience="proj_web", target="codex"):
         return pa.request(self.e, "web-discovery", target, USE, scope, audience, OWNER,
@@ -76,7 +77,8 @@ class Approval(unittest.TestCase):
         return self.e.answer_item(item["id"], decision, by=REVIEWER, reason=reason)
 
     def record(self, scope="project", audience="proj_web"):
-        return pa.record("web-discovery", "codex", USE, scope, audience, OWNER, self.e.items(None), **self.kw())
+        return pa.record("web-discovery", "codex", USE, scope, audience, OWNER, self.e.items(None), **self.kw(),
+                         audit=self.e.audit_path)
 
     def ship(self):
         """A personal skill, requested, approved by a person and recorded."""
@@ -195,6 +197,130 @@ class Approval(unittest.TestCase):
             self.record()
         self.assertFalse(pa.results_file("web-discovery", self.packs).exists())
 
+    # The audit log backs the answer.
+
+    def test_an_answer_the_audit_log_doesnt_back_holds_the_use(self):
+        self.pack()
+        self.approve(self.request())
+        lines = self.e.audit_path.read_text().splitlines(keepends=True)
+        self.e.audit_path.write_text("".join(l for l in lines if '"package.answered"' not in l))
+        held = self.held()
+        self.assertTrue(any("no matching package.answered entry" in h for h in held), held)
+        with self.assertRaisesRegex(ValueError, "no matching package.answered entry"):
+            self.record()
+
+    def test_an_answer_past_a_break_in_the_chain_holds_the_use(self):
+        self.pack()
+        self.approve(self.request())
+        lines = self.e.audit_path.read_text().splitlines(keepends=True)
+        first = json.loads(lines[0])
+        first["at"] = "2020-01-01T00:00:00Z"  # edited: its hash no longer matches
+        self.e.audit_path.write_text(json.dumps(first) + "\n" + "".join(lines[1:]))
+        self.assertTrue(any("no matching package.answered entry" in h for h in self.held()))
+
+    def test_a_queue_item_edited_to_approved_holds_the_use(self):
+        self.pack()
+        item = self.approve(self.request(), "denied", reason="not for this team")
+        path = self.e.item_path(item["id"])
+        forged = json.loads(path.read_text())
+        forged["answer"]["decision"] = "approved"
+        path.write_text(json.dumps(forged))
+        self.assertTrue(any("no matching package.answered entry" in h for h in self.held()))
+
+    def test_a_missing_audit_log_holds_the_use(self):
+        self.pack()
+        self.approve(self.request())
+        self.e.audit_path.unlink()
+        self.assertTrue(any("no readable audit log" in h for h in self.held()))
+
+    def edit_item(self, item, **source):
+        path = self.e.item_path(item["id"])
+        edited = json.loads(path.read_text())
+        edited["source"].update(source)
+        path.write_text(json.dumps(edited))
+
+    def test_an_approval_edited_to_another_audience_holds_the_use(self):
+        self.pack()
+        item = self.approve(self.request())
+        self.record()
+        self.edit_item(item, audience="proj_other")
+        held = self.held(audience="proj_other")
+        self.assertTrue(any("was edited after it was written" in h for h in held), held)
+        with self.assertRaisesRegex(ValueError, "was edited after it was written"):
+            self.record(audience="proj_other")
+
+    def test_an_approval_edited_to_another_use_holds_the_use(self):
+        self.pack()
+        item = self.approve(self.request())
+        self.edit_item(item, use="Anything at all")
+        self.assertTrue(any("was edited after it was written" in h for h in self.held(use="Anything at all")))
+
+    def test_an_approval_with_an_edited_creation_time_holds_the_use(self):
+        self.pack()
+        item = self.approve(self.request())
+        self.record()
+        path = self.e.item_path(item["id"])
+        edited = json.loads(path.read_text())
+        edited["createdAt"] = "2099-01-01T00:00:00Z"
+        path.write_text(json.dumps(edited))
+        self.assertTrue(any("was edited after it was written" in h for h in self.held()))
+
+    def test_a_deleted_denial_doesnt_bring_back_an_earlier_approval(self):
+        self.ship()
+        denied = self.approve(self.request(), "denied", reason="no longer for this team")
+        self.assertTrue(any("was denied" in h for h in self.held()))
+        self.e.item_path(denied["id"]).unlink()
+        held = self.held()
+        self.assertTrue(any(f"names queue item {denied['id']}" in h and "missing from the queue" in h
+                            for h in held), held)
+
+    def test_a_denial_edited_to_another_kind_doesnt_bring_back_an_earlier_approval(self):
+        self.ship()
+        denied = self.approve(self.request(), "denied", reason="no longer for this team")
+        path = self.e.item_path(denied["id"])
+        edited = json.loads(path.read_text())
+        edited["kind"] = "team"
+        path.write_text(json.dumps(edited))
+        held = self.held()
+        self.assertTrue(any(f"queue item {denied['id']} was edited" in h for h in held), held)
+
+    def test_a_corrupted_queue_item_stops_the_check(self):
+        self.ship()
+        denied = self.approve(self.request(), "denied", reason="no longer for this team")
+        self.e.item_path(denied["id"]).write_text("{not json}")
+        with self.assertRaisesRegex(ValueError, "can't be read"):
+            pa.queue_items(self.e.queue_dir)
+        self.e.item_path(denied["id"]).write_text("[]")
+        with self.assertRaisesRegex(ValueError, "isn't an item"):
+            pa.queue_items(self.e.queue_dir)
+
+    # The commit a release record names.
+
+    def test_a_working_tree_with_uncommitted_changes_names_no_commit(self):
+        repo = self.tmp / "repo"
+        repo.mkdir()
+        git = lambda *a: pa.export_pack.subprocess.run(["git", "-C", str(repo), *a], check=True,  # noqa: E731
+                                                       capture_output=True, text=True).stdout.strip()
+        git("init", "-q")
+        (repo / "a.txt").write_text("one\n")
+        git("add", "a.txt")
+        git("-c", "user.name=t", "-c", "user.email=t@example.invalid", "commit", "-qm", "one")
+        self.assertEqual(pa.source_commit(repo), git("rev-parse", "HEAD"))
+        (repo / "a.txt").write_text("two\n")
+        self.assertIsNone(pa.source_commit(repo), "a tracked change")
+        git("checkout", "-q", "a.txt")
+        (repo / "new.txt").write_text("untracked\n")
+        self.assertIsNone(pa.source_commit(repo), "an untracked file")
+        self.assertIsNone(pa.source_commit(self.tmp / "not-a-repo"))
+
+    def test_a_record_from_uncommitted_sources_names_no_commit(self):
+        with mock.patch.object(pa, "source_commit", return_value=None):
+            entry = self.ship()
+        self.assertIsNone(entry["package"]["publisher"]["commit"])
+        errs = []
+        ck.check_results(pa.results_file("web-discovery", self.packs), errs.append)
+        self.assertEqual(errs, [])
+
     # A denied audience.
 
     def test_a_person_can_deny_an_audience(self):
@@ -292,7 +418,7 @@ class Approval(unittest.TestCase):
     def test_the_seven_states_stay_apart_and_approval_grants_nothing(self):
         self.ship()
         rows = dict(pa.states("web-discovery", "codex", USE, "project", "proj_web", self.e.items(None),
-                              self.tmp / "project", **self.kw()))
+                              self.tmp / "project", **self.kw(), audit=self.e.audit_path))
         self.assertEqual(list(rows), list(pa.STATES))
         self.assertTrue(rows["discoverable"].startswith("yes"))
         self.assertEqual(rows["approved"], "yes, on these exact contents")
