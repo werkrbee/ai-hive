@@ -239,7 +239,8 @@ A `release` result can be a package release and its approval (plugins-hive's
 `version`, the `config` digest of the exact contents approved (each component's digest and
 category in an export for the `target`, the target's profile, the pinned schemas and the
 access), the `scope` (`personal`, `project` or `organization`), the `audience` as an opaque
-ID, the approved `use`, the accountable `owner` as an opaque ID, the `publisher` (its
+ID (the record is committed, so the mapping from that ID to real people stays with whoever
+assigns access), the approved `use`, the accountable `owner` as an opaque ID, the `publisher` (its
 `source` and `commit`, or `null`), the `components`, the dependency `closure`, the `access`
 it needs, what enforces the audience (`enforcement`) and the review queue `item` a person
 approved. An approved release is `passed`. A revocation is a later release record that

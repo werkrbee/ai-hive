@@ -321,6 +321,31 @@ class Approval(unittest.TestCase):
         ck.check_results(pa.results_file("web-discovery", self.packs), errs.append)
         self.assertEqual(errs, [])
 
+    # The audience is an opaque ID.
+
+    def test_an_audience_that_isnt_an_opaque_id_is_refused_before_anything_is_written(self):
+        self.pack()
+        for audience in ("web-team@example.com", "Web Team"):
+            with self.subTest(audience=audience):
+                with self.assertRaisesRegex(ValueError, "the audience must be an opaque ID"):
+                    self.request(audience=audience)
+                with self.assertRaisesRegex(ValueError, "the audience must be an opaque ID"):
+                    self.record(audience=audience)
+        self.assertEqual(list(self.e.queue_dir.glob("*.json")), [])
+        self.assertFalse(self.e.audit_path.exists())
+        self.assertFalse(pa.results_file("web-discovery", self.packs).exists())
+
+    def test_knowledge_hives_checks_refuse_an_audience_that_isnt_an_opaque_id(self):
+        released = self.ship()
+        path = pa.results_file("web-discovery", self.packs)
+        for audience in ("web-team@example.com", "Web Team"):
+            with self.subTest(audience=audience):
+                bad = dict(released, package=dict(released["package"], audience=audience))
+                path.write_text(json.dumps(bad) + "\n")
+                errs = []
+                ck.check_results(path, errs.append)
+                self.assertTrue(any("package.audience must be an opaque ID" in e for e in errs), errs)
+
     # A denied audience.
 
     def test_a_person_can_deny_an_audience(self):
