@@ -296,9 +296,21 @@ def states(name, target, use, scope, audience, items, root=None, hives=HIVES, ta
 
 # Asking, recording and revoking.
 
+def check_audience(audience):
+    """Refuse an audience that isn't an opaque ID, before anything is written. A release
+    record is committed to the repository, so a group name, team name or email address there
+    would stay in git history; the mapping from the ID to real people stays with whoever
+    assigns access."""
+    if not ck.check_audit.opaque(audience):
+        raise ValueError("the audience must be an opaque ID such as proj_web, never a name or an email: "
+                         "release records are committed to git, and the mapping from the ID to real people "
+                         "stays with whoever assigns access")
+
+
 def request(e, name, target, use, scope, audience, owner, review, hives=HIVES, targets=export_pack.TARGETS,
             packs=PACKS):
     """Put the package's use in the review queue for a person to approve. Returns the item."""
+    check_audience(audience)
     path = pack_path(name, packs)
     pack = json.loads(path.read_text())
     cfg, d = content(path, target, hives, targets)
@@ -349,6 +361,7 @@ def record(name, target, use, scope, audience, owner, items, at=None, hives=HIVE
            packs=PACKS, *, audit):
     """Write the release record once a person approved and nothing else holds the use back.
     Returns the entry."""
+    check_audience(audience)
     reasons = held(name, target, use, scope, audience, items, hives, targets, packs, need_record=False, audit=audit)
     if reasons:
         raise ValueError("held: " + "; ".join(reasons))

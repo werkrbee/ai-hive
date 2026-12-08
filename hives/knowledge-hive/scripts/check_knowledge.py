@@ -411,13 +411,14 @@ def check_package(p, outcome, supersedes, at, err):
     for key in ("config", "item"):
         if key in p and not (isinstance(p[key], str) and check_audit.DIGEST.fullmatch(p[key])):
             err(f"{at}: package.{key} must be sha256: followed by 64 lowercase hex digits")
-    for key in ("version", "target", "audience", "use", "enforcement"):
+    for key in ("version", "target", "use", "enforcement"):
         if key in p and (not isinstance(p[key], str) or not p[key].strip()):
             err(f"{at}: package.{key} must be a non-empty string")
     if "scope" in p and p["scope"] not in PACKAGE_SCOPES:
         err(f"{at}: package.scope must be one of {', '.join(PACKAGE_SCOPES)}")
-    if "owner" in p and not check_audit.opaque(p["owner"]):
-        err(f"{at}: package.owner must be an opaque ID, never a name or an email")
+    for key in ("owner", "audience"):
+        if key in p and not check_audit.opaque(p[key]):
+            err(f"{at}: package.{key} must be an opaque ID, never a name or an email")
     pub = p.get("publisher")
     if "publisher" in p and not (isinstance(pub, dict) and set(pub) == {"source", "commit"}
                                  and isinstance(pub["source"], str) and pub["source"]
