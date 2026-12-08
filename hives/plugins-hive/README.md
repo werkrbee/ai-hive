@@ -256,9 +256,10 @@ python3 scripts/install.py web-discovery --scope project --dir /path/to/project 
 ```
 
 The audit log is the record and the queue is a copy. The log's chain catches an entry
-that was edited, removed or reordered, but it has no key: someone who can write the log can
-still append a correctly chained entry, so keep it where only the people who answer can
-write it. Team and quality approvals rely on the same log.
+edited, removed or reordered in the middle of the log. It doesn't catch entries cut off its
+end, since package entries have no run record to anchor them, or entries appended to it,
+since the chain has no key. Either takes write access to the log, so keep it where only the
+people who answer can write it. Team and quality approvals rely on the same log.
 
 That check is the install path only. It doesn't stop someone who copies the files by
 hand, an install with no `--scope` (which still puts rules, MCP servers and agents in the

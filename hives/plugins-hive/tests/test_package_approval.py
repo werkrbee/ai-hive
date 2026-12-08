@@ -274,6 +274,16 @@ class Approval(unittest.TestCase):
         self.assertTrue(any(f"names queue item {denied['id']}" in h and "missing from the queue" in h
                             for h in held), held)
 
+    def test_a_denial_edited_to_another_kind_doesnt_bring_back_an_earlier_approval(self):
+        self.ship()
+        denied = self.approve(self.request(), "denied", reason="no longer for this team")
+        path = self.e.item_path(denied["id"])
+        edited = json.loads(path.read_text())
+        edited["kind"] = "team"
+        path.write_text(json.dumps(edited))
+        held = self.held()
+        self.assertTrue(any(f"queue item {denied['id']} was edited" in h for h in held), held)
+
     def test_a_corrupted_queue_item_stops_the_check(self):
         self.ship()
         denied = self.approve(self.request(), "denied", reason="no longer for this team")

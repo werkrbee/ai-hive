@@ -187,9 +187,8 @@ def queue_tampered(name, cfg, items, entries):
     ids = {i.get("id") for i in items}
     named = [] if entries is None else \
         [e["item"] for e in entries if e.get("kind") == "package.requested" and e.get("package") == cfg]
-    for i in items:
-        if i.get("kind") == "package" and (i["source"].get("package") == name or i.get("id") in named) \
-                and not intact(i):
+    for i in items:  # whatever its stored kind: an edited kind would otherwise hide it
+        if (i["source"].get("package") == name or i.get("id") in named) and not intact(i):
             out.append(f"queue item {i.get('id')} was edited after it was written: its contents no longer "
                        "give its ID")
     for item_id in dict.fromkeys(named):

@@ -383,6 +383,16 @@ class Gate(Fixture):
         self.e.item_path(denied["id"]).unlink()
         self.assertHeld("missing from the queue", self.gated())
 
+    def test_a_denial_edited_to_another_kind_is_held(self):
+        self.approve(self.request())
+        self.record()
+        denied = self.approve(self.request(), "denied", "no longer for this team")
+        path = self.e.item_path(denied["id"])
+        edited = json.loads(path.read_text())
+        edited["kind"] = "team"
+        path.write_text(json.dumps(edited))
+        self.assertHeld("was edited after it was written", self.gated())
+
     def test_a_corrupted_queue_item_is_held(self):
         self.approve(self.request())
         self.record()
