@@ -661,12 +661,16 @@ class KindScan:
 
     Its limits: functions are matched by name alone, so a call to an unrelated function of
     the same name is read as well, and one that gives too few arguments to be a call of it
-    is passed over. A kind set through entry.update(...), or a check_audit bound some way
-    other than an import or an assignment from a call naming it, isn't seen.
+    is passed over. What a call does at run time isn't followed: a writer held under another
+    name (finish = e.end), reached through getattr or functools.partial, or only passed as a
+    callback isn't seen, and neither is a kind set through entry.update(...) or a new dict
+    such as dict(entry, kind=...). Nor is a check_audit bound other than by an import or by
+    an assignment from a call that names it or takes what such a call returned.
     """
 
     def __init__(self, paths):
         self.trees = {p: ast.parse(p.read_text(encoding="utf-8")) for p in paths}
+        self.homes = {}  # each function -> its file
         self.scopes = {}  # each call -> the innermost function it's in, or None at module level
         self.calls = {}  # each called name -> [(path, call)]
         for path, tree in self.trees.items():
@@ -674,7 +678,10 @@ class KindScan:
         self.followed = {}  # (function, parameter) -> what its calls give
 
     def index(self, path, node, scope):
+        """Note each call's function and name, and each function's file, under node."""
         for child in ast.iter_child_nodes(node):
+            if isinstance(child, (ast.FunctionDef, ast.AsyncFunctionDef)):
+                self.homes[child] = path
             if isinstance(child, ast.Call):
                 self.scopes[child] = scope
                 f = child.func
@@ -706,10 +713,15 @@ class KindScan:
                 modules |= {a.asname or a.name for a in n.names if a.name.split(".")[-1] == "check_audit"}
             elif isinstance(n, ast.ImportFrom) and (n.module or "").split(".")[-1] == "check_audit":
                 imported |= {a.asname or a.name for a in n.names if a.name in MODULE_WRITES}
-            elif isinstance(n, ast.Assign) and isinstance(n.value, ast.Call) and any(
-                    isinstance(c, ast.Constant) and "check_audit" in str(c.value) for c in ast.walk(n.value)):
-                modules |= {t.id for t in n.targets if isinstance(t, ast.Name)}
-        return modules, imported
+        loads = [n for n in ast.walk(tree) if isinstance(n, ast.Assign) and isinstance(n.value, ast.Call)]
+        while True:  # a call naming check_audit, or taking what one returned, as importlib's two steps do
+            more = {t.id for n in loads for t in n.targets if isinstance(t, ast.Name) and (
+                any(isinstance(c, ast.Constant) and "check_audit" in str(c.value) for c in ast.walk(n.value))
+                or any(isinstance(a, ast.Name) and a.id in modules
+                       for a in n.value.args + [k.value for k in n.value.keywords]))}
+            if more <= modules:
+                return modules, imported
+            modules |= more
 
     def write(self, call, scope, modules, imported):
         """Where call's entry is, as (keyword, position), if call writes the audit log."""
@@ -802,9 +814,11 @@ class KindScan:
             return self.followed[key]  # worked out already, or a recursive call, which adds nothing
         self.followed[key] = set()
         names = [a.arg for a in func.args.args]
-        index = names.index(param) - (names[:1] == ["self"])
+        defaults = dict(zip(names[len(names) - len(func.args.defaults):], func.args.defaults))
         out = set()
         for path, call in self.calls.get(func.name, []):
+            bound = isinstance(call.func, ast.Attribute) and names[:1] in (["self"], ["cls"])
+            index = names.index(param) - bound
             given = [k.value for k in call.keywords if k.arg == param]
             if given or len(call.args) > index:
                 out |= read(path, (given or call.args)[0 if given else index], self.scopes[call])
@@ -812,6 +826,8 @@ class KindScan:
                   or any(isinstance(a, ast.Starred) for a in call.args)):
                 raise Unreadable(f"{path.name}:{call.lineno}: can't tell the {param} given to {func.name} "
                                  f"in {ast.unparse(call)}")
+            elif param in defaults and len(call.args) + bound >= len(names) - len(defaults):
+                out |= read(self.homes[func], defaults[param], None)  # the call leaves it at its default
         self.followed[key] = out
         return out
 
@@ -892,6 +908,16 @@ class AuditKinds(unittest.TestCase):
                 {("x.answered", "w"), ("y.answered", "w"), ("z.answered", "w")}),
             "a kind passed to the engine from another file": ("e.end(run, 'paused')", {("run.paused", "w")}),
             "an engine call by keyword": ("e.audit(run, kind='k.audit')", {("k.audit", "w")}),
+            "importlib's two steps": (
+                "spec = importlib.util.spec_from_file_location('check_audit', PATH)\n"
+                "audit = importlib.util.module_from_spec(spec)\naudit.append(p, {'kind': 'k.spec'})",
+                {("k.spec", "w")}),
+            "a kind left at its default": (
+                "class Notes:\n    def note(self, run, kind='k.default'):\n        self.audit(run, kind)\n"
+                "    def go(self, run):\n        self.note(run)", {("k.default", "w")}),
+            "a class method": (
+                "class Notes:\n    @classmethod\n    def note(cls, e, kind):\n"
+                "        e.append_audit({'kind': kind})\nNotes.note(e, 'k.cls')", {("k.cls", "w")}),
         }
         for name, (source, expected) in cases.items():
             with self.subTest(name):
