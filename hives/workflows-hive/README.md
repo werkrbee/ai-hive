@@ -315,7 +315,9 @@ is stopped by its budget, each answer, escalation, cancel, expiry, rollback, del
 and model turn, and each run's start and end. Each entry names the run's passport and the
 digest of the exact call, not the call's arguments, which stay in the run record. Entries
 are hash-chained, and the engine writes each one before the run record that follows it;
-the record keeps the seq and hash of its run's last entry under `audit`. If the log can't
+the record keeps the seq and hash of its run's last entry under `audit`. A package
+approval entry has no run, so the package anchor beside the log (`audit.packages.json`)
+keeps the seq and hash of the last one instead. If the log can't
 be written, the run doesn't go on.
 
 ```bash

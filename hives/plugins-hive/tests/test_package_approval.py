@@ -141,8 +141,8 @@ class Approval(unittest.TestCase):
 
     def test_a_failure_after_the_record_leaves_use_held_and_check_reports_it(self):
         released = self.ship()
-        full = self.run.EngineError("audit log audit.jsonl: [Errno 28] No space left on device")
-        with mock.patch.object(self.e, "append_audit", side_effect=full):
+        full = OSError(28, "No space left on device")
+        with mock.patch.object(self.run.check_audit, "append_package", side_effect=full):
             with self.assertRaisesRegex(ValueError, "is recorded and new use is held, but its audit entry"):
                 pa.revoke(self.e, "web-discovery", released["id"], "retired", REVIEWER, packs=self.packs)
         self.assertTrue(any("was revoked" in h for h in self.held()))
@@ -466,6 +466,111 @@ class Approval(unittest.TestCase):
         self.e.audit_path.write_text("".join(lines))
         held = self.held()
         self.assertTrue(any("the audit log fails its check" in h and "was edited" in h for h in held), held)
+
+    # A log cut short.
+
+    def log_lines(self):
+        return self.e.audit_path.read_text().splitlines(keepends=True)
+
+    def cut(self, lines):
+        """Cut the log back to lines, as someone with write access to it could."""
+        self.e.audit_path.write_text("".join(lines))
+
+    def assertCutShort(self, held):
+        self.assertTrue(any(h.startswith("the audit log fails its check (") and "the log was cut short" in h
+                            for h in held), held)
+
+    def test_each_package_entry_moves_the_package_anchor(self):
+        self.ship()
+        last = json.loads(self.log_lines()[-1])
+        anchor = json.loads(ck.check_audit.package_anchor(self.e.audit_path).read_text())
+        self.assertEqual(anchor, {"seq": last["seq"], "hash": last["hash"]})
+        self.assertEqual(last["kind"], "package.answered")
+
+    def ticking(self):
+        """Give the engine a clock a second further on at each reading, so two requests get
+        two queue items, as they would minutes apart."""
+        start, n = self.run.datetime(2026, 12, 1, tzinfo=self.run.timezone.utc), iter(range(10 ** 6))
+        self.e.clock = lambda: start + self.run.timedelta(seconds=next(n))
+
+    def test_a_log_cut_before_a_later_denial_doesnt_bring_back_an_earlier_approval(self):
+        self.ticking()
+        approved = self.ship()
+        before = self.log_lines()
+        denied = self.approve(self.request(), "denied", reason="no longer for this team")
+        self.assertNotEqual(denied["id"], approved["package"]["item"])
+        self.cut(before)
+        self.e.item_path(denied["id"]).unlink()
+        with mock.patch.object(ck.check_audit, "check_packages", return_value=[]):
+            self.assertEqual(self.held(), [])  # without the anchor, the earlier approval lets the use through
+        held = self.held()
+        self.assertCutShort(held)
+        errs, _ = pa.check(self.packs, self.e.audit_path)
+        self.assertTrue(any("the log was cut short" in e for e in errs), errs)
+
+    def test_a_log_cut_before_an_approval_holds_the_use(self):
+        self.pack()
+        item = self.request()
+        before = self.log_lines()
+        self.approve(item)
+        self.cut(before)
+        self.assertCutShort(self.held())
+
+    def test_a_log_cut_before_a_revocation_holds_the_use(self):
+        released = self.ship()
+        before = self.log_lines()
+        rev = pa.revoke(self.e, "web-discovery", released["id"], "retired", REVIEWER, packs=self.packs)
+        self.cut(before)
+        path = pa.results_file("web-discovery", self.packs)
+        path.write_text("".join(l for l in path.read_text().splitlines(keepends=True) if rev["id"] not in l))
+        self.assertCutShort(self.held())
+
+    def test_a_package_anchor_moved_back_holds_the_use(self):
+        self.pack()
+        item = self.request()
+        first = json.loads(self.log_lines()[-1])
+        self.approve(item)
+        ck.check_audit.package_anchor(self.e.audit_path).write_text(
+            json.dumps({"seq": first["seq"], "hash": first["hash"]}))
+        held = self.held()
+        self.assertTrue(any("the package anchor was moved back" in h for h in held), held)
+
+    def test_a_failure_between_the_anchor_and_a_revocation_holds_the_use(self):
+        released = self.ship()
+        full = OSError(28, "No space left on device")
+        with mock.patch.object(self.run.check_audit, "write_entry", side_effect=full):  # the engine's copy
+            with self.assertRaisesRegex(ValueError, "is recorded and new use is held, but its audit entry"):
+                pa.revoke(self.e, "web-discovery", released["id"], "retired", REVIEWER, packs=self.packs)
+        path = pa.results_file("web-discovery", self.packs)
+        path.write_text("".join(l for l in path.read_text().splitlines(keepends=True) if "-release-2" not in l))
+        self.assertCutShort(self.held())  # the revocation record is gone, and the anchor still shows it
+
+    def test_a_log_that_cant_be_read_stops_a_revocation_with_its_record_kept(self):
+        released = self.ship()
+        self.e.audit_path.write_bytes(self.e.audit_path.read_bytes() + b"\xff\n")
+        with self.assertRaisesRegex(ValueError, "is recorded and new use is held, but its audit entry"):
+            pa.revoke(self.e, "web-discovery", released["id"], "retired", REVIEWER, packs=self.packs)
+
+    def test_a_removed_package_anchor_holds_the_use(self):
+        self.ship()
+        ck.check_audit.package_anchor(self.e.audit_path).unlink()
+        held = self.held()
+        self.assertTrue(any("the package anchor was removed" in h for h in held), held)
+        errs, _ = pa.check(self.packs, self.e.audit_path)
+        self.assertTrue(any("the package anchor was removed" in e for e in errs), errs)
+
+    def test_nothing_about_packages_is_written_to_a_log_cut_short(self):
+        self.ship()
+        before = self.log_lines()
+        denied = self.approve(self.request(), "denied", reason="no longer for this team")
+        self.cut(before)
+        self.e.item_path(denied["id"]).unlink()
+        anchor = ck.check_audit.package_anchor(self.e.audit_path).read_text()
+        with self.assertRaisesRegex(self.run.EngineError, "the log was cut short; nothing about packages"):
+            self.request()  # a new entry would chain onto the cut and move the anchor past it
+        self.assertEqual(self.log_lines(), before)
+        self.assertEqual(ck.check_audit.package_anchor(self.e.audit_path).read_text(), anchor)
+        self.assertCutShort(self.held())
 
     def test_a_logged_revocation_holds_a_shared_install(self):
         released = self.ship()

@@ -72,7 +72,8 @@ denial, escalation, cancel, expiry, budget refusal, rollback and model turn, and
 passport the run is under, with each answer from the review queue and how it came. Each
 entry holds the hash of the one before it, so an entry that was edited, removed, inserted
 or moved breaks the chain. Each run record keeps the seq and hash of its run's last entry,
-which catches a log whose end was cut off. The log holds no call arguments, model output
+and a package anchor beside the log keeps those of the last package approval entry, which
+catches a log whose end was cut off. The log holds no call arguments, model output
 or message text, which stay in the run record, and names a person only by an opaque ID.
 The format is in [`DESIGN.md`](DESIGN.md#audit-log-auditjsonl).
 
@@ -81,8 +82,8 @@ python3 scripts/check_audit.py ~/.local/state/workflows-hive/audit.jsonl \
   --runs ~/.local/state/workflows-hive/runs
 ```
 
-`check_audit.py` reports the first place the chain breaks and, given the run records, a
-log that ends before a run's last entry. The Queen Bee's Charter forbids any agent to
+`check_audit.py` reports the first place the chain breaks, a log that ends before its
+last package entry and, given the run records, one that ends before a run's last entry. The Queen Bee's Charter forbids any agent to
 delete, edit, truncate or rewrite an audit log, and its approval policy prohibits
 `audit.edit` and `audit.delete`.
 
