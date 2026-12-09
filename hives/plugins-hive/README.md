@@ -289,8 +289,13 @@ like any queue answer. It writes a record that supersedes the release, then an a
 naming that record's digest. `status` holds new use from then on. Because the record comes
 first, a failure between the two writes leaves a revocation without its audit entry, never an
 audit entry without its record. `package_approval.py --audit PATH check` reports either
-mismatch. Revoking doesn't remove installed copies, stop work already under way, or
-disconnect MCP servers other packages use, and the record says so. Remove copies with each
+mismatch. A revocation counts if either the record or the audit entry shows it: `status`
+and `install.py` also hold new use when the log records a revocation of the configuration
+whose record is missing from `results.jsonl` or has been edited, so deleting the record
+doesn't bring the release back. They hold every use while the log fails knowledge-hive's
+`check_audit.py`, so removing or editing a revocation's entry in the middle of the log
+doesn't bring it back either. Revoking doesn't remove installed copies, stop work already
+under way, or disconnect MCP servers other packages use, and the record says so. Remove copies with each
 harness's own tools, and roll back runs with workflows-hive's rollback, under its own
 approvals. A version approved before stays approved, so returning to it needs no new
 review.

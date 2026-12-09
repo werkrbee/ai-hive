@@ -153,14 +153,16 @@ def asked(items, name, cfg, use, scope, audience):
 
 
 def chained(audit):
-    """The entries in the unbroken part of the audit log's hash chain: (entries, None), or
-    (None, why) when there is no readable log. An entry past the first break doesn't count."""
+    """The entries in the unbroken part of the audit log's hash chain, why there are none,
+    and the problems check_audit.py finds in the log: (entries, None, problems), or
+    (None, why, []) when there is no readable log. An entry past the first break doesn't
+    count, and a log with problems holds every use (see held)."""
     path = Path(audit)
     try:
         text = path.read_text(encoding="utf-8")
     except (OSError, UnicodeDecodeError):
-        return None, f"there's no readable audit log at {path}"
-    _, chain = ck.check_audit.check_text(text, path.name)
+        return None, f"there's no readable audit log at {path}", []
+    problems, chain = ck.check_audit.check_text(text, path.name)
     entries = []
     for line in text.splitlines():
         try:
@@ -169,7 +171,7 @@ def chained(audit):
             continue
         if isinstance(e, dict) and chain.get(e.get("seq")) == e.get("hash"):
             entries.append(e)
-    return entries, None
+    return entries, None, problems
 
 
 def intact(item):
@@ -195,6 +197,31 @@ def queue_tampered(name, cfg, items, entries):
         if item_id not in ids:
             out.append(f"the audit log names queue item {item_id} for this configuration, but it's missing "
                        "from the queue, so its answer can't be read")
+    return out
+
+
+def revocations_logged(name, cfg, entries, records, packs=PACKS):
+    """What the audit log says about revocations that the release records no longer show: a
+    package.revoked entry for this configuration whose record is missing from
+    packs/<pack>/results.jsonl or no longer has the digest the entry names, or whose record
+    is among records (this use, scope and audience) though a later record follows it. The log is the
+    record of who revoked; the file is a copy someone can edit."""
+    if entries is None:
+        return []
+    by_digest = {digest(r): r for r in release_records(name, packs) if "revoked" in r["package"]}
+    out = []
+    for e in entries:
+        if e.get("kind") != "package.revoked" or e.get("package") != cfg:
+            continue
+        r = by_digest.get(e.get("record"))
+        if r is None:
+            out.append(f"the audit log records that {e.get('by')} revoked this configuration (entry {e.get('seq')}), "
+                       f"but no revocation record in packs/{name}/results.jsonl has the digest it names, so the "
+                       "record was removed or edited")
+        elif r in records and r != records[-1]:
+            rev = r["package"]["revoked"]
+            out.append(f"its release was revoked on {rev['at']} by {rev['by']} ({rev['reason']}), and the audit "
+                       "log still records it, whatever later records say")
     return out
 
 
@@ -239,7 +266,11 @@ def held(name, target, use, scope, audience, items, hives=HIVES, targets=export_
         out.append(f"it isn't qualified for {target}: {why}")
     unsupported, _ = scope_support(path, scope, hives)
     out += [f"{scope} scope can't be honored: {u}" for u in unsupported]
-    entries, why = chained(audit)
+    entries, why, problems = chained(audit)
+    if problems:  # a revocation removed or edited mid-log would otherwise read as none
+        more = f", and {len(problems) - 1} more" if len(problems) > 1 else ""
+        out.append(f"the audit log fails its check ({problems[0]}{more}); new use is held until a person "
+                   "looks at it with knowledge-hive's check_audit.py")
     out += queue_tampered(name, cfg, items, entries)
     mine = asked(items, name, cfg, use, scope, audience)
     latest = mine[-1] if mine else None
@@ -263,6 +294,7 @@ def held(name, target, use, scope, audience, items, hives=HIVES, targets=export_
         if unbacked:
             out.append(unbacked)
     records = matching(release_records(name, packs), cfg, use, scope, audience)
+    out += revocations_logged(name, cfg, entries, records, packs)
     if records and "revoked" in records[-1]["package"]:
         rev = records[-1]["package"]["revoked"]
         out.append(f"its release was revoked on {rev['at']} by {rev['by']} ({rev['reason']})")
