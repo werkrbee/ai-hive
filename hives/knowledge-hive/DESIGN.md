@@ -406,19 +406,25 @@ a JSON file beside the log named after it (`audit.packages.json` for `audit.json
 The engine writes a run's entry before the record that follows it, so a record never
 points past the log. A package entry is the other way round: `append_package` in
 `scripts/check_audit.py` holds the log's lock, checks the log, writes the anchor for the
-entry it is about to write, then writes the entry. A failure between the two writes leaves
-an anchor past the log, which fails the check until a person looks, and never an entry no
-anchor covers. It refuses to write a package entry while the log fails its check, since a
+entry it is about to write and flushes it to disk, its folder included, then writes the
+entry. A failure between the two writes leaves an anchor past the log, which fails the
+check until a person looks, and never an entry no anchor covers. Windows can't flush a
+folder, so there a power loss in that moment can still lose the anchor's rename; the check
+then finds the anchor behind the entry and fails too, but cutting that entry off would
+pass. `append_package` refuses to write a package entry while the log fails its check, since a
 new entry would chain onto a cut and move the anchor past it. The check also fails for a
 log that holds package entries with no anchor beside it, which is what a removed anchor
 looks like, and for an anchor behind a package entry in the chain, which is what one moved
-back looks like. An anchor edited to an earlier package entry's `seq` and `hash`, copied
+back looks like, or what a writer that doesn't keep the anchor leaves, such as an engine
+from before it. An anchor edited to an earlier package entry's `seq` and `hash`, copied
 from the log, with the entries after it cut off, isn't caught: those values are in the log
 for anyone to copy.
 
 **One writer.** The workflows-hive engine writes the log, the review queue's answers
-included, through `append` in `scripts/check_audit.py`, which takes an exclusive lock,
-numbers and chains the entry, and flushes it to disk before returning. The writer refuses
+included, through `append` in `scripts/check_audit.py`, and package entries through
+`append_package` there, which also checks the log and moves the package anchor (see
+Anchors). Each takes an exclusive lock, numbers and chains the entry, and flushes it to
+disk before returning. The writer refuses
 an entry that doesn't fit the format, and a log whose last line is incomplete.
 
 **What it can't stop.** On one machine, an agent that can write the directory holding the

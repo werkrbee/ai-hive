@@ -273,8 +273,9 @@ behind a package entry, holds every use too, and nothing about packages is writt
 log until a person has looked at it. The anchor stops someone who cuts the log without
 touching the file beside it, and no more: cutting the log and copying an earlier package
 entry's seq and hash into the anchor isn't caught, since both are in the log, and neither
-are entries appended to it, since the chain has no key. Each takes write access to the
-folder holding the log, so keep it where only the people who answer can write it. Team and
+are entries appended to it, since the chain has no key. Cutting or appending takes write
+access to the log, and forging the anchor write access to the file beside it, so keep the
+folder holding both where only the people who answer can write it. Team and
 quality approvals rely on the same log, and have no anchor of their own yet.
 
 An audit log written before the anchor existed holds package entries with no anchor beside

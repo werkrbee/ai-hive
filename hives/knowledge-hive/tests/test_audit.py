@@ -10,6 +10,7 @@ import shutil
 import tempfile
 import unittest
 from pathlib import Path
+from unittest import mock
 
 HIVE = Path(__file__).resolve().parent.parent
 
@@ -183,7 +184,8 @@ class Tampering(Log):
         first = json.loads(self.lines()[len(before)])
         audit.package_anchor(self.log).write_text(json.dumps({"seq": first["seq"], "hash": first["hash"]}))
         self.assertEqual(audit.check(self.log), ["audit.packages.json: records entry 6, but entry 7 is a later "
-                                                 "package entry; the package anchor was moved back"])
+                                                 "package entry; the package anchor was moved back, or a writer that "
+                                                 "doesn't keep it wrote that entry"])
 
     def test_append_package_moves_the_anchor_to_the_entry(self):
         cfg, item = "sha256:" + "1" * 64, "sha256:" + "2" * 64
@@ -191,6 +193,20 @@ class Tampering(Log):
         self.assertEqual(json.loads(audit.package_anchor(self.log).read_text()),
                          {"seq": entry["seq"], "hash": entry["hash"]})
         self.assertEqual(self.errors(), [])
+
+    @unittest.skipIf(audit.os.name == "nt", "Windows can't flush a folder")
+    def test_append_package_flushes_the_anchors_folder_before_the_entry(self):
+        order, real_open, real_write = [], audit.os.open, audit.write_entry
+        def opened(path, flags, *a):
+            if Path(path) == self.tmp:
+                order.append("folder")
+            return real_open(path, flags, *a)
+        with mock.patch.object(audit.os, "open", side_effect=opened), \
+                mock.patch.object(audit, "write_entry", side_effect=lambda f, e: (order.append("entry"),
+                                                                                  real_write(f, e))):
+            audit.append_package(self.log, {"kind": "package.requested", "package": "sha256:" + "1" * 64,
+                                            "item": "sha256:" + "2" * 64})
+        self.assertEqual(order, ["folder", "entry"])
 
     def test_append_package_refuses_a_log_that_fails_its_check(self):
         cfg, item = "sha256:" + "1" * 64, "sha256:" + "2" * 64

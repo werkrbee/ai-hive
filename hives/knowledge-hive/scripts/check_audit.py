@@ -282,7 +282,7 @@ def check_packages(text, chain, log, name="audit.jsonl"):
         return [problem]
     if packaged and max(packaged) > anchor["seq"]:
         return [f"{path.name}: records entry {anchor['seq']}, but entry {max(packaged)} is a later package entry; "
-                "the package anchor was moved back"]
+                "the package anchor was moved back, or a writer that doesn't keep it wrote that entry"]
     return []
 
 
@@ -378,9 +378,11 @@ def append_package(path, fields):
     """Append a package entry to the log at path and move its package anchor to it, all
     under the log's lock, so no other writer comes between. Refused while the log fails its
     check, its package anchor included: a new entry would chain onto a cut and move the
-    anchor past it, hiding what was cut off. The anchor is written first, so a failure
-    between the two writes leaves an anchor past the log, which holds use until a person
-    looks, and never an entry no anchor covers. Returns the entry as written."""
+    anchor past it, hiding what was cut off. The anchor is written and flushed to disk,
+    its folder included, before the entry, so a failure between the two writes leaves an
+    anchor past the log, which holds use until a person looks, and never an entry no anchor
+    covers. Windows can't flush a folder, so there a power loss in that moment can still
+    lose the anchor's rename. Returns the entry as written."""
     path = Path(path)
     path.parent.mkdir(parents=True, exist_ok=True)
     with open(path, "a+b") as f, locked(f):
@@ -401,6 +403,12 @@ def append_package(path, fields):
         with open(tmp, "rb+") as t:
             os.fsync(t.fileno())
         os.replace(tmp, anchor)
+        if os.name != "nt":  # make the rename itself durable before the entry, so a power loss can't undo it
+            folder = os.open(anchor.parent, os.O_RDONLY)
+            try:
+                os.fsync(folder)
+            finally:
+                os.close(folder)
         write_entry(f, entry)
     return entry
 
