@@ -779,19 +779,14 @@ class Engine:
             raise EngineError(f"audit log {self.audit_path}: {e}") from None
 
     def append_package(self, entry):
-        """Append a package entry (plugins-hive's package_approval.py), then move the package
+        """Append a package entry (plugins-hive's package_approval.py) and move the package
         anchor beside the log to it, so a log cut short before it shows. Refused while the log
-        no longer reaches the anchor: a new entry would chain onto the cut and move the anchor
-        past it, hiding what was cut off."""
-        text = self.audit_path.read_text(encoding="utf-8") if self.audit_path.is_file() else ""
-        problems, chain = check_audit.check_text(text, self.audit_path.name)
-        problems = problems or check_audit.check_packages(text, chain, self.audit_path, self.audit_path.name)
-        if problems:
-            raise EngineError(f"audit log {self.audit_path}: {problems[0]}; nothing about packages is written "
-                              "until a person looks at it with check_audit.py")
-        written = self.append_audit(entry)  # the entry first, so the anchor never points past the log
-        self.write(check_audit.package_anchor(self.audit_path), {"seq": written["seq"], "hash": written["hash"]})
-        return written
+        fails its check, the anchor included: a new entry would chain onto a cut and move the
+        anchor past it, hiding what was cut off."""
+        try:  # check_audit.append_package holds the log's lock across the check and both writes
+            return check_audit.append_package(self.audit_path, entry)
+        except (check_audit.AuditError, OSError) as e:
+            raise EngineError(f"audit log {self.audit_path}: {e}") from None
 
     def end(self, run, status, **fields):
         """End the run with status (completed or failed), audited, and save it."""

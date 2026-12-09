@@ -403,11 +403,18 @@ a JSON file beside the log named after it (`audit.packages.json` for `audit.json
 {"seq": 57, "hash": "sha256:c41e…"}
 ```
 
-The engine writes an entry before the record or anchor that follows it, so neither points
-past the log. It refuses to write a package entry while the log no longer reaches the
-package anchor, since a new entry would chain onto the cut and move the anchor past it. A
-log that holds package entries with no package anchor beside it fails the check, since
-that is what a removed anchor looks like.
+The engine writes a run's entry before the record that follows it, so a record never
+points past the log. A package entry is the other way round: `append_package` in
+`scripts/check_audit.py` holds the log's lock, checks the log, writes the anchor for the
+entry it is about to write, then writes the entry. A failure between the two writes leaves
+an anchor past the log, which fails the check until a person looks, and never an entry no
+anchor covers. It refuses to write a package entry while the log fails its check, since a
+new entry would chain onto a cut and move the anchor past it. The check also fails for a
+log that holds package entries with no anchor beside it, which is what a removed anchor
+looks like, and for an anchor behind a package entry in the chain, which is what one moved
+back looks like. An anchor edited to an earlier package entry's `seq` and `hash`, copied
+from the log, with the entries after it cut off, isn't caught: those values are in the log
+for anyone to copy.
 
 **One writer.** The workflows-hive engine writes the log, the review queue's answers
 included, through `append` in `scripts/check_audit.py`, which takes an exclusive lock,

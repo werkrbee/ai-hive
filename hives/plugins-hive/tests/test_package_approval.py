@@ -141,8 +141,8 @@ class Approval(unittest.TestCase):
 
     def test_a_failure_after_the_record_leaves_use_held_and_check_reports_it(self):
         released = self.ship()
-        full = self.run.EngineError("audit log audit.jsonl: [Errno 28] No space left on device")
-        with mock.patch.object(self.e, "append_audit", side_effect=full):
+        full = OSError(28, "No space left on device")
+        with mock.patch.object(self.run.check_audit, "append_package", side_effect=full):
             with self.assertRaisesRegex(ValueError, "is recorded and new use is held, but its audit entry"):
                 pa.revoke(self.e, "web-discovery", released["id"], "retired", REVIEWER, packs=self.packs)
         self.assertTrue(any("was revoked" in h for h in self.held()))
@@ -487,12 +487,22 @@ class Approval(unittest.TestCase):
         self.assertEqual(anchor, {"seq": last["seq"], "hash": last["hash"]})
         self.assertEqual(last["kind"], "package.answered")
 
+    def ticking(self):
+        """Give the engine a clock a second further on at each reading, so two requests get
+        two queue items, as they would minutes apart."""
+        start, n = self.run.datetime(2026, 12, 1, tzinfo=self.run.timezone.utc), iter(range(10 ** 6))
+        self.e.clock = lambda: start + self.run.timedelta(seconds=next(n))
+
     def test_a_log_cut_before_a_later_denial_doesnt_bring_back_an_earlier_approval(self):
-        self.ship()
+        self.ticking()
+        approved = self.ship()
         before = self.log_lines()
         denied = self.approve(self.request(), "denied", reason="no longer for this team")
+        self.assertNotEqual(denied["id"], approved["package"]["item"])
         self.cut(before)
         self.e.item_path(denied["id"]).unlink()
+        with mock.patch.object(ck.check_audit, "check_packages", return_value=[]):
+            self.assertEqual(self.held(), [])  # without the anchor, the earlier approval lets the use through
         held = self.held()
         self.assertCutShort(held)
         errs, _ = pa.check(self.packs, self.e.audit_path)
@@ -514,6 +524,32 @@ class Approval(unittest.TestCase):
         path = pa.results_file("web-discovery", self.packs)
         path.write_text("".join(l for l in path.read_text().splitlines(keepends=True) if rev["id"] not in l))
         self.assertCutShort(self.held())
+
+    def test_a_package_anchor_moved_back_holds_the_use(self):
+        self.pack()
+        item = self.request()
+        first = json.loads(self.log_lines()[-1])
+        self.approve(item)
+        ck.check_audit.package_anchor(self.e.audit_path).write_text(
+            json.dumps({"seq": first["seq"], "hash": first["hash"]}))
+        held = self.held()
+        self.assertTrue(any("the package anchor was moved back" in h for h in held), held)
+
+    def test_a_failure_between_the_anchor_and_a_revocation_holds_the_use(self):
+        released = self.ship()
+        full = OSError(28, "No space left on device")
+        with mock.patch.object(self.run.check_audit, "write_entry", side_effect=full):  # the engine's copy
+            with self.assertRaisesRegex(ValueError, "is recorded and new use is held, but its audit entry"):
+                pa.revoke(self.e, "web-discovery", released["id"], "retired", REVIEWER, packs=self.packs)
+        path = pa.results_file("web-discovery", self.packs)
+        path.write_text("".join(l for l in path.read_text().splitlines(keepends=True) if "-release-2" not in l))
+        self.assertCutShort(self.held())  # the revocation record is gone, and the anchor still shows it
+
+    def test_a_log_that_cant_be_read_stops_a_revocation_with_its_record_kept(self):
+        released = self.ship()
+        self.e.audit_path.write_bytes(self.e.audit_path.read_bytes() + b"\xff\n")
+        with self.assertRaisesRegex(ValueError, "is recorded and new use is held, but its audit entry"):
+            pa.revoke(self.e, "web-discovery", released["id"], "retired", REVIEWER, packs=self.packs)
 
     def test_a_removed_package_anchor_holds_the_use(self):
         self.ship()

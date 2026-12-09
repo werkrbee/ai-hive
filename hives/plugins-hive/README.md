@@ -268,12 +268,19 @@ The audit log is the record and the queue is a copy. The log's chain catches an 
 edited, removed or reordered in the middle of the log. The package anchor beside it
 (`audit.packages.json` for `audit.jsonl`) keeps the seq and hash of the last package
 entry, so a log cut short before a later denial, answer or revocation holds every use, and
-`package_approval.py --audit PATH check` reports it. A removed anchor holds every use too,
-and nothing about packages is written to the log until a person has looked at it. None of
-this catches someone who rewrites the log and the anchor together, or appends entries,
-since the chain has no key. Either takes write access to the folder holding the log, so
-keep it where only the people who answer can write it. Team and quality approvals rely on
-the same log, and have no anchor of their own yet.
+`package_approval.py --audit PATH check` reports it. A removed anchor, or one moved back
+behind a package entry, holds every use too, and nothing about packages is written to the
+log until a person has looked at it. The anchor stops someone who cuts the log without
+touching the file beside it, and no more: cutting the log and copying an earlier package
+entry's seq and hash into the anchor isn't caught, since both are in the log, and neither
+are entries appended to it, since the chain has no key. Each takes write access to the
+folder holding the log, so keep it where only the people who answer can write it. Team and
+quality approvals rely on the same log, and have no anchor of their own yet.
+
+An audit log written before the anchor existed holds package entries with no anchor beside
+it, so after upgrading, every package's use is held and no package request, answer or
+revocation is written until a person checks the log and puts an anchor in place. So does a
+failure between writing the anchor and its entry. How to recover is [#483](https://github.com/werkrbee/ai-hive/issues/483).
 
 That check is the install path only. It doesn't stop someone who copies the files by
 hand, an install with no `--scope` (which still puts rules, MCP servers and agents in the

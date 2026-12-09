@@ -178,6 +178,52 @@ class Tampering(Log):
         audit.package_anchor(self.log).write_text(json.dumps({"seq": "7"}))
         self.assertEqual(audit.check(self.log), ["audit.packages.json: audit must be {seq, hash}"])
 
+    def test_a_package_anchor_moved_back_is_caught(self):
+        before = self.package()
+        first = json.loads(self.lines()[len(before)])
+        audit.package_anchor(self.log).write_text(json.dumps({"seq": first["seq"], "hash": first["hash"]}))
+        self.assertEqual(audit.check(self.log), ["audit.packages.json: records entry 6, but entry 7 is a later "
+                                                 "package entry; the package anchor was moved back"])
+
+    def test_append_package_moves_the_anchor_to_the_entry(self):
+        cfg, item = "sha256:" + "1" * 64, "sha256:" + "2" * 64
+        entry = audit.append_package(self.log, {"kind": "package.requested", "package": cfg, "item": item})
+        self.assertEqual(json.loads(audit.package_anchor(self.log).read_text()),
+                         {"seq": entry["seq"], "hash": entry["hash"]})
+        self.assertEqual(self.errors(), [])
+
+    def test_append_package_refuses_a_log_that_fails_its_check(self):
+        cfg, item = "sha256:" + "1" * 64, "sha256:" + "2" * 64
+        before = self.package()
+        whole = self.log.read_text()
+        self.rewrite(before + self.lines()[len(before):-1])  # cut the package answer off the end
+        cut = self.log.read_text()
+        with self.assertRaisesRegex(audit.AuditError, "the log was cut short; nothing about packages is written"):
+            audit.append_package(self.log, {"kind": "package.requested", "package": cfg, "item": item})
+        self.assertEqual(self.log.read_text(), cut)
+        self.log.write_text(whole)
+        audit.package_anchor(self.log).unlink()
+        with self.assertRaisesRegex(audit.AuditError, "the package anchor was removed"):
+            audit.append_package(self.log, {"kind": "package.requested", "package": cfg, "item": item})
+        self.assertEqual(self.log.read_text(), whole)
+        self.assertFalse(audit.package_anchor(self.log).exists())
+        self.log.write_bytes(self.log.read_bytes() + b"\xff\n")
+        with self.assertRaisesRegex(audit.AuditError, "isn't UTF-8"):
+            audit.append_package(self.log, {"kind": "package.requested", "package": cfg, "item": item})
+
+    def test_a_failure_between_the_anchor_and_the_entry_holds_rather_than_hides(self):
+        cfg, item = "sha256:" + "1" * 64, "sha256:" + "2" * 64
+        real = audit.write_entry
+        audit.write_entry = lambda f, e: (_ for _ in ()).throw(OSError(28, "No space left on device"))
+        try:
+            with self.assertRaises(OSError):
+                audit.append_package(self.log, {"kind": "package.revoked", "package": cfg, "record": item,
+                                                "by": "usr_7f3a", "via": "cli"})
+        finally:
+            audit.write_entry = real
+        self.assertEqual(audit.check(self.log),
+                         ["audit.jsonl: ends at entry 5, before its last package entry 6; the log was cut short"])
+
     def test_only_the_first_break_is_reported(self):
         lines = self.lines()
         lines[1] = lines[1].replace('"allowed"', '"denied"')

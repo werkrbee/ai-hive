@@ -264,18 +264,26 @@ def package_anchor(log):
 
 def check_packages(text, chain, log, name="audit.jsonl"):
     """Problems with the log's end, from its package anchor. A log that holds package
-    entries with no anchor beside it fails too: that is what a removed anchor looks like."""
+    entries with no anchor beside it fails too, as that is what a removed anchor looks like,
+    and so does an anchor behind a package entry in the chain, as one moved back looks."""
     path = package_anchor(log)
+    packaged = [e["seq"] for _, e in lines(text, name, lambda m: None)
+                if isinstance(e, dict) and e.get("kind") in PACKAGE_KINDS and chain.get(e.get("seq")) == e.get("hash")]
     try:
         anchor = json.loads(path.read_text(encoding="utf-8"))
     except FileNotFoundError:
-        if any(isinstance(e, dict) and e.get("kind") in PACKAGE_KINDS for _, e in lines(text, name, lambda m: None)):
+        if packaged:
             return [f"{path.name}: missing, though {name} holds package entries; the package anchor was removed"]
         return []
     except (OSError, UnicodeDecodeError, ValueError):
         return [f"{path.name}: not a readable package anchor"]
     problem = reached(anchor, chain, "its last package entry", "the package anchor", path.name, name)
-    return [problem] if problem else []
+    if problem:
+        return [problem]
+    if packaged and max(packaged) > anchor["seq"]:
+        return [f"{path.name}: records entry {anchor['seq']}, but entry {max(packaged)} is a later package entry; "
+                "the package anchor was moved back"]
+    return []
 
 
 def check(path, runs=None):
@@ -333,25 +341,67 @@ def last_entry(f):
         raise AuditError("its last line isn't an entry; check it with check_audit.py before writing more") from None
 
 
+def next_entry(f, fields):
+    """The entry with fields that comes next in the open, locked log, numbered, chained and
+    hashed, not yet written."""
+    last = last_entry(f)
+    entry = {"seq": last["seq"] + 1 if last else 1,
+             "at": datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
+             "prev": last["hash"] if last else GENESIS}
+    entry.update(fields)
+    entry["hash"] = entry_hash(entry)
+    problems = entry_problems(entry)
+    if problems:
+        raise AuditError(f"a {fields.get('kind')} entry {problems[0]}")
+    return entry
+
+
+def write_entry(f, entry):
+    f.seek(0, os.SEEK_END)
+    f.write(json.dumps(entry, ensure_ascii=False).encode("utf-8") + b"\n")
+    f.flush()
+    os.fsync(f.fileno())
+
+
 def append(path, fields):
     """Append an entry with fields (kind and the rest) to the log at path, numbered and
     chained after its last entry, and flushed to disk. Returns the entry as written."""
     path = Path(path)
     path.parent.mkdir(parents=True, exist_ok=True)
     with open(path, "a+b") as f, locked(f):
-        last = last_entry(f)
-        entry = {"seq": last["seq"] + 1 if last else 1,
-                 "at": datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
-                 "prev": last["hash"] if last else GENESIS}
-        entry.update(fields)
-        entry["hash"] = entry_hash(entry)
-        problems = entry_problems(entry)
+        entry = next_entry(f, fields)
+        write_entry(f, entry)
+    return entry
+
+
+def append_package(path, fields):
+    """Append a package entry to the log at path and move its package anchor to it, all
+    under the log's lock, so no other writer comes between. Refused while the log fails its
+    check, its package anchor included: a new entry would chain onto a cut and move the
+    anchor past it, hiding what was cut off. The anchor is written first, so a failure
+    between the two writes leaves an anchor past the log, which holds use until a person
+    looks, and never an entry no anchor covers. Returns the entry as written."""
+    path = Path(path)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    with open(path, "a+b") as f, locked(f):
+        f.seek(0)
+        try:
+            text = f.read().decode("utf-8")
+        except UnicodeDecodeError:
+            raise AuditError("it isn't UTF-8 text; check it with check_audit.py before writing more") from None
+        problems, chain = check_text(text, path.name)
+        problems = problems or check_packages(text, chain, path, path.name)
         if problems:
-            raise AuditError(f"a {fields.get('kind')} entry {problems[0]}")
-        f.seek(0, os.SEEK_END)
-        f.write(json.dumps(entry, ensure_ascii=False).encode("utf-8") + b"\n")
-        f.flush()
-        os.fsync(f.fileno())
+            raise AuditError(f"{problems[0]}; nothing about packages is written until a person looks at it "
+                             "with check_audit.py")
+        entry = next_entry(f, fields)
+        anchor = package_anchor(path)
+        tmp = anchor.with_name(anchor.name + ".tmp")
+        tmp.write_text(json.dumps({"seq": entry["seq"], "hash": entry["hash"]}))
+        with open(tmp, "rb+") as t:
+            os.fsync(t.fileno())
+        os.replace(tmp, anchor)
+        write_entry(f, entry)
     return entry
 
 
