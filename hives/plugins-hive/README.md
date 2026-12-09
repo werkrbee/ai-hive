@@ -327,7 +327,7 @@ First stop everything that writes the log: runs, the MCP and A2A servers, and sc
 jobs. Do it as soon as a package write fails, before any repair or archive. Other entries
 don't check the package anchor, so each one written after a failed package write changes
 what the check reports, and one written while the log is being moved can land in the
-wrong file. Then find the problem, which the check names with its line:
+wrong file. Then run the check to find the problem:
 
 ```bash
 python3 ../knowledge-hive/scripts/check_audit.py ~/.local/state/workflows-hive/audit.jsonl
@@ -350,7 +350,10 @@ check says:
   chain is otherwise whole, and the queue agrees: after a failed request there's no queue
   item for it, after a failed answer the item is still open, and after a failed revocation
   its record is in `results.jsonl` with no audit entry. An item that shows an answer the
-  log doesn't hold means the end of the log was cut, which is the last case.
+  log doesn't hold, or an item for a package whose `package.requested` entry isn't in the
+  log at all, means the end of the log was cut, which is the last case. Look for the
+  second by comparing the queue's package items with the log yourself, since `status`
+  doesn't flag it once another entry follows.
 - **There's no package anchor** though the log holds package entries, after upgrading from
   before the anchor existed. Once you're sure nobody has cut the log, point the anchor at
   its last package entry.
@@ -389,9 +392,13 @@ archive's own damage too, so read the revocations out of that report.
 Run records are anchored to the log as well. After an archive, a run that ended before it
 fails `check_audit.py --runs` against the new log from then on, and the archive can't
 vouch for it, since the check skips run records in a log that fails. A run still open
-picks up a new anchor with its next entry. So after an archive, check without `--runs`, or
-move the run records of runs that ended before the archive into its folder, and treat a
-`--runs` failure for any run that ended later as new damage.
+picks up a new anchor with its next entry. So after an archive, check without `--runs`,
+and treat a `--runs` failure for any run that ended later as new damage. Moving the run
+records of runs that ended before the archive into its folder also quiets `--runs`, but
+those runs are then gone from the engine: `rollback` and the other per-run commands report
+`run not found`, so they can't be rolled back after a revocation, as "Disable or retire"
+says to do. Check without `--runs` first, and move them only if you won't need those
+commands again.
 
 **What stays separate.** `status` lists seven states apart:
 - **discoverable:** the pack exists here;
