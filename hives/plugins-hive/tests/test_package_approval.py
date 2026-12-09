@@ -8,6 +8,8 @@ temporary copy of the hives whose contents the tests change, and no network. Sta
 library only. Run from the repo root:
   python3 -B -m unittest discover -s hives/plugins-hive/tests
 """
+import ast
+import functools
 import importlib.util
 import json
 import shutil
@@ -629,6 +631,313 @@ class Approval(unittest.TestCase):
         self.assertIn("never by this approval", rows["authorized"])
         self.assertIn("not decided here", rows["enabled"])
         self.assertIn("not decided here", rows["connected"])
+
+
+ENGINE_WRITES = {"append_audit": ("entry", 0), "append_package": ("entry", 0)}  # the engine's
+MODULE_WRITES = {"append": ("fields", 1), "append_package": ("fields", 1)}  # check_audit's own
+AUDIT_WRITERS = {  # each script that writes the audit log, and kinds the scan must find there
+    "workflows-hive/scripts/run.py": {"package.requested", "package.answered", "package.revoked",
+                                      "run.completed", "run.failed", "team.answered", "drift.answered"},
+    "agents-hive/scripts/rollback.py": {"rollback"},
+    "agents-hive/scripts/trust_eval.py": {"eval.ran"},
+    "agents-hive/servers/a2a/hive_a2a/orchestrate.py": {"run.failed"},
+}
+
+
+class Unreadable(Exception):
+    """An audit write whose kind can't be worked out from the source."""
+
+
+class KindScan:
+    """The audit entry kinds a set of Python files write, read from their source.
+
+    A write is a call to the engine's append_audit or append_package, or to a name bound to
+    either, or to check_audit's append or append_package under any name check_audit or they
+    are bound to. Its entry is a dict, given by position or keyword, or a name bound to one.
+    Its kind is a string, a conditional or f-string made of them, a name checked against
+    tuples of strings, or a parameter. A parameter is read from every call of its function
+    in any of the files, the way Engine.audit's kind and Engine.end's status are. Anything
+    else raises Unreadable rather than drop out of the scan.
+
+    Its limits: functions are matched by name alone, so a call to an unrelated function of
+    the same name is read as well, and one that gives too few arguments to be a call of it
+    is passed over. What a call does at run time isn't followed: a writer held under another
+    name (finish = e.end), reached through getattr or functools.partial, or only passed as a
+    callback isn't seen, and neither is a kind set through entry.update(...) or a new dict
+    such as dict(entry, kind=...). Nor is a check_audit bound other than by an import or by
+    an assignment from a call that names it or takes what such a call returned.
+    """
+
+    def __init__(self, paths):
+        self.trees = {p: ast.parse(p.read_text(encoding="utf-8")) for p in paths}
+        self.homes = {}  # each function -> its file
+        self.scopes = {}  # each call -> the innermost function it's in, or None at module level
+        self.calls = {}  # each called name -> [(path, call)]
+        for path, tree in self.trees.items():
+            self.index(path, tree, None)
+        self.followed = {}  # (function, parameter) -> what its calls give
+
+    def index(self, path, node, scope):
+        """Note each call's function and name, and each function's file, under node."""
+        for child in ast.iter_child_nodes(node):
+            if isinstance(child, (ast.FunctionDef, ast.AsyncFunctionDef)):
+                self.homes[child] = path
+            if isinstance(child, ast.Call):
+                self.scopes[child] = scope
+                f = child.func
+                name = f.attr if isinstance(f, ast.Attribute) else getattr(f, "id", None)
+                self.calls.setdefault(name, []).append((path, child))
+            inner = child if isinstance(child, (ast.FunctionDef, ast.AsyncFunctionDef)) else scope
+            self.index(path, child, inner)
+
+    def kinds(self):
+        """Each (kind, path) written, where path is the file whose source gives the kind."""
+        found = set()
+        for path, tree in self.trees.items():
+            modules, imported = self.check_audit_names(tree)
+            for call in (c for c in ast.walk(tree) if isinstance(c, ast.Call)):
+                scope = self.scopes[call]
+                if scope is not None and scope.name in ENGINE_WRITES:
+                    continue  # the engine's own writers pass their caller's entry on
+                where = self.write(call, scope or tree, modules, imported)
+                if where:
+                    found |= self.entry_kind(path, self.argument(path, call, *where), scope)
+        return found
+
+    @staticmethod
+    def check_audit_names(tree):
+        """The names check_audit is bound to in tree, and those its writers are imported as."""
+        modules, imported = {"check_audit"}, set()
+        for n in ast.walk(tree):
+            if isinstance(n, ast.Import):
+                modules |= {a.asname or a.name for a in n.names if a.name.split(".")[-1] == "check_audit"}
+            elif isinstance(n, ast.ImportFrom) and (n.module or "").split(".")[-1] == "check_audit":
+                imported |= {a.asname or a.name for a in n.names if a.name in MODULE_WRITES}
+        loads = [n for n in ast.walk(tree) if isinstance(n, ast.Assign) and isinstance(n.value, ast.Call)]
+        while True:  # a call naming check_audit, or taking what one returned, as importlib's two steps do
+            more = {t.id for n in loads for t in n.targets if isinstance(t, ast.Name) and (
+                any(isinstance(c, ast.Constant) and "check_audit" in str(c.value) for c in ast.walk(n.value))
+                or any(isinstance(a, ast.Name) and a.id in modules
+                       for a in n.value.args + [k.value for k in n.value.keywords]))}
+            if more <= modules:
+                return modules, imported
+            modules |= more
+
+    def write(self, call, scope, modules, imported):
+        """Where call's entry is, as (keyword, position), if call writes the audit log."""
+        f = call.func
+        if isinstance(f, ast.Attribute):
+            on = f.value
+            if f.attr in MODULE_WRITES and (isinstance(on, ast.Name) and on.id in modules
+                                            or isinstance(on, ast.Attribute) and on.attr == "check_audit"):
+                return MODULE_WRITES[f.attr]
+            return ENGINE_WRITES.get(f.attr)
+        if isinstance(f, ast.Name) and f.id in imported:
+            return MODULE_WRITES["append"]
+        if isinstance(f, ast.Name) and f.id in self.aliases(scope):
+            return ENGINE_WRITES["append_audit"]
+        return None
+
+    @functools.lru_cache(maxsize=None)
+    def aliases(self, scope):
+        """The names scope binds to one of the engine's writers."""
+        return {t.id for a in ast.walk(scope) if isinstance(a, ast.Assign) for t in a.targets
+                if isinstance(t, ast.Name)
+                and any(isinstance(n, ast.Attribute) and n.attr in ENGINE_WRITES for n in ast.walk(a.value))}
+
+    def argument(self, path, call, keyword, position):
+        """The argument call gives at keyword or position."""
+        given = [k.value for k in call.keywords if k.arg == keyword]
+        if given:
+            return given[0]
+        starred = any(isinstance(a, ast.Starred) for a in call.args[:position + 1])
+        if len(call.args) > position and not starred:
+            return call.args[position]
+        raise Unreadable(f"{path.name}:{call.lineno}: can't find the audit entry in {ast.unparse(call)}")
+
+    def entry_kind(self, path, node, scope):
+        """The (kind, path) pairs the entry node can have."""
+        if isinstance(node, ast.Name):
+            params = [a.arg for a in scope.args.args] if scope else []
+            if node.id in params:  # an entry passed in: read it from every call
+                return self.from_calls(scope, node.id, self.entry_kind)
+            body = scope or self.trees[path]
+            dicts = [a.value for a in ast.walk(body)
+                     if isinstance(a, ast.Assign) and isinstance(a.value, ast.Dict)
+                     and any(isinstance(t, ast.Name) and t.id == node.id for t in a.targets)]
+            later = [a.value for a in ast.walk(body) if isinstance(a, ast.Assign) for t in a.targets
+                     if isinstance(t, ast.Subscript) and isinstance(t.value, ast.Name)
+                     and t.value.id == node.id
+                     and isinstance(t.slice, ast.Constant) and t.slice.value == "kind"]
+            if dicts:
+                return set().union(*(self.entry_kind(path, d, scope) for d in dicts),
+                                   *(self.values(path, v, scope) for v in later))
+        if isinstance(node, ast.Dict) and None not in node.keys:
+            kinds = [v for k, v in zip(node.keys, node.values)
+                     if isinstance(k, ast.Constant) and k.value == "kind"]
+            if kinds:
+                return self.values(path, kinds[0], scope)
+        raise Unreadable(f"{path.name}:{node.lineno}: can't read the kind of the audit entry "
+                         f"{ast.unparse(node)}")
+
+    def values(self, path, node, scope):
+        """The (string, path) pairs node can be inside scope."""
+        if isinstance(node, ast.Constant) and isinstance(node.value, str):
+            return {(node.value, path)}
+        if isinstance(node, ast.IfExp):
+            return self.values(path, node.body, scope) | self.values(path, node.orelse, scope)
+        if isinstance(node, ast.JoinedStr):  # the path is the one that gave the last placeholder
+            out = {("", path)}
+            for part in node.values:
+                each = ({(part.value, None)} if isinstance(part, ast.Constant)
+                        else self.values(path, part.value, scope))
+                out = {(a + b, q or p) for a, p in out for b, q in each}
+            return out
+        if isinstance(node, ast.Name):
+            params = [a.arg for a in scope.args.args] if scope else []
+            if node.id in params:
+                return self.from_calls(scope, node.id, self.values)
+            tuples = [c.comparators[0] for c in ast.walk(scope or self.trees[path])
+                      if isinstance(c, ast.Compare) and isinstance(c.left, ast.Name) and c.left.id == node.id
+                      and isinstance(c.ops[0], (ast.In, ast.NotIn))
+                      and isinstance(c.comparators[0], (ast.Tuple, ast.List, ast.Set))]
+            if tuples:  # every tuple it's checked against, whichever way
+                return set().union(*(self.values(path, e, scope) for t in tuples for e in t.elts))
+        raise Unreadable(f"{path.name}:{node.lineno}: can't tell which audit kind this is: "
+                         f"{ast.unparse(node)}")
+
+    def from_calls(self, func, param, read):
+        """What read gives for the argument to func's param at every call of func by name. A
+        function never called passes nothing on."""
+        key = (id(func), param)
+        if key in self.followed:
+            return self.followed[key]  # worked out already, or a recursive call, which adds nothing
+        self.followed[key] = set()
+        names = [a.arg for a in func.args.args]
+        defaults = dict(zip(names[len(names) - len(func.args.defaults):], func.args.defaults))
+        out = set()
+        for path, call in self.calls.get(func.name, []):
+            bound = isinstance(call.func, ast.Attribute) and names[:1] in (["self"], ["cls"])
+            index = names.index(param) - bound
+            given = [k.value for k in call.keywords if k.arg == param]
+            if given or len(call.args) > index:
+                out |= read(path, (given or call.args)[0 if given else index], self.scopes[call])
+            elif (any(k.arg is None for k in call.keywords)
+                  or any(isinstance(a, ast.Starred) for a in call.args)):
+                raise Unreadable(f"{path.name}:{call.lineno}: can't tell the {param} given to {func.name} "
+                                 f"in {ast.unparse(call)}")
+            elif param in defaults and len(call.args) + bound >= len(names) - len(defaults):
+                out |= read(self.homes[func], defaults[param], None)  # the call leaves it at its default
+        self.followed[key] = out
+        return out
+
+
+def scripts(hives):
+    """Every Python file under hives that isn't a test."""
+    return sorted(p for p in hives.rglob("*.py")
+                  if not {"tests", "__pycache__", "node_modules"} & set(p.relative_to(hives).parts))
+
+
+class AuditKinds(unittest.TestCase):
+    """Every kind an audit entry is written with is one check_audit knows. A kind it doesn't
+    know fails the check, and a log that fails holds every shared install, so a writer that
+    starts using a new kind before check_audit.KINDS has it would hold every install from a
+    healthy log. The kinds are read from the source of every script in the hives, so a new
+    one fails here before it is ever written, and so does a kind the scan can't work out. It
+    doesn't ask that every kind in KINDS is still written: one that no longer is stays there,
+    so logs written before still pass."""
+
+    def scan(self, paths):
+        try:
+            return KindScan(paths).kinds()
+        except Unreadable as e:
+            self.fail(str(e))
+
+    def test_every_kind_written_is_known_to_check_audit(self):
+        by_file = {}
+        for kind, path in self.scan(scripts(HIVES)):
+            by_file.setdefault(path.relative_to(HIVES).as_posix(), set()).add(kind)
+        self.assertEqual(set(), set(by_file) - set(AUDIT_WRITERS),
+                         "these scripts write the audit log; add them to AUDIT_WRITERS")
+        for rel, expected in AUDIT_WRITERS.items():
+            with self.subTest(writer=rel):
+                self.assertLessEqual(expected, by_file.get(rel, set()),
+                                     "the scan missed writes it should find")
+                self.assertEqual(set(), by_file[rel] - set(ck.check_audit.KINDS),
+                                 f"{rel} writes kinds check_audit.KINDS doesn't know")
+
+    def written(self, **files):
+        """The kinds the scan finds in files given as name=source."""
+        d = Path(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, d, ignore_errors=True)
+        for name, text in files.items():
+            (d / f"{name}.py").write_text(text, encoding="utf-8")
+        return {(k, p.stem) for k, p in KindScan(sorted(d.glob("*.py"))).kinds()}
+
+    ENGINE = (
+        "class Engine:\n"
+        "    def end(self, run, status, **fields):\n"
+        "        self.audit(run, f'run.{status}')\n"
+        "    def audit(self, run, kind, **fields):\n"
+        "        entry = {'kind': kind}\n"
+        "        self.append_audit(entry)\n"
+        "    def append_audit(self, entry):\n"
+        "        return check_audit.append(self.path, entry)\n")
+
+    def test_it_finds_writes_wherever_and_however_they_are_made(self):
+        cases = {
+            "a literal": ("e.append_audit({'kind': 'k.new'})", {("k.new", "w")}),
+            "an entry by keyword": ("e.append_audit(entry={'kind': 'k.kw'})", {("k.kw", "w")}),
+            "check_audit's fields by keyword": ("check_audit.append(p, fields={'kind': 'k.f'})",
+                                                {("k.f", "w")}),
+            "a write at module level": ("check_audit.append(p, {'kind': 'k.mod'})", {("k.mod", "w")}),
+            "an async function": ("async def go(e):\n    e.append_package({'kind': 'k.async'})",
+                                  {("k.async", "w")}),
+            "an aliased import": ("import check_audit as ca\nca.append(p, {'kind': 'k.as'})",
+                                  {("k.as", "w")}),
+            "a from-import": ("from check_audit import append\nappend(p, {'kind': 'k.from'})",
+                              {("k.from", "w")}),
+            "a loaded module": ("audit_log = load('check_audit.py')\naudit_log.append(p, {'kind': 'k.load'})",
+                                {("k.load", "w")}),
+            "a kind set later": ("def go(e):\n    entry = {'kind': 'k.a'}\n    entry['kind'] = 'k.b'\n"
+                                 "    e.append_audit(entry)", {("k.a", "w"), ("k.b", "w")}),
+            "every tuple it's checked against": (
+                "def go(e, item):\n    kind = item['kind']\n    if kind in ('x',):\n        pass\n"
+                "    if kind not in ('y', 'z'):\n        raise ValueError\n"
+                "    e.append_audit({'kind': f'{kind}.answered'})",
+                {("x.answered", "w"), ("y.answered", "w"), ("z.answered", "w")}),
+            "a kind passed to the engine from another file": ("e.end(run, 'paused')", {("run.paused", "w")}),
+            "an engine call by keyword": ("e.audit(run, kind='k.audit')", {("k.audit", "w")}),
+            "importlib's two steps": (
+                "spec = importlib.util.spec_from_file_location('check_audit', PATH)\n"
+                "audit = importlib.util.module_from_spec(spec)\naudit.append(p, {'kind': 'k.spec'})",
+                {("k.spec", "w")}),
+            "a kind left at its default": (
+                "class Notes:\n    def note(self, run, kind='k.default'):\n        self.audit(run, kind)\n"
+                "    def go(self, run):\n        self.note(run)", {("k.default", "w")}),
+            "a class method": (
+                "class Notes:\n    @classmethod\n    def note(cls, e, kind):\n"
+                "        e.append_audit({'kind': kind})\nNotes.note(e, 'k.cls')", {("k.cls", "w")}),
+        }
+        for name, (source, expected) in cases.items():
+            with self.subTest(name):
+                self.assertLessEqual(expected, self.written(engine=self.ENGINE, w=source))
+
+    def test_it_refuses_what_it_cant_read(self):
+        cases = {
+            "a name from elsewhere": "e.append_audit({'kind': KIND_FROM_SOMEWHERE})",
+            "a kind through **": "e.end(run, **{'status': 'paused'})",
+            "a dict spread into the entry": "e.append_audit({'kind': 'k', **more})",
+            "an entry built by a call": "e.append_audit(dict(kind='k'))",
+            "no entry at all": "check_audit.append(p)",
+        }
+        for name, source in cases.items():
+            with self.subTest(name), self.assertRaises(Unreadable):
+                self.written(engine=self.ENGINE, w=source)
+
+    def test_a_kind_check_audit_doesnt_know_shows(self):
+        self.assertNotIn("run.paused", ck.check_audit.KINDS)
+        self.assertIn(("run.paused", "w"), self.written(engine=self.ENGINE, w="e.end(run, 'paused')"))
 
 
 if __name__ == "__main__":
