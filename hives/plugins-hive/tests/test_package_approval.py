@@ -457,6 +457,16 @@ class Approval(unittest.TestCase):
         held = self.held()
         self.assertTrue(any(h.startswith("the audit log fails its check (") for h in held), held)
 
+    def test_the_held_message_points_to_the_recovery_section(self):
+        lines = self.revoked_mid_log()
+        self.e.audit_path.write_text("".join(l for l in lines if '"package.revoked"' not in l))
+        held = [h for h in self.held() if h.startswith("the audit log fails its check (")]
+        self.assertEqual(len(held), 1, held)
+        self.assertIn(f'plugins-hive\'s README says under "{pa.RECOVERY}"', held[0])
+        self.assertIn(f"**{pa.RECOVERY}.**", (HIVE / "README.md").read_text())
+        with self.assertRaisesRegex(self.run.EngineError, pa.RECOVERY):
+            self.request()
+
     def test_a_revocation_entry_edited_mid_log_holds_the_use(self):
         lines = self.revoked_mid_log()
         n = next(i for i, l in enumerate(lines) if '"package.revoked"' in l)
