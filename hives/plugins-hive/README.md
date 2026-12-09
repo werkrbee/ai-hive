@@ -319,28 +319,38 @@ review.
 **When the audit log fails its check.** While knowledge-hive's `check_audit.py` finds a
 problem in the audit log, `status` and `install.py` hold every package's use, and the
 engine writes no package request, answer or revocation. Only a person repairs or archives
-the log, never an agent: the Charter forbids an agent to edit, truncate or rewrite it, and
-an agent that repaired it could as easily hide what it changed. Start by finding the
-problem, which the check names with its line:
+the log or its package anchor, never an agent: the Charter forbids an agent to edit,
+truncate or rewrite the log, and an agent that repaired either could as easily hide what
+it changed.
+
+First stop everything that writes the log: runs, the MCP and A2A servers, and scheduled
+jobs. Do it as soon as a package write fails, before any repair or archive. Other entries
+don't check the package anchor, so each one written after a failed package write changes
+what the check reports, and one written while the log is being moved can land in the
+wrong file. Then find the problem, which the check names with its line:
 
 ```bash
-python3 ../knowledge-hive/scripts/check_audit.py ~/.local/state/workflows-hive/audit.jsonl \
-  --runs ~/.local/state/workflows-hive/runs
+python3 ../knowledge-hive/scripts/check_audit.py ~/.local/state/workflows-hive/audit.jsonl
 ```
 
 Keep a copy of the log and its anchor before changing either. Then it depends on what the
 check says:
 - **The last line is incomplete** (the log `must end with a newline`), after a crash or a
-  full disk in the middle of a write. That entry was never written, so
-  remove the line. If it was a package entry, its anchor was already written, and the check
-  then says the log ends one entry before it, the next case.
-- **The log ends one entry before its last package entry**, after a package request,
-  answer or revocation failed with a write error. The anchor is written first, so a failure
-  before its entry leaves it one past the log. A filesystem that refuses to flush a folder
-  does this on every package write: some network, FUSE and SMB mounts do, so keep the audit
-  log on a local disk. Once you're sure that failure is what happened, and that nothing
-  else wrote to the log since, point the anchor at the last package entry the log holds,
-  and run the command again.
+  full disk in the middle of a write. That entry was never finished, so remove the line.
+  If it was a package entry, its anchor was already written, and the check then reports
+  the next case.
+- **The anchor is past the last package entry after a failed write.** The anchor is
+  written before its entry, so a package request, answer or revocation that fails with a
+  write error leaves the anchor one past the log. The check says the log `ends at entry N,
+  before its last package entry N+1`, or, once something else has written entry N+1, that
+  `entry N+1 isn't the one the package anchor recorded`. A filesystem that refuses to flush
+  a folder does this on every package write: some network, FUSE and SMB mounts do, so keep
+  the audit log on a local disk. Point the anchor at the last package entry the log holds
+  once you're sure a failed write is what happened. A command reported the error, the
+  chain is otherwise whole, and the queue agrees: after a failed request there's no queue
+  item for it, after a failed answer the item is still open, and after a failed revocation
+  its record is in `results.jsonl` with no audit entry. An item that shows an answer the
+  log doesn't hold means the end of the log was cut, which is the last case.
 - **There's no package anchor** though the log holds package entries, after upgrading from
   before the anchor existed. Once you're sure nobody has cut the log, point the anchor at
   its last package entry.
@@ -348,23 +358,40 @@ check says:
   or a log cut short by more than a failed write explains. That is damage or tampering that
   can't be put right in place, so archive the log.
 
-To point the anchor at the last package entry, find that entry's seq and hash, and write
-them to the anchor beside the log:
+To point the anchor at the last package entry, this writes that entry's seq and hash to
+the anchor beside the log. If the log holds no package entry, it leaves the anchor alone
+and an empty `audit.packages.json.new` behind, to delete:
 
 ```bash
-grep '"kind": "package\.' ~/.local/state/workflows-hive/audit.jsonl | tail -1
-echo '{"seq": 57, "hash": "sha256:c41e…"}' > ~/.local/state/workflows-hive/audit.packages.json
+cd ~/.local/state/workflows-hive
+grep '"kind": "package\.' audit.jsonl | tail -1 \
+  | python3 -c 'import json, sys; e = json.load(sys.stdin); print(json.dumps({"seq": e["seq"], "hash": e["hash"]}))' \
+  > audit.packages.json.new && mv audit.packages.json.new audit.packages.json
 ```
 
-To archive the log, move it and its anchor aside together, and keep them as the record of
+Run the check again, then restart what you stopped. A revocation whose audit entry was
+never written still holds new use through its record, but `package_approval.py --audit
+PATH check` goes on reporting it as having no `package.revoked` entry. Don't revoke the
+release again to clear that: it writes a second record.
+
+To archive the log, move it and its anchor together into a dated folder, keeping their
+names, since the check finds the anchor from the log's name. Keep them as the record of
 what happened; the engine starts a new log at its next entry. The anchor goes too, since a
 new log would never reach it. A new log is a new chain, so every package approval has to be
 asked for again through the same queue, and every answer given again: an answer in the
 archived log no longer backs a queue item. Release records stay in `results.jsonl`, and a
-revoked release stays revoked, since its record says so. `package_approval.py --audit PATH
-check` against the new log reports each of those revocations as having no audit entry, so
-check them against the archived log instead. Run records anchored in the archived log fail
-`check_audit.py --runs` against the new one, so check them against the archive too.
+revoked release stays revoked, since its record says so. From then on that rests on the
+record and its git history alone, since the archived `package.revoked` entries are out of
+the check's sight. `package_approval.py --audit PATH check` against the new log reports
+each earlier revocation as having no audit entry. Against the archive it reports the
+archive's own damage too, so read the revocations out of that report.
+
+Run records are anchored to the log as well. After an archive, a run that ended before it
+fails `check_audit.py --runs` against the new log from then on, and the archive can't
+vouch for it, since the check skips run records in a log that fails. A run still open
+picks up a new anchor with its next entry. So after an archive, check without `--runs`, or
+move the run records of runs that ended before the archive into its folder, and treat a
+`--runs` failure for any run that ended later as new damage.
 
 **What stays separate.** `status` lists seven states apart:
 - **discoverable:** the pack exists here;
