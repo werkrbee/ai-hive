@@ -8,8 +8,10 @@ temporary copy of the hives whose contents the tests change, and no network. Sta
 library only. Run from the repo root:
   python3 -B -m unittest discover -s hives/plugins-hive/tests
 """
+import ast
 import importlib.util
 import json
+import re
 import shutil
 import socket
 import sys
@@ -629,6 +631,147 @@ class Approval(unittest.TestCase):
         self.assertIn("never by this approval", rows["authorized"])
         self.assertIn("not decided here", rows["enabled"])
         self.assertIn("not decided here", rows["connected"])
+
+
+WRITES = ("append_audit", "append_package")  # the engine's methods that append an entry
+FORWARDS = WRITES + ("append",)  # check_audit's own append, which those wrap
+
+
+class AuditKinds(unittest.TestCase):
+    """Every kind an audit entry is written with is one check_audit knows. A kind it doesn't
+    know fails the check, and a log that fails holds every shared install, so a writer that
+    starts using a new kind before check_audit.KINDS has it would hold every install from a
+    healthy log. The kinds are read from the writers' source, so a new one fails here before
+    it is ever written; a kind the test can't work out from the source fails too."""
+
+    def kinds(self, path):
+        """The kinds the script at path writes, from each audit write in it: a call to the
+        engine's append_audit or append_package (or a name bound to either), or to
+        check_audit.append or check_audit.append_package. A kind that comes in as a parameter,
+        as Engine.audit's does, is read from every call of its function."""
+        tree = ast.parse(path.read_text(encoding="utf-8"))
+        funcs = {f.name: f for f in ast.walk(tree) if isinstance(f, ast.FunctionDef)}
+        found = set()
+
+        def within(node):
+            """The innermost function node is in."""
+            return max((f for f in funcs.values() if f.lineno <= node.lineno <= f.end_lineno),
+                       key=lambda f: f.lineno)
+
+        def called(call):
+            f = call.func
+            if isinstance(f, ast.Attribute):
+                if isinstance(f.value, ast.Name) and f.value.id == "check_audit":
+                    return f.attr if f.attr in ("append", "append_package") else None
+                return f.attr
+            return f.id if isinstance(f, ast.Name) else None
+
+        def args_at(name, index, keyword):
+            """The arguments given for one parameter at every call of the function name, each
+            with the function that makes the call."""
+            out = []
+            for call in (c for c in ast.walk(tree) if isinstance(c, ast.Call) and called(c) == name):
+                method = isinstance(call.func, ast.Attribute)
+                given = [k.value for k in call.keywords if k.arg == keyword]
+                at = index - 1 if method else index
+                out += [(a, within(call)) for a in given or call.args[at:at + 1]]
+            self.assertTrue(out, f"{path.name}: {name} is never called with its {keyword}")
+            return out
+
+        def values(node, func):
+            """The strings node can be, inside func, or a failure naming what can't be read."""
+            if isinstance(node, ast.Constant) and isinstance(node.value, str):
+                return {node.value}
+            if isinstance(node, ast.IfExp):
+                return values(node.body, func) | values(node.orelse, func)
+            if isinstance(node, ast.JoinedStr):
+                out = {""}
+                for part in node.values:
+                    each = {part.value} if isinstance(part, ast.Constant) else values(part.value, func)
+                    out = {a + b for a in out for b in each}
+                return out
+            if isinstance(node, ast.Name):
+                params = [a.arg for a in func.args.args]
+                if node.id in params:
+                    return set().union(*(values(a, caller) for a, caller in
+                                         args_at(func.name, params.index(node.id), node.id)))
+                for c in ast.walk(func):  # a name checked against a tuple: if x not in ("a", "b")
+                    if (isinstance(c, ast.Compare) and isinstance(c.left, ast.Name) and c.left.id == node.id
+                            and isinstance(c.ops[0], (ast.In, ast.NotIn)) and isinstance(c.comparators[0], ast.Tuple)):
+                        return set().union(*(values(e, func) for e in c.comparators[0].elts))
+            self.fail(f"{path.name}:{node.lineno}: can't tell which audit kind this is: {ast.unparse(node)}")
+
+        def entry_kind(node, func):
+            if isinstance(node, ast.Name):  # entry = {"kind": ...}, appended later
+                bound = [a.value for a in ast.walk(func) if isinstance(a, ast.Assign) and isinstance(a.value, ast.Dict)
+                         and any(isinstance(t, ast.Name) and t.id == node.id for t in a.targets)]
+                if bound:
+                    node = bound[0]
+            if isinstance(node, ast.Dict):
+                for k, v in zip(node.keys, node.values):
+                    if isinstance(k, ast.Constant) and k.value == "kind":
+                        return values(v, func)
+            self.fail(f"{path.name}:{node.lineno}: can't read the audit entry {ast.unparse(node)}")
+
+        for func in funcs.values():
+            aliases = {t.id for a in ast.walk(func) if isinstance(a, ast.Assign)
+                       for t in a.targets if isinstance(t, ast.Name)
+                       and any(isinstance(n, ast.Attribute) and n.attr in WRITES for n in ast.walk(a.value))}
+            for call in (c for c in ast.walk(func) if isinstance(c, ast.Call)):
+                name = called(call)
+                if (name in FORWARDS or name in aliases) and func.name not in WRITES and call.args:
+                    if name == "append" and not (isinstance(call.func, ast.Attribute)
+                                                 and isinstance(call.func.value, ast.Name)
+                                                 and call.func.value.id == "check_audit"):
+                        continue  # a list's append
+                    found |= entry_kind(call.args[-1], func)
+        return found
+
+    def test_every_kind_written_is_known_to_check_audit(self):
+        known = set(ck.check_audit.KINDS)
+        writers = {
+            "workflows-hive/scripts/run.py": {"package.requested", "package.answered", "package.revoked",
+                                              "run.completed", "run.failed", "team.answered", "drift.answered"},
+            "agents-hive/scripts/rollback.py": {"rollback"},
+            "agents-hive/scripts/trust_eval.py": {"eval.ran"},
+        }
+        for rel, expected in writers.items():
+            with self.subTest(writer=rel):
+                kinds = self.kinds(HIVES / rel)
+                self.assertLessEqual(expected, kinds, "the scan missed writes it should find")
+                self.assertEqual(set(), kinds - known, f"{rel} writes kinds check_audit.KINDS doesn't know")
+
+    def test_no_other_script_writes_the_audit_log(self):
+        """The writers above are all there are: a new one has to join that list."""
+        listed = {"workflows-hive/scripts/run.py", "agents-hive/scripts/rollback.py",
+                  "agents-hive/scripts/trust_eval.py", "knowledge-hive/scripts/check_audit.py"}
+        writes = re.compile(r"\b(append_audit|append_package|check_audit\.append)\(|\.audit\(")
+        found = {str(p.relative_to(HIVES)) for p in HIVES.glob("*/scripts/**/*.py")
+                 if writes.search(p.read_text(encoding="utf-8"))}
+        self.assertEqual(set(), found - listed, "a script writes the audit log that this test doesn't scan")
+
+    def test_an_unknown_kind_fails(self):
+        script = self.tmp_script('''
+class Engine:
+    def go(self, entry):
+        self.append_audit({"kind": "brand.new", "x": 1})
+''')
+        self.assertEqual({"brand.new"}, self.kinds(script))
+        self.assertNotIn("brand.new", ck.check_audit.KINDS)
+
+    def test_a_kind_it_cant_read_fails(self):
+        script = self.tmp_script('''
+def go(e, kind):
+    e.append_audit({"kind": KIND_FROM_SOMEWHERE})
+''')
+        with self.assertRaisesRegex(AssertionError, "can't tell which audit kind"):
+            self.kinds(script)
+
+    def tmp_script(self, text):
+        d = Path(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, d, ignore_errors=True)
+        (d / "writer.py").write_text(text, encoding="utf-8")
+        return d / "writer.py"
 
 
 if __name__ == "__main__":
