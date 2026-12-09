@@ -6,7 +6,8 @@ entry without its hash, as canonical JSON, and each entry's prev is the hash bef
 so an entry that was edited, removed, inserted or moved breaks the chain where it was
 changed. This reports the first place the chain breaks, and every entry whose fields
 don't fit the format. Given the run records (--runs), it also catches a log that ends
-before a run's last entry, which a chain alone can't show.
+before a run's last entry, which a chain alone can't show, and the package anchor beside
+the log catches one that ends before its last package entry.
 
 The workflows-hive engine writes the log through append(), so the writer and this checker
 share one definition of the format.
@@ -216,11 +217,26 @@ def check_text(text, name="audit.jsonl"):
     return errors, chain
 
 
+def reached(anchor, chain, last_entry_of, keeper, where, name="audit.jsonl"):
+    """The problem with one anchor, the seq and hash of an entry, against the unbroken
+    chain, or None when the log still reaches that entry unchanged. last_entry_of and
+    keeper name, for the message, whose last entry it is and what recorded it; where is
+    the file that holds it."""
+    seq, h = (anchor.get("seq"), anchor.get("hash")) if isinstance(anchor, dict) else (None, None)
+    if not isinstance(seq, int) or isinstance(seq, bool) or not isinstance(h, str):
+        return f"{where}: audit must be {{seq, hash}}"
+    last = max(chain, default=0)
+    if seq > last:
+        return f"{name}: ends at entry {last}, before {last_entry_of} {seq}; the log was cut short"
+    if chain.get(seq) != h:
+        return f"{name}: entry {seq} isn't the one {keeper} recorded; the log was rewritten"
+    return None
+
+
 def check_runs(chain, runs, name="audit.jsonl"):
     """Problems with the log's end, from each run record's anchor: the seq and hash of the
     last entry written for that run."""
     errors = []
-    last = max(chain, default=0)
     for path in sorted(Path(runs).glob("*.json")):
         try:
             run = json.loads(path.read_text())
@@ -228,28 +244,51 @@ def check_runs(chain, runs, name="audit.jsonl"):
             errors.append(f"{path.name}: not a readable run record")
             continue
         anchor = run.get("audit") if isinstance(run, dict) else None
-        if anchor is None:
-            continue
-        seq, h = (anchor.get("seq"), anchor.get("hash")) if isinstance(anchor, dict) else (None, None)
-        if not isinstance(seq, int) or isinstance(seq, bool) or not isinstance(h, str):
-            errors.append(f"{path.name}: audit must be {{seq, hash}}")
-        elif seq > last:
-            errors.append(f"{name}: ends at entry {last}, before run {run.get('runId')}'s last entry {seq}; "
-                          "the log was cut short")
-        elif chain[seq] != h:
-            errors.append(f"{name}: entry {seq} isn't the one run {run.get('runId')} recorded; "
-                          "the log was rewritten")
+        if anchor is not None:
+            problem = reached(anchor, chain, f"run {run.get('runId')}'s last entry", f"run {run.get('runId')}",
+                              path.name, name)
+            if problem:
+                errors.append(problem)
     return errors
 
 
+PACKAGE_KINDS = ("package.requested", "package.answered", "package.revoked")
+
+
+def package_anchor(log):
+    """Where the package anchor for the log at log lives: beside it, as <stem>.packages.json.
+    It keeps the seq and hash of the last package entry written."""
+    log = Path(log)
+    return log.with_name(f"{log.stem}.packages.json")
+
+
+def check_packages(text, chain, log, name="audit.jsonl"):
+    """Problems with the log's end, from its package anchor. A log that holds package
+    entries with no anchor beside it fails too: that is what a removed anchor looks like."""
+    path = package_anchor(log)
+    try:
+        anchor = json.loads(path.read_text(encoding="utf-8"))
+    except FileNotFoundError:
+        if any(isinstance(e, dict) and e.get("kind") in PACKAGE_KINDS for _, e in lines(text, name, lambda m: None)):
+            return [f"{path.name}: missing, though {name} holds package entries; the package anchor was removed"]
+        return []
+    except (OSError, UnicodeDecodeError, ValueError):
+        return [f"{path.name}: not a readable package anchor"]
+    problem = reached(anchor, chain, "its last package entry", "the package anchor", path.name, name)
+    return [problem] if problem else []
+
+
 def check(path, runs=None):
-    """All problems in the audit log at path, and its end against the run records in runs."""
+    """All problems in the audit log at path, and its end against its package anchor and
+    the run records in runs."""
     path = Path(path)
     try:
         text = path.read_text(encoding="utf-8")
     except (OSError, UnicodeDecodeError) as e:
         return [f"{path.name}: can't be read ({e})"]
     errors, chain = check_text(text, path.name)
+    if not errors:
+        errors += check_packages(text, chain, path, path.name)
     if runs is not None and not errors:
         errors += check_runs(chain, runs, path.name)
     return errors
@@ -326,7 +365,8 @@ def main():
     for e in errors:
         print(f"FAIL  {e}")
     if not errors:
-        print(f"OK  {args.log}: the chain is whole" + (", and no run's last entry is missing" if args.runs else ""))
+        print(f"OK  {args.log}: the chain is whole, no package entry is missing"
+              + (", and no run's last entry is missing" if args.runs else ""))
     return 1 if errors else 0
 
 

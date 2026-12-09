@@ -395,8 +395,19 @@ first entry's `prev` is `sha256:` followed by 64 zeros. `seq` counts from 1 with
 
 **Anchors.** A chain can't show that its last entries were cut off, so each
 workflows-hive run record keeps, under `audit`, the `seq` and `hash` of the last entry
-written for its run. The engine writes an entry before the record that follows it, so a
-record never points past the log.
+written for its run. Package entries have no run, so the package anchor keeps the same two
+fields for the last `package.requested`, `package.answered` or `package.revoked` entry, in
+a JSON file beside the log named after it (`audit.packages.json` for `audit.jsonl`):
+
+```json
+{"seq": 57, "hash": "sha256:c41e…"}
+```
+
+The engine writes an entry before the record or anchor that follows it, so neither points
+past the log. It refuses to write a package entry while the log no longer reaches the
+package anchor, since a new entry would chain onto the cut and move the anchor past it. A
+log that holds package entries with no package anchor beside it fails the check, since
+that is what a removed anchor looks like.
 
 **One writer.** The workflows-hive engine writes the log, the review queue's answers
 included, through `append` in `scripts/check_audit.py`, which takes an exclusive lock,
@@ -404,7 +415,7 @@ numbers and chains the entry, and flushes it to disk before returning. The write
 an entry that doesn't fit the format, and a log whose last line is incomplete.
 
 **What it can't stop.** On one machine, an agent that can write the directory holding the
-log can rewrite all of it and recompute every hash, and its run records' anchors with it.
+log can rewrite all of it and recompute every hash, and its anchors with it.
 The chain shows tampering by anyone who didn't rewrite it whole; it isn't a lock. The
 Charter forbids it, and its policy prohibits `audit.edit` and `audit.delete`, but the
 approval policy can't tell a write to the log from any other `fs.write` or `shell.exec`.

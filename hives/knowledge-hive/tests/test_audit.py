@@ -130,6 +130,54 @@ class Tampering(Log):
             audit.append(self.log, {"kind": "run.started", "runId": "run_3"})
         self.assertReported("entry 4 isn't the one run run_1 recorded; the log was rewritten")
 
+    def package(self):
+        """Append a package request and answer, anchored as the engine anchors them, and
+        return the log's lines before them."""
+        before = self.lines()
+        cfg, item = "sha256:" + "1" * 64, "sha256:" + "2" * 64
+        audit.append(self.log, {"kind": "package.requested", "package": cfg, "item": item})
+        last = audit.append(self.log, {"kind": "package.answered", "package": cfg, "item": item,
+                                       "decision": "denied", "by": "usr_7f3a", "via": "cli"})
+        audit.package_anchor(self.log).write_text(json.dumps({"seq": last["seq"], "hash": last["hash"]}))
+        return before
+
+    def test_the_package_anchor_sits_beside_the_log(self):
+        self.assertEqual(audit.package_anchor(self.log), self.tmp / "audit.packages.json")
+
+    def test_a_log_with_its_package_anchor_passes(self):
+        self.package()
+        self.assertEqual(self.errors(), [])
+
+    def test_a_log_cut_short_is_caught_by_the_package_anchor(self):
+        self.rewrite(self.package())
+        self.assertEqual(audit.check_text(self.log.read_text())[0], [])  # the chain alone can't show it
+        self.assertEqual(audit.check(self.log),
+                         ["audit.jsonl: ends at entry 5, before its last package entry 7; the log was cut short"])
+
+    def test_a_log_rewritten_whole_is_caught_by_the_package_anchor(self):
+        self.package()
+        self.log.unlink()
+        for _ in range(7):
+            audit.append(self.log, {"kind": "run.started", "runId": "run_3"})
+        self.assertEqual(audit.check(self.log),
+                         ["audit.jsonl: entry 7 isn't the one the package anchor recorded; the log was rewritten"])
+
+    def test_a_removed_package_anchor_is_caught(self):
+        self.package()
+        audit.package_anchor(self.log).unlink()
+        self.assertEqual(audit.check(self.log), ["audit.packages.json: missing, though audit.jsonl holds package "
+                                                 "entries; the package anchor was removed"])
+
+    def test_a_log_without_package_entries_needs_no_package_anchor(self):
+        self.assertEqual(audit.check(self.log), [])
+
+    def test_an_unreadable_package_anchor_is_caught(self):
+        self.package()
+        audit.package_anchor(self.log).write_text("{not json")
+        self.assertEqual(audit.check(self.log), ["audit.packages.json: not a readable package anchor"])
+        audit.package_anchor(self.log).write_text(json.dumps({"seq": "7"}))
+        self.assertEqual(audit.check(self.log), ["audit.packages.json: audit must be {seq, hash}"])
+
     def test_only_the_first_break_is_reported(self):
         lines = self.lines()
         lines[1] = lines[1].replace('"allowed"', '"denied"')

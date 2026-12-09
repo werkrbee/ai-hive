@@ -467,6 +467,75 @@ class Approval(unittest.TestCase):
         held = self.held()
         self.assertTrue(any("the audit log fails its check" in h and "was edited" in h for h in held), held)
 
+    # A log cut short.
+
+    def log_lines(self):
+        return self.e.audit_path.read_text().splitlines(keepends=True)
+
+    def cut(self, lines):
+        """Cut the log back to lines, as someone with write access to it could."""
+        self.e.audit_path.write_text("".join(lines))
+
+    def assertCutShort(self, held):
+        self.assertTrue(any(h.startswith("the audit log fails its check (") and "the log was cut short" in h
+                            for h in held), held)
+
+    def test_each_package_entry_moves_the_package_anchor(self):
+        self.ship()
+        last = json.loads(self.log_lines()[-1])
+        anchor = json.loads(ck.check_audit.package_anchor(self.e.audit_path).read_text())
+        self.assertEqual(anchor, {"seq": last["seq"], "hash": last["hash"]})
+        self.assertEqual(last["kind"], "package.answered")
+
+    def test_a_log_cut_before_a_later_denial_doesnt_bring_back_an_earlier_approval(self):
+        self.ship()
+        before = self.log_lines()
+        denied = self.approve(self.request(), "denied", reason="no longer for this team")
+        self.cut(before)
+        self.e.item_path(denied["id"]).unlink()
+        held = self.held()
+        self.assertCutShort(held)
+        errs, _ = pa.check(self.packs, self.e.audit_path)
+        self.assertTrue(any("the log was cut short" in e for e in errs), errs)
+
+    def test_a_log_cut_before_an_approval_holds_the_use(self):
+        self.pack()
+        item = self.request()
+        before = self.log_lines()
+        self.approve(item)
+        self.cut(before)
+        self.assertCutShort(self.held())
+
+    def test_a_log_cut_before_a_revocation_holds_the_use(self):
+        released = self.ship()
+        before = self.log_lines()
+        rev = pa.revoke(self.e, "web-discovery", released["id"], "retired", REVIEWER, packs=self.packs)
+        self.cut(before)
+        path = pa.results_file("web-discovery", self.packs)
+        path.write_text("".join(l for l in path.read_text().splitlines(keepends=True) if rev["id"] not in l))
+        self.assertCutShort(self.held())
+
+    def test_a_removed_package_anchor_holds_the_use(self):
+        self.ship()
+        ck.check_audit.package_anchor(self.e.audit_path).unlink()
+        held = self.held()
+        self.assertTrue(any("the package anchor was removed" in h for h in held), held)
+        errs, _ = pa.check(self.packs, self.e.audit_path)
+        self.assertTrue(any("the package anchor was removed" in e for e in errs), errs)
+
+    def test_nothing_about_packages_is_written_to_a_log_cut_short(self):
+        self.ship()
+        before = self.log_lines()
+        denied = self.approve(self.request(), "denied", reason="no longer for this team")
+        self.cut(before)
+        self.e.item_path(denied["id"]).unlink()
+        anchor = ck.check_audit.package_anchor(self.e.audit_path).read_text()
+        with self.assertRaisesRegex(self.run.EngineError, "the log was cut short; nothing about packages"):
+            self.request()  # a new entry would chain onto the cut and move the anchor past it
+        self.assertEqual(self.log_lines(), before)
+        self.assertEqual(ck.check_audit.package_anchor(self.e.audit_path).read_text(), anchor)
+        self.assertCutShort(self.held())
+
     def test_a_logged_revocation_holds_a_shared_install(self):
         released = self.ship()
         rev = pa.revoke(self.e, "web-discovery", released["id"], "retired", REVIEWER, packs=self.packs)

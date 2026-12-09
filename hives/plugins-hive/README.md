@@ -246,6 +246,8 @@ what holds the use back:
 - a queue that no longer matches the log: an item edited since it was written (each item's
   ID is the digest of its contents), an item the log names for this configuration missing
   from the queue, or a queue file that can't be read;
+- an audit log that fails knowledge-hive's `check_audit.py`, one cut short before its last
+  package entry included;
 - a target that doesn't qualify;
 - a scope no harness can honor (organization scope always, today);
 - a revocation;
@@ -263,10 +265,15 @@ python3 scripts/install.py web-discovery --scope project --dir /path/to/project 
 ```
 
 The audit log is the record and the queue is a copy. The log's chain catches an entry
-edited, removed or reordered in the middle of the log. It doesn't catch entries cut off its
-end, since package entries have no run record to anchor them, or entries appended to it,
-since the chain has no key. Either takes write access to the log, so keep it where only the
-people who answer can write it. Team and quality approvals rely on the same log.
+edited, removed or reordered in the middle of the log. The package anchor beside it
+(`audit.packages.json` for `audit.jsonl`) keeps the seq and hash of the last package
+entry, so a log cut short before a later denial, answer or revocation holds every use, and
+`package_approval.py --audit PATH check` reports it. A removed anchor holds every use too,
+and nothing about packages is written to the log until a person has looked at it. None of
+this catches someone who rewrites the log and the anchor together, or appends entries,
+since the chain has no key. Either takes write access to the folder holding the log, so
+keep it where only the people who answer can write it. Team and quality approvals rely on
+the same log, and have no anchor of their own yet.
 
 That check is the install path only. It doesn't stop someone who copies the files by
 hand, an install with no `--scope` (which still puts rules, MCP servers and agents in the

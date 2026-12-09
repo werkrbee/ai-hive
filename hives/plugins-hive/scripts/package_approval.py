@@ -38,7 +38,8 @@ Usage:
   python3 scripts/package_approval.py record PACK --target T --use TEXT --scope S --audience ID --owner ID
   python3 scripts/package_approval.py revoke PACK --release ID --reason TEXT [--by ID]
   python3 scripts/package_approval.py [--audit PATH] check     every pack's release records, in CI;
-                                                               with --audit, against the audit log too
+                                                               with --audit, against the audit log and
+                                                               its package anchor too
 """
 import argparse
 import hashlib
@@ -156,13 +157,16 @@ def chained(audit):
     """The entries in the unbroken part of the audit log's hash chain, why there are none,
     and the problems check_audit.py finds in the log: (entries, None, problems), or
     (None, why, []) when there is no readable log. An entry past the first break doesn't
-    count, and a log with problems holds every use (see held)."""
+    count, and a log with problems holds every use (see held). A log that no longer reaches
+    its package anchor, the last package entry written, is one: entries cut off its end
+    could hold a later denial or revocation."""
     path = Path(audit)
     try:
         text = path.read_text(encoding="utf-8")
     except (OSError, UnicodeDecodeError):
         return None, f"there's no readable audit log at {path}", []
     problems, chain = ck.check_audit.check_text(text, path.name)
+    problems = problems or ck.check_audit.check_packages(text, chain, path, path.name)
     entries = []
     for line in text.splitlines():
         try:
@@ -267,7 +271,7 @@ def held(name, target, use, scope, audience, items, hives=HIVES, targets=export_
     unsupported, _ = scope_support(path, scope, hives)
     out += [f"{scope} scope can't be honored: {u}" for u in unsupported]
     entries, why, problems = chained(audit)
-    if problems:  # a revocation removed or edited mid-log would otherwise read as none
+    if problems:  # a revocation removed, edited or cut off would otherwise read as none
         more = f", and {len(problems) - 1} more" if len(problems) > 1 else ""
         out.append(f"the audit log fails its check ({problems[0]}{more}); new use is held until a person "
                    "looks at it with knowledge-hive's check_audit.py")
@@ -527,12 +531,14 @@ def check_revocations(audit, packs=PACKS):
 
 def check(packs=PACKS, audit=None):
     """Every pack's release records against knowledge-hive's results format and, given an
-    audit log, every revocation against its package.revoked entry: (errors, files)."""
+    audit log, the log against check_audit.py, its package anchor included, and every
+    revocation against its package.revoked entry: (errors, files)."""
     errs, files = [], sorted(Path(packs).glob("*/results.jsonl"))
     for path in files:
         rel = path.relative_to(Path(packs).parent)
         ck.check_results(path, lambda m, rel=rel: errs.append(m.replace("results.jsonl", str(rel), 1)))
     if audit is not None:
+        errs += ck.check_audit.check(audit)
         errs += check_revocations(audit, packs)
     return errs, len(files)
 
@@ -574,7 +580,7 @@ def main(argv=None):
             print(f"FAIL  {err}")
         if not errs:
             print(f"OK  {files} pack release record file{'' if files == 1 else 's'} valid"
-                  + (f", revocations match {args.audit}" if args.audit else ""))
+                  + (f", {args.audit} whole and revocations match it" if args.audit else ""))
         return 1 if errs else 0
     e = run.Engine(args.state_dir, audit=args.audit, actor=os.environ.get("WORKFLOWS_HIVE_ACTOR"),
                    queue=args.queue_dir, log=lambda *_: None)

@@ -778,6 +778,21 @@ class Engine:
         except (check_audit.AuditError, OSError) as e:  # nothing goes on that the log can't hold
             raise EngineError(f"audit log {self.audit_path}: {e}") from None
 
+    def append_package(self, entry):
+        """Append a package entry (plugins-hive's package_approval.py), then move the package
+        anchor beside the log to it, so a log cut short before it shows. Refused while the log
+        no longer reaches the anchor: a new entry would chain onto the cut and move the anchor
+        past it, hiding what was cut off."""
+        text = self.audit_path.read_text(encoding="utf-8") if self.audit_path.is_file() else ""
+        problems, chain = check_audit.check_text(text, self.audit_path.name)
+        problems = problems or check_audit.check_packages(text, chain, self.audit_path, self.audit_path.name)
+        if problems:
+            raise EngineError(f"audit log {self.audit_path}: {problems[0]}; nothing about packages is written "
+                              "until a person looks at it with check_audit.py")
+        written = self.append_audit(entry)  # the entry first, so the anchor never points past the log
+        self.write(check_audit.package_anchor(self.audit_path), {"seq": written["seq"], "hash": written["hash"]})
+        return written
+
     def end(self, run, status, **fields):
         """End the run with status (completed or failed), audited, and save it."""
         run.update(status=status, **fields)
@@ -1600,7 +1615,7 @@ class Engine:
         source = {"package": package["name"], "version": package["version"], "config": config, "use": use,
                   "scope": scope, "audience": audience}
         item_id = check_audit.digest({"kind": "package", "source": source, "present": present, "createdAt": created})
-        self.append_audit({"kind": "package.requested", "package": config, "item": item_id})
+        self.append_package({"kind": "package.requested", "package": config, "item": item_id})
         item = {"id": item_id, "kind": "package", "source": source, "agent": None, "present": present,
                 "createdAt": created, "expiresAt": None, "status": "open", "answer": None}
         self.write(self.item_path(item_id), item)
@@ -1612,7 +1627,7 @@ class Engine:
         Revoking stops new use and touches nothing installed or connected."""
         outside_runs()
         by = actor_id(by or self.actor)
-        self.append_audit({"kind": "package.revoked", "package": config, "record": record, "by": by, "via": via})
+        self.append_package({"kind": "package.revoked", "package": config, "record": record, "by": by, "via": via})
         self.log(f"revoke package {config}")
         return by
 
@@ -1704,8 +1719,9 @@ class Engine:
             self.append_audit({"kind": "drift.answered", "agent": item["agent"], "item": item["id"],
                                "decision": decision, "by": by, "via": via})
         else:
-            self.append_audit({"kind": f"{kind}.answered", kind: item["source"]["config"], "item": item["id"],
-                               "decision": decision, "by": by, "via": via})
+            write = self.append_package if kind == "package" else self.append_audit
+            write({"kind": f"{kind}.answered", kind: item["source"]["config"], "item": item["id"],
+                   "decision": decision, "by": by, "via": via})
         self.close_item(item["id"], "answered", answer)
         what = item["source"]["finding"] if kind == "drift" else f"{kind} {item['source'][kind]}"
         self.log(f"{'approve' if decision == 'approved' else 'deny'} {what} {item['id']}")
