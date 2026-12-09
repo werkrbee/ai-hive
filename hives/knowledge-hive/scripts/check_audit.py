@@ -395,7 +395,8 @@ def append_package(path, fields):
         problems = problems or check_packages(text, chain, path, path.name)
         if problems:
             raise AuditError(f"{problems[0]}; nothing about packages is written until a person looks at it "
-                             "with check_audit.py")
+                             "with check_audit.py, as plugins-hive's README says under \"When the audit log "
+                             "fails its check\"")
         entry = next_entry(f, fields)
         anchor = package_anchor(path)
         tmp = anchor.with_name(anchor.name + ".tmp")

@@ -61,6 +61,7 @@ import install_plan  # noqa: E402
 
 PACKS = HIVE / "packs"
 SCOPES = ("personal", "project", "organization")
+RECOVERY = "When the audit log fails its check"  # the owner's guide's section on what a person does
 STATES = ("discoverable", "approved", "assigned", "installed", "enabled", "connected", "authorized")
 
 
@@ -274,7 +275,8 @@ def held(name, target, use, scope, audience, items, hives=HIVES, targets=export_
     if problems:  # a revocation removed, edited or cut off would otherwise read as none
         more = f", and {len(problems) - 1} more" if len(problems) > 1 else ""
         out.append(f"the audit log fails its check ({problems[0]}{more}); new use is held until a person "
-                   "looks at it with knowledge-hive's check_audit.py")
+                   f"looks at it with knowledge-hive's check_audit.py, as plugins-hive's README says under "
+                   f"\"{RECOVERY}\"")
     out += queue_tampered(name, cfg, items, entries)
     mine = asked(items, name, cfg, use, scope, audience)
     latest = mine[-1] if mine else None
