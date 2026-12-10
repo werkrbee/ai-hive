@@ -169,10 +169,10 @@ def in_request_order(mine, entries, cfg):
     the last is the latest. createdAt can't order them: requests made in the same second
     tie, and the engine moves a repeated request ahead to the next free second
     (workflows-hive DESIGN.md), so it can run ahead of a different request made a real
-    second later. An item the log
-    doesn't name comes before every item it names, so it's never the latest ahead of one;
-    items the log doesn't name keep their createdAt order. With no readable log (entries is
-    None) they keep createdAt order, and an approval is held anyway (see answer_logged)."""
+    second later. An item the log doesn't name comes before every item it names, so it's
+    never the latest ahead of one; items the log doesn't name keep their createdAt order.
+    With no readable log (entries is None) they keep createdAt order, and an approval is
+    held anyway (see answer_logged)."""
     seq = requested(entries, cfg)
     return sorted(mine, key=lambda i: (i.get("id") in seq, seq.get(i.get("id"), 0)))
 
@@ -294,7 +294,7 @@ def held(name, target, use, scope, audience, items, hives=HIVES, targets=export_
         out.append(f"it isn't qualified for {target}: {why}")
     unsupported, _ = scope_support(path, scope, hives)
     out += [f"{scope} scope can't be honored: {u}" for u in unsupported]
-    entries, why, problems = chain or chained(audit)
+    entries, why, problems = chain if chain is not None else chained(audit)
     if problems:  # a revocation removed, edited or cut off would otherwise read as none
         more = f", and {len(problems) - 1} more" if len(problems) > 1 else ""
         out.append(f"the audit log fails its check ({problems[0]}{more}); new use is held until a person "
