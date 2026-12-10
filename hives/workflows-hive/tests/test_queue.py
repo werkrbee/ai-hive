@@ -12,6 +12,7 @@ import tempfile
 import unittest
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
+from unittest import mock
 
 SCRIPTS = Path(__file__).resolve().parent.parent / "scripts"
 sys.path.insert(0, str(SCRIPTS))
@@ -336,6 +337,14 @@ class SameSecond(Base):
                 named = [json.loads(line).get("item") for line in (self.tmp / kind / "audit.jsonl").read_text()
                          .splitlines() if not json.loads(line)["kind"].endswith(".answered")]
                 self.assertEqual([first["id"], second["id"], third["id"]], named)
+
+    def test_a_lock_that_cant_be_taken_is_refused_with_its_path(self):
+        e = engine.Engine(self.tmp / "runs", log=lambda *a: None, actor="usr_7f3a", clock=lambda: self.AT)
+        with mock.patch.object(engine.check_audit, "locked", side_effect=OSError(13, "Permission denied")):
+            with self.assertRaisesRegex(engine.EngineError, r"queue lock .*\.lock: .*Permission denied"):
+                self.REQUESTS["team"](e)
+        self.assertEqual([], e.items(status=None))
+        self.assertFalse((self.tmp / "audit.jsonl").exists())
 
     def test_a_request_a_second_later_keeps_its_own_time(self):
         clock = [self.AT]

@@ -1549,17 +1549,30 @@ class Engine:
             "status": "open", "answer": None})
         self.cancel_requested(run)  # a stop that landed as it paused cancels it now, closing the item
 
+    @contextlib.contextmanager
+    def queue_locked(self):
+        """Hold the lock on queue/.lock. Failing to take it, such as a folder that can't be
+        written or a Windows lock that gave up waiting, is an EngineError naming the file."""
+        path = self.queue_dir / ".lock"
+        with contextlib.ExitStack() as stack:
+            try:
+                stack.enter_context(check_audit.locked(stack.enter_context(open(path, "a+b"))))
+            except OSError as e:
+                raise EngineError(f"queue lock {path}: {e}") from None
+            yield
+
     def new_item(self, kind, source, present, agent, audit):
         """Put a new item of kind in the queue, one that no run waits on, and return it. Its ID
         is the digest of its kind, source, presentation and creation time, so an item edited
         later no longer gives its own ID. The time is to the second, so the same request
         made twice in one second would get one ID and its item would overwrite the first,
-        an answered one included. Instead it takes the next second no item holds: its
-        createdAt can then run a second or so ahead of the clock, and each request keeps an
-        item of its own. audit(item_id) writes the entry naming the item, before the item,
-        so the log never falls behind the queue. A lock on the queue folder is held
-        throughout, so two processes can't take the same second."""
-        with open(self.queue_dir / ".lock", "a+b") as lock, check_audit.locked(lock):
+        an answered one included. Instead it takes the next second no item holds, so each
+        request keeps an item of its own, and its createdAt runs one second ahead of the
+        clock for each earlier same request made in that second. audit(item_id) writes the
+        entry naming the item, before the item, so the log never falls behind the queue. A
+        lock on queue/.lock is held while it picks the second and writes the entry and the
+        item, so two processes can't take the same second."""
+        with self.queue_locked():
             at = self.clock().replace(microsecond=0)
             while True:
                 created = stamp(at)
