@@ -12,6 +12,7 @@ import tempfile
 import unittest
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
+from unittest import mock
 
 SCRIPTS = Path(__file__).resolve().parent.parent / "scripts"
 sys.path.insert(0, str(SCRIPTS))
@@ -297,6 +298,62 @@ class Drift(Base):
         self.assertEqual(last_entry(self.audit, "eval.flagged")["item"], item["id"])
         with self.assertRaisesRegex(engine.EngineError, "a trust evaluation finds one of"):
             self.engine.drift(self.AGENT, "eval_2026-10-26", {}, finding="slow")
+
+
+class SameSecond(Base):
+    """The same request made twice in one second keeps both items: an item's ID is the digest
+    of its kind, source, presentation and creation time, which is to the second, so the
+    second request takes the next second no item holds rather than overwrite the first."""
+    AT = datetime(2026, 12, 9, 15, 30, 0, 250000, tzinfo=timezone.utc)
+    REQUESTS = {
+        "package": lambda e: e.package_request({"name": "web-discovery", "version": "1.0.0"}, "sha256:" + "c" * 64,
+                                               "Discover the outcome", "shared", "the web team",
+                                               {"owner": "usr_owner"}),
+        "team": lambda e: e.team_request({"team": "triage", "version": 1}, "sha256:" + "d" * 64, "Triage bugs",
+                                         "acme", {"owner": "usr_owner"}),
+        "quality": lambda e: e.quality_request({"quality": "answers", "version": 1}, "sha256:" + "e" * 64,
+                                               "Answer support mail", {"owner": "usr_owner"}),
+        "drift": lambda e: e.drift(Drift.AGENT, "eval_2026-12-09", {"baseline": 12, "runs": [9]}),
+    }
+
+    def test_an_answered_item_survives_the_same_request_in_the_same_second(self):
+        for kind, request in self.REQUESTS.items():
+            with self.subTest(kind):
+                e = engine.Engine(self.tmp / kind / "runs", log=lambda *a: None, actor="usr_7f3a",
+                                  clock=lambda: self.AT)
+                first = request(e)
+                e.answer_item(first["id"], "approved")
+                second, third = request(e), request(e)
+                self.assertEqual(3, len({first["id"], second["id"], third["id"]}))
+                self.assertEqual(["2026-12-09T15:30:00Z", "2026-12-09T15:30:01Z", "2026-12-09T15:30:02Z"],
+                                 [i["createdAt"] for i in (first, second, third)])
+                kept = {i["id"]: i for i in e.items(status=None)}
+                self.assertEqual(("answered", "approved"), (kept[first["id"]]["status"],
+                                                            kept[first["id"]]["answer"]["decision"]))
+                self.assertEqual(["open", "open"], [kept[i["id"]]["status"] for i in (second, third)])
+                for item in kept.values():  # each still gives its own ID
+                    self.assertEqual(item["id"], engine.check_audit.digest(
+                        {k: item[k] for k in ("kind", "source", "present", "createdAt")}))
+                named = [json.loads(line).get("item") for line in (self.tmp / kind / "audit.jsonl").read_text()
+                         .splitlines() if not json.loads(line)["kind"].endswith(".answered")]
+                self.assertEqual([first["id"], second["id"], third["id"]], named)
+
+    def test_a_lock_that_cant_be_taken_is_refused_with_its_path(self):
+        e = engine.Engine(self.tmp / "runs", log=lambda *a: None, actor="usr_7f3a", clock=lambda: self.AT)
+        with mock.patch.object(engine.check_audit, "locked", side_effect=OSError(13, "Permission denied")):
+            with self.assertRaisesRegex(engine.EngineError, r"queue lock .*\.lock: .*Permission denied"):
+                self.REQUESTS["team"](e)
+        self.assertEqual([], e.items(status=None))
+        self.assertFalse((self.tmp / "audit.jsonl").exists())
+
+    def test_a_request_a_second_later_keeps_its_own_time(self):
+        clock = [self.AT]
+        e = engine.Engine(self.tmp / "runs", log=lambda *a: None, actor="usr_7f3a", clock=lambda: clock[0])
+        first = self.REQUESTS["team"](e)
+        clock[0] += timedelta(seconds=1)
+        second = self.REQUESTS["team"](e)
+        self.assertEqual(["2026-12-09T15:30:00Z", "2026-12-09T15:30:01Z"], [first["createdAt"], second["createdAt"]])
+        self.assertEqual(2, len(e.items()))
 
 
 class Refusals(Base):

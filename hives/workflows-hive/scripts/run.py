@@ -1549,6 +1549,44 @@ class Engine:
             "status": "open", "answer": None})
         self.cancel_requested(run)  # a stop that landed as it paused cancels it now, closing the item
 
+    @contextlib.contextmanager
+    def queue_locked(self):
+        """Hold the lock on queue/.lock. Failing to take it, such as a folder that can't be
+        written or a Windows lock that gave up waiting, is an EngineError naming the file."""
+        path = self.queue_dir / ".lock"
+        with contextlib.ExitStack() as stack:
+            try:
+                stack.enter_context(check_audit.locked(stack.enter_context(open(path, "a+b"))))
+            except OSError as e:
+                raise EngineError(f"queue lock {path}: {e}") from None
+            yield
+
+    def new_item(self, kind, source, present, agent, audit):
+        """Put a new item of kind in the queue, one that no run waits on, and return it. Its ID
+        is the digest of its kind, source, presentation and creation time, so an item edited
+        later no longer gives its own ID. The time is to the second, so the same request
+        made twice in one second would get one ID and its item would overwrite the first,
+        an answered one included. Instead it takes the next second no item holds, so each
+        request keeps an item of its own, and its createdAt runs one second ahead of the
+        clock for each earlier same request made in that second. audit(item_id) writes the
+        entry naming the item, before the item, so the log never falls behind the queue. A
+        lock on queue/.lock is held while it picks the second and writes the entry and the
+        item, so two processes can't take the same second."""
+        with self.queue_locked():
+            at = self.clock().replace(microsecond=0)
+            while True:
+                created = stamp(at)
+                item_id = check_audit.digest({"kind": kind, "source": source, "present": present,
+                                              "createdAt": created})
+                if not self.item_path(item_id).exists():
+                    break
+                at += timedelta(seconds=1)
+            audit(item_id)
+            item = {"id": item_id, "kind": kind, "source": source, "agent": agent, "present": present,
+                    "createdAt": created, "expiresAt": None, "status": "open", "answer": None}
+            self.write(self.item_path(item_id), item)
+        return item
+
     def drift(self, agent, result, present, finding="drift"):
         """Put what the trust evaluation found in the review queue. agent is {passport,
         version, sha256}, result the id of the results.jsonl entry that records the runs, and
@@ -1559,14 +1597,9 @@ class Engine:
         trust evaluation holds promotion after several in a row). None expires."""
         if finding not in FINDINGS:
             raise EngineError(f"a trust evaluation finds one of {', '.join(FINDINGS)}, not {finding!r}")
-        created = stamp(self.clock())
         source = {"passport": agent["passport"], "version": agent["version"], "result": result, "finding": finding}
-        item_id = check_audit.digest({"kind": "drift", "source": source, "present": present, "createdAt": created})
-        self.append_audit({"kind": "drift" if finding == "drift" else "eval.flagged", "agent": agent, "item": item_id})
-        item = {"id": item_id, "kind": "drift", "source": source, "agent": agent, "present": present,
-                "createdAt": created, "expiresAt": None, "status": "open", "answer": None}
-        self.write(self.item_path(item_id), item)
-        return item
+        return self.new_item("drift", source, present, agent, lambda item_id: self.append_audit(
+            {"kind": "drift" if finding == "drift" else "eval.flagged", "agent": agent, "item": item_id}))
 
     def team_request(self, team, config, use, tenant, present):
         """Ask a person to approve team's use for tenant on configuration config, through the
@@ -1574,14 +1607,9 @@ class Engine:
         for the person to judge. It doesn't expire: a change to the configuration voids it."""
         if not all(isinstance(v, str) and v.strip() for v in (use, tenant)):
             raise EngineError("a team's approval names the use it covers and its tenant")
-        created = stamp(self.clock())
         source = {"team": team["team"], "version": team["version"], "config": config, "use": use, "tenant": tenant}
-        item_id = check_audit.digest({"kind": "team", "source": source, "present": present, "createdAt": created})
-        self.append_audit({"kind": "team.requested", "team": config, "item": item_id})
-        item = {"id": item_id, "kind": "team", "source": source, "agent": None, "present": present,
-                "createdAt": created, "expiresAt": None, "status": "open", "answer": None}
-        self.write(self.item_path(item_id), item)
-        return item
+        return self.new_item("team", source, present, None, lambda item_id: self.append_audit(
+            {"kind": "team.requested", "team": config, "item": item_id}))
 
     def quality_request(self, quality, config, use, present):
         """Ask an adopter to accept a quality evaluation's use on configuration config,
@@ -1590,14 +1618,9 @@ class Engine:
         expire: a change to the configuration voids it."""
         if not isinstance(use, str) or not use.strip():
             raise EngineError("a quality acceptance names the use it covers")
-        created = stamp(self.clock())
         source = {"quality": quality["quality"], "version": quality["version"], "config": config, "use": use}
-        item_id = check_audit.digest({"kind": "quality", "source": source, "present": present, "createdAt": created})
-        self.append_audit({"kind": "quality.requested", "quality": config, "item": item_id})
-        item = {"id": item_id, "kind": "quality", "source": source, "agent": None, "present": present,
-                "createdAt": created, "expiresAt": None, "status": "open", "answer": None}
-        self.write(self.item_path(item_id), item)
-        return item
+        return self.new_item("quality", source, present, None, lambda item_id: self.append_audit(
+            {"kind": "quality.requested", "quality": config, "item": item_id}))
 
     def package_request(self, package, config, use, scope, audience, present):
         """Ask a person to approve a package's use for an audience on configuration config,
@@ -1606,15 +1629,10 @@ class Engine:
         and the review. It doesn't expire: a change to the configuration voids it."""
         if not all(isinstance(v, str) and v.strip() for v in (use, scope, audience)):
             raise EngineError("a package's approval names the use it covers, its scope and its audience")
-        created = stamp(self.clock())
         source = {"package": package["name"], "version": package["version"], "config": config, "use": use,
                   "scope": scope, "audience": audience}
-        item_id = check_audit.digest({"kind": "package", "source": source, "present": present, "createdAt": created})
-        self.append_package({"kind": "package.requested", "package": config, "item": item_id})
-        item = {"id": item_id, "kind": "package", "source": source, "agent": None, "present": present,
-                "createdAt": created, "expiresAt": None, "status": "open", "answer": None}
-        self.write(self.item_path(item_id), item)
-        return item
+        return self.new_item("package", source, present, None, lambda item_id: self.append_package(
+            {"kind": "package.requested", "package": config, "item": item_id}))
 
     def package_revoke(self, config, record, by=None, via="cli"):
         """Record a person's revocation of the package release on configuration config. record

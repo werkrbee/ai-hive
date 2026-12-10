@@ -371,6 +371,16 @@ baseline's per case) or `not-run` (an eval the ceiling refused). `status` is `op
 `answered` or `expired`, and `answer` is the answer as the run recorded it, or a cancel.
 Drift has no `expiresAt`.
 
+An item no run waits on, drift or a team, quality or package request, takes its ID from
+the digest of its kind, source, presentation and `createdAt`, so an edit to any of them
+shows. `createdAt` is to the second, so the same request made twice in one second would
+get one ID, and the second item would overwrite the first, an answered one included.
+Instead the second takes the next second no item holds, so its `createdAt` runs one
+second ahead of the clock for each earlier same request made in that second. The engine
+holds a lock on `queue/.lock` while it picks the second and writes the audit entry and the
+item, so two processes can't take the same second and the log stays in step with the
+queue. A failure to take the lock is refused with the lock's path.
+
 The run record stays the source of truth for an approval or an escalation. The engine
 writes the item after the record, and reading the queue brings each open item up to date
 with its run: an item whose pause is past its expiry expires its run, and one its run
