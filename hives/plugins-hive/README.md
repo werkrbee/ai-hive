@@ -225,7 +225,10 @@ person sees everything the approval would cover:
 
 A person approves or denies it with `review_queue.py`, and `record` then writes the release
 record to `packs/<pack>/results.jsonl` in knowledge-hive's results format. The answer itself
-is in the hash-chained audit log, with who gave it and how.
+is in the hash-chained audit log, with who gave it and how. When the same use was asked
+more than once, the request that counts is the latest in the audit log, not the one with
+the latest `createdAt`, which can run ahead of the clock (workflows-hive's `DESIGN.md`). A
+queue item the log doesn't name never counts ahead of one it names.
 
 ```bash
 python3 scripts/package_approval.py request web-discovery --target codex --scope project \

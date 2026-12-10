@@ -154,6 +154,19 @@ def asked(items, name, cfg, use, scope, audience):
             and i["source"].get("scope") == scope and i["source"].get("audience") == audience]
 
 
+def in_request_order(mine, entries):
+    """mine, the requests for one package, configuration, use, scope and audience, oldest
+    first in the order the audit log's package.requested entries were written, so the last
+    is the latest. createdAt can't order them: requests made in the same second tie, and the
+    engine moves a repeated request ahead to the next free second (workflows-hive DESIGN.md),
+    so it can run ahead of a different request made a real second later. An item the log
+    doesn't name comes before every item it names, so it's never the latest ahead of one;
+    items the log doesn't name keep their createdAt order. With no readable log (entries is
+    None) they keep createdAt order, and an approval is held anyway (see answer_logged)."""
+    seq = {e.get("item"): e.get("seq") for e in entries or () if e.get("kind") == "package.requested"}
+    return sorted(mine, key=lambda i: (i.get("id") in seq, seq.get(i.get("id"), 0)))
+
+
 def chained(audit):
     """The entries in the unbroken part of the audit log's hash chain, why there are none,
     and the problems check_audit.py finds in the log: (entries, None, problems), or
@@ -278,7 +291,7 @@ def held(name, target, use, scope, audience, items, hives=HIVES, targets=export_
                    f"looks at it with knowledge-hive's check_audit.py, as plugins-hive's README says under "
                    f"\"{RECOVERY}\"")
     out += queue_tampered(name, cfg, items, entries)
-    mine = asked(items, name, cfg, use, scope, audience)
+    mine = in_request_order(asked(items, name, cfg, use, scope, audience), entries)
     latest = mine[-1] if mine else None
     answer = (latest or {}).get("answer") or {}
     if latest is None:
@@ -406,7 +419,7 @@ def record(name, target, use, scope, audience, owner, items, at=None, hives=HIVE
     path = pack_path(name, packs)
     pack = json.loads(path.read_text())
     cfg, d = content(path, target, hives, targets)
-    item = asked(items, name, cfg, use, scope, audience)[-1]
+    item = in_request_order(asked(items, name, cfg, use, scope, audience), chained(audit)[0])[-1]
     _, enforcement = scope_support(path, scope, hives)
     at = at or datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
     commit = source_commit(hives)

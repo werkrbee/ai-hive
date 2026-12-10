@@ -286,6 +286,48 @@ class Approval(unittest.TestCase):
         held = self.held()
         self.assertTrue(any(f"queue item {denied['id']} was edited" in h for h in held), held)
 
+    # The latest request is the one the audit log wrote last.
+
+    def test_the_latest_request_is_the_one_the_log_wrote_last_whatever_its_creation_time(self):
+        """A request made three times in one second takes :00, :01 and :02; a different
+        request made a real second later takes :01, so createdAt alone puts it second-last."""
+        self.pack()
+        at = self.run.datetime(2026, 12, 9, 15, 30, tzinfo=self.run.timezone.utc)
+        self.e.clock = lambda: at
+        a = [self.request() for _ in range(3)]
+        at += self.run.timedelta(seconds=1)
+        b = pa.request(self.e, "web-discovery", "codex", USE, "project", "proj_web", OWNER,
+                       "PR with a second Patricia verdict", **self.kw())
+        self.assertEqual([i["createdAt"][-3:] for i in a + [b]], ["00Z", "01Z", "02Z", "01Z"])
+        self.approve(a[-1])
+        self.approve(b, "denied", reason="the second review found a problem")
+        items = self.e.items(None)
+        mine = pa.asked(items, "web-discovery", a[0]["source"]["config"], USE, "project", "proj_web")
+        self.assertEqual(mine[-1]["id"], a[-1]["id"])  # createdAt order alone takes A's approval
+        held = self.held()
+        self.assertTrue(any(f"its approval {b['id']} was denied" in h for h in held), held)
+        with self.assertRaisesRegex(ValueError, "was denied"):
+            self.record()
+        install = pa.install_holds("web-discovery", "codex", USE, "project", "proj_web", self.e.queue_dir,
+                                   self.e.audit_path, **self.kw())
+        self.assertEqual(install, held)
+        rows = pa.states("web-discovery", "codex", USE, "project", "proj_web", items, **self.kw(),
+                         audit=self.e.audit_path)
+        self.assertIn(f"its approval {b['id']} was denied", rows[1][1])
+
+    def test_a_request_the_log_doesnt_name_is_never_the_latest(self):
+        self.pack()
+        denied = self.approve(self.request(), "denied", reason="not for this team")
+        forged = {k: denied[k] for k in ("kind", "source", "present", "agent")}
+        forged.update(createdAt="2099-01-01T00:00:00Z", expiresAt=None, status="answered",
+                      answer=dict(denied["answer"], decision="approved", reason=None))
+        forged["id"] = ck.check_audit.digest({k: forged[k] for k in ("kind", "source", "present", "createdAt")})
+        self.e.write(self.e.item_path(forged["id"]), forged)
+        self.assertTrue(pa.intact(forged))
+        held = self.held()
+        self.assertTrue(any(f"its approval {denied['id']} was denied" in h for h in held), held)
+        self.assertFalse(any(forged["id"] in h for h in held), held)
+
     def test_a_corrupted_queue_item_stops_the_check(self):
         self.ship()
         denied = self.approve(self.request(), "denied", reason="no longer for this team")
