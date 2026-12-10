@@ -154,6 +154,29 @@ def asked(items, name, cfg, use, scope, audience):
             and i["source"].get("scope") == scope and i["source"].get("audience") == audience]
 
 
+def requested(entries, cfg):
+    """{item ID: seq} for each queue item the audit log's package.requested entries name for
+    the configuration cfg, in the order they were written. An entry for another
+    configuration doesn't name the item: the engine never writes one, since an item's ID is
+    the digest of its source, the configuration included."""
+    return {e.get("item"): e.get("seq") for e in entries or ()
+            if e.get("kind") == "package.requested" and e.get("package") == cfg}
+
+
+def in_request_order(mine, entries, cfg):
+    """mine, the requests for one package, configuration, use, scope and audience, oldest
+    first in the order the audit log's package.requested entries for cfg were written, so
+    the last is the latest. createdAt can't order them: requests made in the same second
+    tie, and the engine moves a repeated request ahead to the next free second
+    (workflows-hive DESIGN.md), so it can run ahead of a different request made a real
+    second later. An item the log doesn't name comes before every item it names, so it's
+    never the latest ahead of one; items the log doesn't name keep their createdAt order.
+    With no readable log (entries is None) they keep createdAt order, and an approval is
+    held anyway (see answer_logged)."""
+    seq = requested(entries, cfg)
+    return sorted(mine, key=lambda i: (i.get("id") in seq, seq.get(i.get("id"), 0)))
+
+
 def chained(audit):
     """The entries in the unbroken part of the audit log's hash chain, why there are none,
     and the problems check_audit.py finds in the log: (entries, None, problems), or
@@ -192,13 +215,12 @@ def queue_tampered(name, cfg, items, entries):
     log is the record; the queue is a copy anyone who can write the folder can change."""
     out = []
     ids = {i.get("id") for i in items}
-    named = [] if entries is None else \
-        [e["item"] for e in entries if e.get("kind") == "package.requested" and e.get("package") == cfg]
+    named = requested(entries, cfg)
     for i in items:  # whatever its stored kind: an edited kind would otherwise hide it
         if (i["source"].get("package") == name or i.get("id") in named) and not intact(i):
             out.append(f"queue item {i.get('id')} was edited after it was written: its contents no longer "
                        "give its ID")
-    for item_id in dict.fromkeys(named):
+    for item_id in named:
         if item_id not in ids:
             out.append(f"the audit log names queue item {item_id} for this configuration, but it's missing "
                        "from the queue, so its answer can't be read")
@@ -246,10 +268,11 @@ def answer_logged(entries, why, item):
 
 
 def held(name, target, use, scope, audience, items, hives=HIVES, targets=export_pack.TARGETS, packs=PACKS,
-         need_record=True, *, audit):
+         need_record=True, *, audit, chain=None):
     """What holds the package's use back, rechecked from the actual contents, or [] when it
     is approved. Missing, stale or revoked evidence holds it; nothing here opens it. audit is
-    the audit log that must back the person's answer."""
+    the audit log that must back the person's answer; chain is what chained(audit) returned,
+    when the caller has read it already and must act on the same reading."""
     path = pack_path(name, packs)
     if not path.is_file():
         return [f"no pack {name} under packs/"]
@@ -271,14 +294,14 @@ def held(name, target, use, scope, audience, items, hives=HIVES, targets=export_
         out.append(f"it isn't qualified for {target}: {why}")
     unsupported, _ = scope_support(path, scope, hives)
     out += [f"{scope} scope can't be honored: {u}" for u in unsupported]
-    entries, why, problems = chained(audit)
+    entries, why, problems = chain if chain is not None else chained(audit)
     if problems:  # a revocation removed, edited or cut off would otherwise read as none
         more = f", and {len(problems) - 1} more" if len(problems) > 1 else ""
         out.append(f"the audit log fails its check ({problems[0]}{more}); new use is held until a person "
                    f"looks at it with knowledge-hive's check_audit.py, as plugins-hive's README says under "
                    f"\"{RECOVERY}\"")
     out += queue_tampered(name, cfg, items, entries)
-    mine = asked(items, name, cfg, use, scope, audience)
+    mine = in_request_order(asked(items, name, cfg, use, scope, audience), entries, cfg)
     latest = mine[-1] if mine else None
     answer = (latest or {}).get("answer") or {}
     if latest is None:
@@ -400,13 +423,15 @@ def record(name, target, use, scope, audience, owner, items, at=None, hives=HIVE
     """Write the release record once a person approved and nothing else holds the use back.
     Returns the entry."""
     check_audience(audience)
-    reasons = held(name, target, use, scope, audience, items, hives, targets, packs, need_record=False, audit=audit)
+    chain = chained(audit)  # read once, so the item recorded is the one held() checked
+    reasons = held(name, target, use, scope, audience, items, hives, targets, packs, need_record=False, audit=audit,
+                   chain=chain)
     if reasons:
         raise ValueError("held: " + "; ".join(reasons))
     path = pack_path(name, packs)
     pack = json.loads(path.read_text())
     cfg, d = content(path, target, hives, targets)
-    item = asked(items, name, cfg, use, scope, audience)[-1]
+    item = in_request_order(asked(items, name, cfg, use, scope, audience), chain[0], cfg)[-1]
     _, enforcement = scope_support(path, scope, hives)
     at = at or datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
     commit = source_commit(hives)

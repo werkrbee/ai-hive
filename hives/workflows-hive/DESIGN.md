@@ -379,7 +379,9 @@ Instead the second takes the next second no item holds, so its `createdAt` runs 
 second ahead of the clock for each earlier same request made in that second. The engine
 holds a lock on `queue/.lock` while it picks the second and writes the audit entry and the
 item, so two processes can't take the same second and the log stays in step with the
-queue. A failure to take the lock is refused with the lock's path.
+queue. A failure to take the lock is refused with the lock's path. Since `createdAt` can run
+ahead of the clock, it doesn't say which of two requests came first; the order of their
+audit entries does.
 
 The run record stays the source of truth for an approval or an escalation. The engine
 writes the item after the record, and reading the queue brings each open item up to date
