@@ -166,7 +166,10 @@ hold the use until the team is valid, every required limit is enforced, its late
 on this configuration passed, every evaluated member passes its own promotion (exact-pin
 baseline, no drift, no critical hold), and a person has approved this use for this tenant
 on this configuration. One tenant's approval doesn't open another's
-([running a team's job](../workflows-hive/README.md#run-an-agent-teams-job)).
+([running a team's job](../workflows-hive/README.md#run-an-agent-teams-job)). When the
+same use was asked more than once, the answer that counts is the one to the request the
+audit log wrote last, not the one with the latest `createdAt`, which can run ahead of the
+clock (workflows-hive's `DESIGN.md`).
 
 ## Trust evaluation
 
@@ -322,6 +325,7 @@ independent separation is held, and says why. A passing result is evidence, not
 acceptance: one of the evaluation's adopters, never its evaluator, accepts the use as a
 `quality` item in the review queue, and `approval` holds it until then, until the latest
 result on this configuration passed, and while a candidate agent's own promotion is held.
+As for a team, the request that counts is the one the audit log wrote last.
 The design is in [`docs/assurance-loop.md`](../../docs/assurance-loop.md#quality-evidence).
 
 ### Lessons that outlive the model

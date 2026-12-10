@@ -205,10 +205,10 @@ class Boundary(Base):
 
     def test_a_use_that_needs_independence_is_held_in_a_checkout(self):
         self.write(dict(self.q, requires="independent"))
-        held = qm.approval(self.q, self.config(), USE, [], qdir=self.qdir, passports_dir=self.passports)
+        held = qm.approval(self.q, self.config(), USE, [], qdir=self.qdir, passports_dir=self.passports, audit=None)
         self.assertTrue(any("requires independent separation" in h and "not access control" in h for h in held))
         held = qm.approval(self.q, self.config(), USE, [], adapter="hosted", qdir=self.qdir,
-                           passports_dir=self.passports)
+                           passports_dir=self.passports, audit=None)
         self.assertTrue(any("isn't known" in h for h in held))
 
     def test_a_candidate_cannot_change_its_own_judge(self):
@@ -299,7 +299,8 @@ class Fixtures(Base):
         e = engine.Engine(self.tmp / "runs", log=lambda *a: None)
         item = e.quality_request(self.q, self.config(), USE, {"evidence": []})
         e.answer_item(item["id"], "approved", by="brief-judge")
-        held = qm.approval(self.q, self.config(), USE, e.items(None), qdir=self.qdir, passports_dir=self.passports)
+        held = qm.approval(self.q, self.config(), USE, e.items(None), qdir=self.qdir, passports_dir=self.passports,
+                           audit=e.audit_path)
         self.assertTrue(any("isn't one of its adopters" in h for h in held))
 
 
@@ -351,12 +352,29 @@ class Approval(Base):
 
     def held(self, use=USE, items=None):
         return qm.approval(self.q, self.config(), use, self.e.items(None) if items is None else items,
-                           qdir=self.qdir, passports_dir=self.passports)
+                           qdir=self.qdir, passports_dir=self.passports, audit=self.e.audit_path)
 
     def accept(self, by=OWNER, decision="approved"):
         item = self.e.quality_request(self.q, self.config(), USE, {"evidence": []})
         self.e.answer_item(item["id"], decision, by=by, reason=None if decision == "approved" else "not yet")
         return item
+
+    def test_the_latest_request_is_the_one_the_log_wrote_last_whatever_its_creation_time(self):
+        """A request made three times in one second takes :00, :01 and :02; a different
+        request made a real second later takes :01, so createdAt alone puts it second-last."""
+        self.record(self.judge().evaluate({t["id"]: good(t) for t in self.heldout}))
+        at = engine.datetime(2026, 12, 9, 15, 30, tzinfo=engine.timezone.utc)
+        self.e.clock = lambda: at
+        a = [self.e.quality_request(self.q, self.config(), USE, {"evidence": [], "review": "first"})
+             for _ in range(3)]
+        at += engine.timedelta(seconds=1)
+        b = self.e.quality_request(self.q, self.config(), USE, {"evidence": [], "review": "second"})
+        self.assertEqual([i["createdAt"][-3:] for i in a + [b]], ["00Z", "01Z", "02Z", "01Z"])
+        self.e.answer_item(a[-1]["id"], "approved", by=OWNER)
+        self.e.answer_item(b["id"], "denied", by=OWNER, reason="the second review found a problem")
+        self.assertEqual(self.e.items(None)[-1]["id"], a[-1]["id"])  # createdAt order alone takes A's acceptance
+        held = self.held()
+        self.assertTrue(any(f"its acceptance {b['id']} was denied" in h for h in held), held)
 
     def test_an_adopter_accepts_a_passed_evaluation_on_its_configuration(self):
         self.assertTrue(any("no evaluation is recorded" in h for h in self.held()))

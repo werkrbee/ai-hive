@@ -359,5 +359,51 @@ class InKnowledge(Log):
         self.assertEqual(knowledge.check(k), ["audit.jsonl:2: entry 2 was edited: its hash doesn't match its contents"])
 
 
+class RequestOrder(Log):
+    """Which request for one configuration is the latest: the one whose request entry the
+    log wrote last, whatever its createdAt says."""
+
+    CFG, OTHER = "sha256:" + "a" * 64, "sha256:" + "b" * 64
+
+    def item(self, n, created):
+        return {"id": f"sha256:{n:064x}", "kind": "team", "createdAt": created}
+
+    def ask(self, item, config=None):
+        return audit.append(self.log, {"kind": "team.requested", "team": config or self.CFG, "item": item["id"]})
+
+    def order(self, items):
+        return [i["id"] for i in audit.in_request_order(items, audit.chained_entries(self.log), "team", self.CFG)]
+
+    def test_the_log_orders_requests_whatever_their_creation_time(self):
+        a, b = self.item(1, "2026-12-09T15:30:02Z"), self.item(2, "2026-12-09T15:30:01Z")
+        self.ask(a)
+        self.ask(b)
+        self.assertEqual(self.order([b, a]), [a["id"], b["id"]])
+
+    def test_an_item_the_log_doesnt_name_is_never_the_latest(self):
+        named, unnamed, other = self.item(1, "2026-12-09T15:30:00Z"), self.item(2, "2099-01-01T00:00:00Z"), \
+            self.item(3, "2099-01-01T00:00:01Z")
+        self.ask(named)
+        self.ask(other, config=self.OTHER)  # an entry for another configuration doesn't name it
+        self.assertEqual(self.order([named, unnamed, other]), [unnamed["id"], other["id"], named["id"]])
+
+    def test_an_entry_past_a_break_doesnt_name_an_item(self):
+        a, b = self.item(1, "2026-12-09T15:30:00Z"), self.item(2, "2026-12-09T15:30:01Z")
+        self.ask(a)
+        self.ask(b)
+        lines = self.lines()
+        first = json.loads(lines[0])
+        first["at"] = "2020-01-01T00:00:00Z"  # edited: the chain breaks at entry 1
+        self.rewrite([json.dumps(first)] + lines[1:])
+        self.assertEqual(audit.chained_entries(self.log), [])
+        self.assertEqual(self.order([b, a]), [b["id"], a["id"]])  # no entry names either: they keep their order
+
+    def test_without_a_readable_log_requests_keep_their_order(self):
+        self.log.unlink()
+        self.assertIsNone(audit.chained_entries(self.log))
+        a, b = self.item(1, "2026-12-09T15:30:00Z"), self.item(2, "2026-12-09T15:30:01Z")
+        self.assertEqual(self.order([a, b]), [a["id"], b["id"]])
+
+
 if __name__ == "__main__":
     unittest.main()

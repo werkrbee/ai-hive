@@ -252,6 +252,54 @@ def check_runs(chain, runs, name="audit.jsonl"):
     return errors
 
 
+def chained_entries(path):
+    """The entries of the log at path in the unbroken part of its hash chain, oldest first,
+    or None when there is no readable log. An entry past the first break doesn't count."""
+    path = Path(path)
+    try:
+        text = path.read_text(encoding="utf-8")
+    except (OSError, UnicodeDecodeError):
+        return None
+    _, chain = check_text(text, path.name)
+    entries = []
+    for line in text.splitlines():
+        try:
+            e = json.loads(line)
+        except ValueError:
+            continue
+        if isinstance(e, dict) and chain.get(e.get("seq")) == e.get("hash"):
+            entries.append(e)
+    return entries
+
+
+# For each kind of queue item a request makes: the entry that records the request, and the
+# field in it that names the item's configuration.
+REQUESTS = {"package": ("package.requested", "package"), "team": ("team.requested", "team"),
+            "quality": ("quality.requested", "quality")}
+
+
+def requested(entries, kind, config):
+    """{item ID: seq} for each queue item of kind that the log's request entries in entries
+    name for configuration config, in the order they were written. An entry for another
+    configuration doesn't name the item: the engine never writes one, since an item's ID is
+    the digest of its source, the configuration included."""
+    entry_kind, field = REQUESTS[kind]
+    return {e.get("item"): e.get("seq") for e in entries or ()
+            if e.get("kind") == entry_kind and e.get(field) == config}
+
+
+def in_request_order(items, entries, kind, config):
+    """items, the requests of kind for one configuration config, oldest first in the order
+    the log's request entries for them were written, so the last is the latest. createdAt
+    can't order them: requests made in the same second tie, and the engine moves a repeated
+    request ahead to the next free second (workflows-hive DESIGN.md), so it can run ahead of
+    a different request made a real second later. An item the log doesn't name comes before
+    every item it names, so it's never the latest ahead of one; items the log doesn't name
+    keep their order. With no readable log (entries is None) they all keep their order."""
+    seq = requested(entries, kind, config)
+    return sorted(items, key=lambda i: (i.get("id") in seq, seq.get(i.get("id"), 0)))
+
+
 PACKAGE_KINDS = ("package.requested", "package.answered", "package.revoked")
 
 

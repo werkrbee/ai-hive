@@ -11,7 +11,7 @@ import sys
 import tempfile
 import time
 import unittest
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from unittest import mock
 
@@ -127,6 +127,26 @@ class Gate(TeamBase):
         self.assertEqual(kinds.count("team.requested"), 2)
         self.assertEqual(kinds.count("team.answered"), 2)
         self.assertEqual(engine.check_audit.check(log), [])
+
+    def test_the_latest_request_is_the_one_the_log_wrote_last_whatever_its_creation_time(self):
+        """A request made three times in one second takes :00, :01 and :02; a different
+        request made a real second later takes :01, so createdAt alone puts it second-last."""
+        self.evidence()
+        at = datetime(2026, 12, 9, 15, 30, tzinfo=timezone.utc)
+        self.e.clock = lambda: at
+
+        def ask(review):
+            return self.e.team_request(self.team(), self.config(), USE, "tenant-a",
+                                       {"owner": "@werkrbee", "review": review})
+        a = [ask("first") for _ in range(3)]
+        at += timedelta(seconds=1)
+        b = ask("second")
+        self.assertEqual([i["createdAt"][-3:] for i in a + [b]], ["00Z", "01Z", "02Z", "01Z"])
+        self.e.answer_item(a[-1]["id"], "approved", by="ci")
+        self.e.answer_item(b["id"], "denied", by="ci", reason="the second review found a problem")
+        self.assertEqual(self.e.items(None)[-1]["id"], a[-1]["id"])  # createdAt order alone takes A's approval
+        with self.assertRaisesRegex(engine.EngineError, f"its approval {b['id']} was denied"):
+            self.lead()
 
     def test_one_tenants_approval_doesnt_open_another_tenants_job_or_another_use(self):
         self.approved(tenant="tenant-a")

@@ -523,10 +523,12 @@ def evidence(q, cfg, qdir=QUALITY_DIR):
     return found
 
 
-def approval(q, cfg, use, items, adapter="checkout", qdir=QUALITY_DIR, passports_dir=PASSPORTS_DIR):
+def approval(q, cfg, use, items, adapter="checkout", qdir=QUALITY_DIR, passports_dir=PASSPORTS_DIR, *, audit):
     """What holds the use back, given the review queue's items, or [] when it is accepted.
     Missing or stale evidence holds it, as does an answer from anyone but an adopter who
-    isn't also an evaluator; nothing here opens it."""
+    isn't also an evaluator; nothing here opens it. audit is the audit log, whose
+    quality.requested entries say which request is the latest; with none (None, or no
+    readable log) the requests keep the queue's createdAt order."""
     held = []
     met, gives, says = boundary(q, adapter)
     if not met:
@@ -549,6 +551,8 @@ def approval(q, cfg, use, items, adapter="checkout", qdir=QUALITY_DIR, passports
                 held.append(f"candidate {persona}: {e}")
     asked = [i for i in items if i["kind"] == "quality" and i["source"].get("quality") == q["quality"]
              and i["source"].get("config") == cfg and i["source"].get("use") == use]
+    asked = ck.check_audit.in_request_order(asked, None if audit is None else ck.check_audit.chained_entries(audit),
+                                            "quality", cfg)
     latest = asked[-1] if asked else None
     answer = (latest or {}).get("answer") or {}
     if latest is None:
@@ -681,7 +685,7 @@ def main(argv=None):
             "report": report(q, cfg, found)})
         print(f"asked: {item['id']}; an adopter answers it with review_queue.py approve or deny")
         return 0
-    held = approval(q, cfg, args.use, e.items(None))
+    held = approval(q, cfg, args.use, e.items(None), audit=e.audit_path)
     for why in held:
         print(f"held: {why}")
     if not held:
