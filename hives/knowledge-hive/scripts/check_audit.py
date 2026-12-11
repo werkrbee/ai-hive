@@ -252,6 +252,118 @@ def check_runs(chain, runs, name="audit.jsonl"):
     return errors
 
 
+def chained_entries(path):
+    """(entries, problems) for the log at path: its entries in the unbroken part of the
+    hash chain, oldest first, and the problems check_text finds in it, or, when it has
+    none, those its package anchor shows (check_packages). (None, []) when there is no
+    readable log. An entry past the first break doesn't count, and a log with problems
+    can't be trusted for what it no longer holds: an entry cut off its end, or past an
+    edit, reads as never written."""
+    path = Path(path)
+    try:
+        text = path.read_text(encoding="utf-8")
+    except (OSError, UnicodeDecodeError):
+        return None, []
+    problems, chain = check_text(text, path.name)
+    problems = problems or check_packages(text, chain, path, path.name)
+    entries = []
+    for line in text.splitlines():
+        try:
+            e = json.loads(line)
+        except ValueError:
+            continue
+        if isinstance(e, dict) and chain.get(e.get("seq")) == e.get("hash"):
+            entries.append(e)
+    return entries, problems
+
+
+# For each kind of queue item a request makes: the entry that records the request, and the
+# field in it that names the item's configuration.
+REQUESTS = {"package": ("package.requested", "package"), "team": ("team.requested", "team"),
+            "quality": ("quality.requested", "quality")}
+
+
+def requested(entries, kind, config):
+    """{item ID: seq} for each queue item of kind that the log's request entries in entries
+    name for configuration config, in the order they were written. An entry for another
+    configuration doesn't name the item: the engine never writes one, since an item's ID is
+    the digest of its source, the configuration included."""
+    entry_kind, field = REQUESTS[kind]
+    return {e.get("item"): e.get("seq") for e in entries or ()
+            if e.get("kind") == entry_kind and e.get(field) == config}
+
+
+def in_request_order(items, entries, kind, config):
+    """items, the requests of kind for one configuration config, oldest first in the order
+    the log's request entries for them were written, so the last is the latest. createdAt
+    can't order them: requests made in the same second tie, and the engine moves a repeated
+    request ahead to the next free second (workflows-hive DESIGN.md), so it can run ahead of
+    a different request made a real second later. An item the log doesn't name comes before
+    every item it names, so it's never the latest ahead of one; items the log doesn't name
+    keep their order. With no readable log (entries is None) they all keep their order."""
+    seq = requested(entries, kind, config)
+    return sorted(items, key=lambda i: (i.get("id") in seq, seq.get(i.get("id"), 0)))
+
+
+STAMP = "%Y-%m-%dT%H:%M:%SZ"  # an entry's at, and a queue item's createdAt
+
+
+def current(items, entries, kind, config):
+    """items, the requests of kind for configuration config, without those made before the
+    log's first entry, which belong to a log a person archived and no longer count: with
+    nothing newer, the use is held as never asked, and asking again opens it once a person
+    answers. A request is from before the log when the log doesn't name it and its
+    createdAt is earlier than the log's first entry, or when an identical request (kind,
+    source and presentation) created one second before it is from before the log: the
+    engine moves a request made again in the same second to the next free second, so its
+    createdAt can run past the moment the log was archived. A request the log names always
+    counts. With no readable log or no entries, every request counts. The rule trusts the
+    clock of whoever wrote the log's first entry: one running fast could make a request
+    whose entry was lost in the log's first moments read as older, and then it no longer
+    counts, so the use is held or another answer decides."""
+    if not entries:
+        return list(items)
+    start, seq = entries[0].get("at") or "", requested(entries, kind, config)
+
+    def same(i):
+        return json.dumps([i.get("kind"), i.get("source"), i.get("present")], sort_keys=True)
+    unnamed = sorted((i for i in items if i.get("id") not in seq), key=lambda i: i.get("createdAt") or "")
+    by = {(same(i), i.get("createdAt")): i for i in unnamed}
+    before = set()
+    for i in unnamed:  # oldest first, so a request's copy one second earlier is decided before it
+        created = i.get("createdAt") or ""
+        try:
+            earlier = (datetime.datetime.strptime(created, STAMP) - datetime.timedelta(seconds=1)).strftime(STAMP)
+        except ValueError:
+            continue  # no time to compare: it counts, and unordered holds on it
+        prev = by.get((same(i), earlier))
+        if created < start or (prev is not None and prev.get("id") in before):
+            before.add(i.get("id"))
+    return [i for i in items if i.get("id") not in before]
+
+
+def unordered(items, entries, problems, kind, config, path):
+    """Why the log at path can't say which of items, the requests of kind for configuration
+    config that count (current), is the latest, or [] when it can: there is no readable
+    log, the log fails its check (problems), or it doesn't name one of them. Every request
+    the engine makes writes its entry first, so a request since the log began that it
+    doesn't name was written outside the engine, or its entry was lost, and an answer to a
+    later request could be what was lost; a log restored from an older copy is one. A
+    caller holds the use while this isn't empty. Nothing to order (no items) is never
+    held."""
+    if not items:
+        return []
+    if entries is None:
+        return [f"there's no readable audit log at {path}, so which request is the latest can't be told"]
+    if problems:
+        more = f", and {len(problems) - 1} more" if len(problems) > 1 else ""
+        return [f"the audit log fails its check ({problems[0]}{more}), so which request is the latest can't be "
+                "told; a person looks at it with knowledge-hive's check_audit.py"]
+    seq = requested(entries, kind, config)
+    return [f"request {i.get('id')} isn't in the audit log, so which request is the latest can't be told"
+            for i in items if i.get("id") not in seq]
+
+
 PACKAGE_KINDS = ("package.requested", "package.answered", "package.revoked")
 
 

@@ -166,7 +166,16 @@ hold the use until the team is valid, every required limit is enforced, its late
 on this configuration passed, every evaluated member passes its own promotion (exact-pin
 baseline, no drift, no critical hold), and a person has approved this use for this tenant
 on this configuration. One tenant's approval doesn't open another's
-([running a team's job](../workflows-hive/README.md#run-an-agent-teams-job)).
+([running a team's job](../workflows-hive/README.md#run-an-agent-teams-job)). When the
+same use was asked more than once, the answer that counts is the one to the request the
+audit log wrote last, not the one with the latest `createdAt`, which can run ahead of the
+clock ([the review queue](../workflows-hive/DESIGN.md#the-review-queue)). While the log
+can't say which request that is, the use is held: there's no readable log, it fails
+knowledge-hive's `check_audit.py`, its package anchor included, or it doesn't name a request
+made since it began, as when an older copy was restored. plugins-hive's README says what a
+person does, under "When the audit log fails its check". After the log is archived, ask
+for the use again: a request made before the new log began doesn't count, so the answer to
+the new one decides.
 
 ## Trust evaluation
 
@@ -322,6 +331,8 @@ independent separation is held, and says why. A passing result is evidence, not
 acceptance: one of the evaluation's adopters, never its evaluator, accepts the use as a
 `quality` item in the review queue, and `approval` holds it until then, until the latest
 result on this configuration passed, and while a candidate agent's own promotion is held.
+As for a team, the request that counts is the one the audit log wrote last, and while the
+log can't say which that is, the use is held.
 The design is in [`docs/assurance-loop.md`](../../docs/assurance-loop.md#quality-evidence).
 
 ### Lessons that outlive the model

@@ -11,7 +11,7 @@ import sys
 import tempfile
 import time
 import unittest
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from unittest import mock
 
@@ -127,6 +127,98 @@ class Gate(TeamBase):
         self.assertEqual(kinds.count("team.requested"), 2)
         self.assertEqual(kinds.count("team.answered"), 2)
         self.assertEqual(engine.check_audit.check(log), [])
+
+    def test_the_latest_request_is_the_one_the_log_wrote_last_whatever_its_creation_time(self):
+        """A request made three times in one second takes :00, :01 and :02; a different
+        request made a real second later takes :01, so createdAt alone puts it second-last."""
+        self.evidence()
+        at = datetime(2026, 12, 9, 15, 30, tzinfo=timezone.utc)
+        self.e.clock = lambda: at
+
+        def ask(review):
+            return self.e.team_request(self.team(), self.config(), USE, "tenant-a",
+                                       {"owner": "@werkrbee", "review": review})
+        a = [ask("first") for _ in range(3)]
+        at += timedelta(seconds=1)
+        b = ask("second")
+        self.assertEqual([i["createdAt"][-3:] for i in a + [b]], ["00Z", "01Z", "02Z", "01Z"])
+        self.e.answer_item(a[-1]["id"], "approved", by="ci")
+        self.e.answer_item(b["id"], "denied", by="ci", reason="the second review found a problem")
+        self.assertEqual(self.e.items(None)[-1]["id"], a[-1]["id"])  # createdAt order alone takes A's approval
+        with self.assertRaisesRegex(engine.EngineError, f"its approval {b['id']} was denied"):
+            self.lead()
+
+    def denied_later(self):
+        """A approved, then B, for the same use, denied: B's denial is what holds the job.
+        Returns B and the audit log's lines, B's team.requested entry at its index."""
+        self.approved()
+        b = self.ask()
+        self.e.answer_item(b["id"], "denied", by="ci", reason="no longer")
+        with self.assertRaisesRegex(engine.EngineError, "was denied \\(no longer\\)"):
+            self.lead()
+        lines = self.e.audit_path.read_text().splitlines(keepends=True)
+        at = next(n for n, line in enumerate(lines) if json.loads(line).get("item") == b["id"])
+        return b, lines, at
+
+    def test_a_log_cut_before_a_later_denial_holds_the_job(self):
+        b, lines, at = self.denied_later()
+        self.e.audit_path.write_text("".join(lines[:at]))  # as an older backup restored would
+        with self.assertRaisesRegex(engine.EngineError, f"request {b['id']} isn't in the audit log"):
+            self.lead()
+
+    def test_a_log_edited_before_a_later_denial_holds_the_job(self):
+        b, lines, at = self.denied_later()
+        entry = json.loads(lines[at])
+        entry["team"] = "sha256:" + "0" * 64  # its hash no longer matches: the chain breaks here
+        self.e.audit_path.write_text("".join(lines[:at]) + json.dumps(entry) + "\n" + "".join(lines[at + 1:]))
+        with self.assertRaisesRegex(engine.EngineError, "the audit log fails its check"):
+            self.lead()
+
+    def test_without_a_readable_log_the_job_is_held(self):
+        self.denied_later()
+        self.e.audit_path.unlink()
+        with self.assertRaisesRegex(engine.EngineError, "there's no readable audit log"):
+            self.lead()
+
+    def test_asking_again_after_an_archive_opens_the_job(self):
+        real = self.e.clock  # the old requests were made long before the new log begins
+        self.e.clock = lambda: datetime(2026, 1, 5, tzinfo=timezone.utc)
+        self.approved()
+        self.lead()
+        self.e.clock = real
+        self.e.audit_path.rename(self.e.audit_path.with_name("archived.jsonl"))  # as a person archiving it does
+        with self.assertRaisesRegex(engine.EngineError, "there's no readable audit log"):
+            self.lead()
+        asked = self.ask()
+        with self.assertRaisesRegex(engine.EngineError, "is waiting for a person"):
+            self.lead()  # the old requests don't hold, and the new one decides
+        self.e.answer_item(asked["id"], "approved", by="ci")
+        self.assertEqual(self.lead()["team"]["tenant"], "tenant-a")
+
+    def test_an_archive_with_nothing_asked_since_holds_the_job(self):
+        real = self.e.clock
+        self.e.clock = lambda: datetime(2026, 1, 5, tzinfo=timezone.utc)
+        self.approved()
+        self.e.clock = real
+        self.e.audit_path.rename(self.e.audit_path.with_name("archived.jsonl"))
+        self.ask(tenant="tenant-b")  # an unrelated request starts the new log
+        with self.assertRaisesRegex(engine.EngineError, "no person has approved"):
+            self.lead()  # the approval in the archived log no longer counts
+
+    def test_a_request_repeated_just_before_an_archive_doesnt_hold_once_asked_again(self):
+        """Made three times in the second before the archive, the request's copies take that
+        second and the next two, so two of them are no earlier than the new log's start."""
+        self.evidence()
+        just_before = datetime.now(timezone.utc).replace(microsecond=0) - timedelta(seconds=1)
+        real = self.e.clock
+        self.e.clock = lambda: just_before
+        copies = [self.ask() for _ in range(3)]
+        self.assertEqual(len({c["createdAt"] for c in copies}), 3)
+        self.e.clock = real
+        self.e.audit_path.rename(self.e.audit_path.with_name("archived.jsonl"))
+        asked = self.ask()
+        self.e.answer_item(asked["id"], "approved", by="ci")
+        self.assertEqual(self.lead()["team"]["tenant"], "tenant-a")
 
     def test_one_tenants_approval_doesnt_open_another_tenants_job_or_another_use(self):
         self.approved(tenant="tenant-a")

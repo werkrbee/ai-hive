@@ -359,5 +359,115 @@ class InKnowledge(Log):
         self.assertEqual(knowledge.check(k), ["audit.jsonl:2: entry 2 was edited: its hash doesn't match its contents"])
 
 
+class RequestOrder(Log):
+    """Which request for one configuration is the latest: the one whose request entry the
+    log wrote last, whatever its createdAt says, and when the log can't say."""
+
+    CFG, OTHER = "sha256:" + "a" * 64, "sha256:" + "b" * 64
+
+    def item(self, n, created, present="first"):
+        return {"id": f"sha256:{n:064x}", "kind": "team", "source": {"team": "triage", "config": self.CFG},
+                "present": {"review": present}, "createdAt": created}
+
+    def ask(self, item, config=None):
+        return audit.append(self.log, {"kind": "team.requested", "team": config or self.CFG, "item": item["id"]})
+
+    def order(self, items):
+        entries, _ = audit.chained_entries(self.log)
+        return [i["id"] for i in audit.in_request_order(items, entries, "team", self.CFG)]
+
+    def unordered(self, items):
+        entries, problems = audit.chained_entries(self.log)
+        return audit.unordered(items, entries, problems, "team", self.CFG, self.log)
+
+    def current(self, items):
+        return [i["id"] for i in audit.current(items, audit.chained_entries(self.log)[0], "team", self.CFG)]
+
+    def since_start(self, seconds):
+        """A createdAt the given seconds after the log's first entry (before it, if negative)."""
+        start = audit.datetime.datetime.strptime(json.loads(self.lines()[0])["at"], audit.STAMP)
+        return (start + audit.datetime.timedelta(seconds=seconds)).strftime(audit.STAMP)
+
+    def test_every_request_kind_is_one_the_log_knows(self):
+        for entry_kind, field in audit.REQUESTS.values():
+            self.assertIn(field, audit.KINDS[entry_kind])
+
+    def test_the_log_orders_requests_whatever_their_creation_time(self):
+        a, b = self.item(1, "2099-01-01T00:00:02Z"), self.item(2, "2099-01-01T00:00:01Z")
+        self.ask(a)
+        self.ask(b)
+        self.assertEqual(self.order([b, a]), [a["id"], b["id"]])
+        self.assertEqual(self.unordered([b, a]), [])
+
+    def test_an_item_the_log_doesnt_name_is_never_the_latest_and_holds(self):
+        named, unnamed, other = self.item(1, "2099-01-01T00:00:00Z"), self.item(2, "2099-01-01T00:00:00Z"), \
+            self.item(3, "2099-01-01T00:00:01Z")
+        self.ask(named)
+        self.ask(other, config=self.OTHER)  # an entry for another configuration doesn't name it
+        self.assertEqual(self.order([named, unnamed, other]), [unnamed["id"], other["id"], named["id"]])
+        self.assertEqual(self.unordered([named, unnamed, other]),
+                         [f"request {i['id']} isn't in the audit log, so which request is the latest can't be told"
+                          for i in (unnamed, other)])
+
+    def test_a_break_between_two_requests_holds(self):
+        a, b = self.item(1, "2099-01-01T00:00:00Z"), self.item(2, "2099-01-01T00:00:01Z")
+        self.ask(a)
+        self.ask(b)
+        lines = self.lines()
+        last = json.loads(lines[-1])
+        last["team"] = self.OTHER  # B's entry edited: the chain breaks there
+        self.rewrite(lines[:-1] + [json.dumps(last)])
+        entries, problems = audit.chained_entries(self.log)
+        self.assertNotIn(b["id"], [e.get("item") for e in entries])
+        self.assertEqual(self.order([a, b]), [b["id"], a["id"]])  # B reads as never asked
+        held = self.unordered([a, b])
+        self.assertEqual(len(held), 1)
+        self.assertIn("the audit log fails its check", held[0])
+
+    def test_a_log_cut_before_the_last_request_holds(self):
+        a, b = self.item(1, "2099-01-01T00:00:00Z"), self.item(2, "2099-01-01T00:00:01Z")
+        self.ask(a)
+        self.ask(b)
+        self.rewrite(self.lines()[:-1])  # the chain is whole, but B's entry is gone
+        self.assertEqual(audit.chained_entries(self.log)[1], [])
+        self.assertEqual(self.unordered([a, b]),
+                         [f"request {b['id']} isn't in the audit log, so which request is the latest can't be told"])
+
+    def test_a_request_from_before_the_log_began_no_longer_counts(self):
+        """A log a person archived took its requests' entries with it: they no longer count,
+        whatever their answers, and a request asked again in the new log decides."""
+        old, planted, new = self.item(1, "2000-01-01T00:00:00Z"), self.item(2, "2020-01-01T00:00:00Z", "x"), \
+            self.item(3, "2099-01-01T00:00:00Z")
+        self.assertEqual(self.current([old, planted]), [])
+        self.ask(new)
+        self.assertEqual(self.current([new, old, planted]), [new["id"]])
+        self.assertEqual(self.unordered([new]), [])
+
+    def test_copies_moved_past_the_logs_start_follow_the_request_they_copy(self):
+        """The same request made three times in the second before an archive takes that
+        second and the next two, so two of its copies are no earlier than the new log's start."""
+        copies = [self.item(n, self.since_start(n - 2)) for n in (1, 2, 3)]
+        other = self.item(4, self.since_start(0), present="second")  # not a copy: its entry was lost
+        self.assertEqual(self.current(copies + [other]), [other["id"]])
+        held = self.unordered([other])
+        self.assertEqual(len(held), 1)
+        self.assertIn(f"request {other['id']} isn't in the audit log", held[0])
+        gap = [self.item(5, self.since_start(-1)), self.item(6, self.since_start(1))]  # a second apart from no copy
+        self.assertEqual(self.current(gap), [gap[1]["id"]])
+
+    def test_a_named_request_always_counts(self):
+        named = self.item(1, "2000-01-01T00:00:00Z")
+        self.ask(named)
+        self.assertEqual(self.current([named]), [named["id"]])
+
+    def test_without_a_readable_log_requests_hold(self):
+        self.log.unlink()
+        self.assertEqual(audit.chained_entries(self.log), (None, []))
+        a, b = self.item(1, "2099-01-01T00:00:00Z"), self.item(2, "2099-01-01T00:00:01Z")
+        self.assertEqual(self.order([a, b]), [a["id"], b["id"]])
+        self.assertEqual(self.unordered([a, b]),
+                         [f"there's no readable audit log at {self.log}, so which request is the latest can't be told"])
+        self.assertEqual(self.unordered([]), [])  # nothing to order is never held
+
 if __name__ == "__main__":
     unittest.main()
