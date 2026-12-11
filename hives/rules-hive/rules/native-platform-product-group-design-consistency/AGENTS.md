@@ -17,7 +17,7 @@ rules-hive's installer writes one ruleset to each file it targets and replaces w
 was there, and most harnesses read a single shared file (`AGENTS.md`, `CLAUDE.md`,
 `.github/copilot-instructions.md`, `GEMINI.md`). So join the two rulesets into those
 files yourself, the Charter first, and don't run the installer over them afterwards.
-Cursor, Devin Desktop and Cline are the exceptions: each keeps one rule file per
+Grok Build, Devin Desktop and Cline are the exceptions: each keeps one rule file per
 ruleset, so the installer can write both side by side when it's run with
 `--harness` naming that harness alone.
 

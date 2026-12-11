@@ -153,9 +153,9 @@ def money(v):
 
 def fee_for(t, m):
     """The fee a row's tokens add to model M: the row's fee, 0 when M is exempt because its
-    cached rate is under the row's fee_exempt_below (Cursor's Token Rate spares a model
+    cached rate is under the row's fee_exempt_below (Grok Build's Token Rate spares a model
     whose cache reads cost under $0.10), or None when that can't be told because M's cached
-    rate isn't recorded. Cursor asks for every pricing tier to be under the threshold; a
+    rate isn't recorded. Grok Build asks for every pricing tier to be under the threshold; a
     model's row records one tier, the one its name gives, so check a model's other tiers
     before quoting it as exempt."""
     fee, below = t.get("fee", 0), t.get("fee_exempt_below")

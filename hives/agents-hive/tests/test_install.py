@@ -1,5 +1,5 @@
 """Tests for install.py's per-harness rendering: for Codex an agent becomes one TOML file
-whose prompt is developer_instructions, whatever characters the prompt holds; for Cursor a
+whose prompt is developer_instructions, whatever characters the prompt holds; for Grok Build a
 read-only agent gets readonly: true; for Antigravity an agent carries no tools list, and an
 agent with one is warned about, as for Codex; for Devin, Kiro and Cline an agent's tools carry
 over under the harness's own names, and for OpenCode the tools it lacks become deny rules.
@@ -71,8 +71,8 @@ class CodexTomlTest(unittest.TestCase):
             self.assertNotIn("model", keys)
         self.assertIn("which Antigravity reads", install.unenforced({"tools": "Read"}, "agents"))
 
-    def test_cursor_agents_are_readonly_when_their_tools_cannot_write(self):
-        tmpl, keys, fallback, fmt = install.agent_target("cursor")
+    def test_grok_build_agents_are_readonly_when_their_tools_cannot_write(self):
+        tmpl, keys, fallback, fmt = install.agent_target("grok-build")
         self.assertIn("readonly", keys)
         out = install.render({"description": "d", "tools": "Read, Grep, Glob"}, "Body.\n", keys, "explore")
         self.assertIn("\nreadonly: true\n", out)
@@ -81,8 +81,8 @@ class CodexTomlTest(unittest.TestCase):
         self.assertNotIn("readonly", writer)
         self.assertIsNone(install.readonly({"description": "no tools list"}))
 
-    def test_cursor_scoped_tools_and_delegates_are_possible_writers(self):
-        keys = install.agent_target("cursor")[1]
+    def test_grok_build_scoped_tools_and_delegates_are_possible_writers(self):
+        keys = install.agent_target("grok-build")[1]
         for tool in ("Bash(git:*)", " Edit(src/*) ", "Task", "Agent",
                      " Task(explore) ", "AGENT(code-review)",
                      "mcp__github__create_pull_request", "MCP__FILESYSTEM__WRITE_FILE(path)",
@@ -90,17 +90,17 @@ class CodexTomlTest(unittest.TestCase):
             with self.subTest(tool=tool):
                 fm = {"description": "d", "tools": f"Read, {tool}, Grep"}
                 self.assertIsNone(install.readonly(fm))
-                out = install.render(fm, "Body.\n", keys, "worker", "cursor")
+                out = install.render(fm, "Body.\n", keys, "worker", "grok-build")
                 self.assertNotIn("readonly:", out)
                 self.assertNotIn("tools:", out)
 
-    def test_cursor_scoped_reads_stay_readonly_and_empty_lists_keep_defaults(self):
-        keys = install.agent_target("cursor")[1]
+    def test_grok_build_scoped_reads_stay_readonly_and_empty_lists_keep_defaults(self):
+        keys = install.agent_target("grok-build")[1]
         for tools in ("Read, Grep, Glob", " read(src/*), GREP(pattern), Glob(**/*.py) "):
             with self.subTest(tools=tools):
                 fm = {"tools": tools}
                 self.assertEqual(install.readonly(fm), "true")
-                self.assertIn("\nreadonly: true\n", install.render(fm, "Body.\n", keys, "reader", "cursor"))
+                self.assertIn("\nreadonly: true\n", install.render(fm, "Body.\n", keys, "reader", "grok-build"))
         for tools in ("", " , "):
             with self.subTest(tools=tools):
                 self.assertIsNone(install.readonly({"tools": tools}))

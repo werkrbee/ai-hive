@@ -36,7 +36,7 @@ workflows-hive/
 │   ├── approved-word-count/workflow.json
 │   └── budgeted-word-count/workflow.json
 ├── adapters/                     # WHERE they run — harness taxonomy & overrides
-│   ├── claude-code/  cursor/  codex/  gemini-cli/  goose/  opencode/
+│   ├── claude-code/  grok-build/  codex/  gemini-cli/  goose/  opencode/
 │   ├── devin-desktop/  kiro/  cline/
 │   ├── databricks-genie-code/  snowflake-cortex-code/   # data workspaces
 │   └── github-copilot/

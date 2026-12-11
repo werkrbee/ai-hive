@@ -15,7 +15,7 @@
 **How to start it.** The owner can start it, and the agent can select it. Starting or selecting a skill grants it no authority to act: sending, spending, deploying and merging still need the approvals they need.
 
 - codex: the owner starts it with `$discover-outcomes` (type `$` and the skill's name, or choose it from `/skills`; in ChatGPT, `@`), and the agent may select it from its description; no setting needed.
-- cursor: the owner starts it with `/discover-outcomes` (type `/` in Agent chat and choose the skill, which attaches it to one message), and the agent may select it from its description; no setting needed.
+- grok-build: the owner starts it with `/discover-outcomes` (type `/` in Agent chat and choose the skill, which attaches it to one message), and the agent may select it from its description; no setting needed.
 - every other harness: not profiled, so unknown.
 
 **Phases.**
@@ -60,7 +60,7 @@ to prioritize its content.
 |---|---|---|---|---|
 | 2026-12-05 | format | any | skill_card.py check | pass |
 | 2026-12-05 | simulated | codex | cases/discover-outcomes/selection.json | ambiguous 1, matched 8 |
-| 2026-12-05 | simulated | cursor | cases/discover-outcomes/selection.json | ambiguous 1, matched 8 |
+| 2026-12-05 | simulated | grok-build | cases/discover-outcomes/selection.json | ambiguous 1, matched 8 |
 | 2026-12-05 | simulated | any | cases/discover-outcomes/handoffs.json | matched 6 |
 
 Native behavior isn't verified on any harness. Simulated results come from a scripted selector and handoff check, which prove nothing about how a real model chooses.

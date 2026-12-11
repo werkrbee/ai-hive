@@ -1,5 +1,5 @@
 """Tests for exporting a pack as an Agent Plugins 1.0.0 package (scripts/export_pack.py): the
-codex and cursor profiles, valid and invalid packages, escaping paths, unsupported
+codex and grok-build profiles, valid and invalid packages, escaping paths, unsupported
 components, a lost required control, and the three levels reported apart.
 
 Offline: the schemas are pinned, sockets are refused while exporting, and every package is
@@ -41,7 +41,7 @@ class Base(unittest.TestCase):
     def pack(self, name="demo", **fields):
         d = self.tmp / "packs" / name
         d.mkdir(parents=True, exist_ok=True)
-        base = {"name": name, "description": "A test pack.", "version": "1.2.0", "harnesses": ["codex", "cursor"]}
+        base = {"name": name, "description": "A test pack.", "version": "1.2.0", "harnesses": ["codex", "grok-build"]}
         (d / "pack.json").write_text(json.dumps(dict(base, **fields)))
         return d / "pack.json"
 
@@ -88,7 +88,7 @@ class Pinned(Base):
 
 class Qualified(Base):
     def test_a_skill_and_server_pack_qualifies_for_both_profiles(self):
-        for target in ("codex", "cursor"):
+        for target in ("codex", "grok-build"):
             out = self.tmp / f"out-{target}"
             r = self.export(target, out, skills=["discover-outcomes"], mcp=["fetch"])
             self.assertTrue(r["qualified"], ex.render(r))
@@ -115,7 +115,7 @@ class Qualified(Base):
         self.assertEqual(prov["agent_plugins"], "1.0.0")
 
     def test_knowledge_is_omitted_without_blocking(self):
-        r = self.export("cursor", skills=["discover-outcomes"], knowledge=True)
+        r = self.export("grok-build", skills=["discover-outcomes"], knowledge=True)
         self.assertTrue(r["qualified"], ex.render(r))
         self.assertEqual([c["category"] for c in r["components"] if c["kind"] == "knowledge"], ["optional/omitted"])
 
@@ -152,7 +152,7 @@ class Qualified(Base):
 
 class Refused(Base):
     def test_werkrbee_core_loses_a_required_control_on_both_profiles(self):
-        for target in ("codex", "cursor"):
+        for target in ("codex", "grok-build"):
             out = self.tmp / f"out-{target}"
             r = offline(ex.export, HIVE / "packs" / "werkrbee-core" / "pack.json", target, out)
             self.assertFalse(r["qualified"])
@@ -169,7 +169,7 @@ class Refused(Base):
         self.assertFalse(r["qualified"], "but the configuration isn't usable without the Charter")
 
     def test_an_agent_and_a_plan_are_controls_too(self):
-        r = self.export("cursor", skills=["discover-outcomes"], agents=["explore"], workflows=["word-count"])
+        r = self.export("grok-build", skills=["discover-outcomes"], agents=["explore"], workflows=["word-count"])
         lost = {c["kind"]: c["control"] for c in r["components"] if c["category"] == "required/unsupported"}
         self.assertEqual(lost, {"agents": True, "workflows": True})
 
@@ -230,7 +230,7 @@ class Validator(Base):
         b = self.bundle(mcp={"$schema": MCP_ID.replace("1.0.0", "1.1.0"), "mcpServers": {}})
         v = ex.validate(b)
         self.assertTrue(v["mcp"])
-        sim = ex.simulate_load(b, json.loads((ex.TARGETS / "cursor.json").read_text()), v)
+        sim = ex.simulate_load(b, json.loads((ex.TARGETS / "grok-build.json").read_text()), v)
         self.assertEqual(sim["skills"], ["discover-outcomes"])
         self.assertTrue(sim["mcp"][0][1].startswith("MCP disabled"))
 

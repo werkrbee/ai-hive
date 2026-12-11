@@ -27,7 +27,7 @@
 .EXAMPLE
   .\scripts\install.ps1
 .EXAMPLE
-  .\scripts\install.ps1 -Only cursor -DryRun
+  .\scripts\install.ps1 -Only grok-build -DryRun
 #>
 [CmdletBinding()]
 param(

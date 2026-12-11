@@ -257,7 +257,7 @@ class Evidence(TeamBase):
         self.lead()
         before = self.config()
         changes = {
-            "route": lambda: self.edit(members=[dict(m, route={"harness": "cursor"}) if m["passport"] == "explore"
+            "route": lambda: self.edit(members=[dict(m, route={"harness": "grok-build"}) if m["passport"] == "explore"
                                                 else m for m in self.team()["members"]]),
             "handoff": lambda: self.edit(links=[dict(link, handoffs=["diff", "path"]) for link in self.team()["links"]]),
             "limit": lambda: self.edit(limits={"fanout": 3}),

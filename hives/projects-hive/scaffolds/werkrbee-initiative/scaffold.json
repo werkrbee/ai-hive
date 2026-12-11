@@ -2,5 +2,5 @@
   "name": "werkrbee-initiative",
   "description": "A ready-to-work initiative workspace, wired to the werkrbee-core pack — Barry (King), Patricia (Queen), the Queen Bee's Charter, core MCP tools, the review fleet, and a knowledge/ directory.",
   "pack": "werkrbee-core",
-  "harnesses": ["claude-code", "cursor", "github-copilot"]
+  "harnesses": ["claude-code", "grok-build", "github-copilot"]
 }

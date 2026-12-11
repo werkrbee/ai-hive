@@ -48,7 +48,7 @@ class Repo(unittest.TestCase):
 
     def test_profiles_name_registry_harnesses_with_skills(self):
         profs = sc.profiles()
-        self.assertEqual(sorted(profs), ["codex", "cursor"])
+        self.assertEqual(sorted(profs), ["codex", "grok-build"])
         self.assertEqual(sc.check_profile("codex", profs["codex"], sc.load(sc.REGISTRY)), [])
 
     def test_a_profile_for_a_harness_without_skills_is_refused(self):
@@ -68,7 +68,7 @@ class Start(unittest.TestCase):
         self.profs = sc.profiles()
 
     def test_both_needs_no_setting(self):
-        for h in ("codex", "cursor"):
+        for h in ("codex", "grok-build"):
             ok, setting, _ = sc.start_on(card(), self.profs[h])
             self.assertTrue(ok)
             self.assertIsNone(setting)
@@ -76,14 +76,14 @@ class Start(unittest.TestCase):
     def test_owner_only_maps_to_each_adapter_setting(self):
         c = dict(card(), start="owner")
         _, codex, _ = sc.start_on(c, self.profs["codex"])
-        _, cursor, _ = sc.start_on(c, self.profs["cursor"])
+        _, grok_build, _ = sc.start_on(c, self.profs["grok-build"])
         self.assertEqual(codex["setting"], "policy.allow_implicit_invocation: false")
-        self.assertEqual(cursor["setting"], "disable-model-invocation: true")
+        self.assertEqual(grok_build["setting"], "disable-model-invocation: true")
         self.assertIn("adapter setting", codex["where"])
 
     def test_agent_only_is_unsupported_and_says_so(self):
         c = dict(card(), start="agent")
-        for h in ("codex", "cursor"):
+        for h in ("codex", "grok-build"):
             ok, _, says = sc.start_on(c, self.profs[h])
             self.assertFalse(ok)
             self.assertIn("can't be stopped", says)
@@ -116,7 +116,7 @@ class Selection(unittest.TestCase):
 
     def test_explicit_start_uses_each_harness_prefix(self):
         profs, skills = sc.profiles(), sc.known_skills()
-        self.assertEqual(sc.simulate("/" + SKILL + " now", profs["cursor"], skills), [SKILL])
+        self.assertEqual(sc.simulate("/" + SKILL + " now", profs["grok-build"], skills), [SKILL])
         self.assertNotEqual(sc.simulate("/" + SKILL + " now", profs["codex"], skills), [SKILL])
 
     def test_recorded_selection_must_reproduce(self):

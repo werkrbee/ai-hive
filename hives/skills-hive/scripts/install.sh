@@ -1,10 +1,10 @@
 #!/usr/bin/env bash
 # Install skills from this repo into one or more agent harnesses.
 # Usage:
-#   ./scripts/install.sh                    # defaults: Barry + discovery -> Cursor
-#   ./scripts/install.sh --global --harness cursor --skill barry
-#   ./scripts/install.sh --dir /path/to/project --harness cursor --skill barry
-#   ./scripts/install.sh --all --global --harness cursor --harness claude-code
+#   ./scripts/install.sh                    # defaults: Barry + discovery -> Grok Build
+#   ./scripts/install.sh --global --harness grok-build --skill barry
+#   ./scripts/install.sh --dir /path/to/project --harness grok-build --skill barry
+#   ./scripts/install.sh --all --global --harness grok-build --harness claude-code
 #
 # Written for macOS's default Bash 3.2 — no associative arrays, no mapfile.
 
@@ -41,9 +41,9 @@ Options:
   -h, --help        Show this help
 
 Examples:
-  ./scripts/install.sh --global --harness cursor --skill barry
-  ./scripts/install.sh --global --all --harness cursor --harness claude-code
-  npx skills add https://github.com/werkrbee/ai-hive/tree/main/hives/skills-hive -g -a cursor -y   # preferred when available
+  ./scripts/install.sh --global --harness grok-build --skill barry
+  ./scripts/install.sh --global --all --harness grok-build --harness claude-code
+  npx skills add https://github.com/werkrbee/ai-hive/tree/main/hives/skills-hive -g -a grok-build -y   # preferred when available
 
 Note: on Windows, use scripts/install.ps1 (junctions), not this script.
 Barry includes discover-outcomes for ambiguous product requests.
@@ -92,7 +92,7 @@ if [ -n "$PROJECT_DIR" ] && [ ! -d "$PROJECT_DIR" ]; then
 fi
 
 if [ ${#TARGETS[@]} -eq 0 ]; then
-  TARGETS=(cursor)
+  TARGETS=(grok-build)
 fi
 
 if [ "$INSTALL_ALL_SKILLS" = true ]; then

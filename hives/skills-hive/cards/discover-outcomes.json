@@ -64,7 +64,7 @@
     {
       "date": "2026-12-05",
       "level": "simulated",
-      "harness": "cursor",
+      "harness": "grok-build",
       "cases": "selection",
       "what": "cases/discover-outcomes/selection.json",
       "skill": "sha256:c4ccfdd95e8bc0cb4c1f464bd6f12d06c4c8eb27989771df541219465dc00291",

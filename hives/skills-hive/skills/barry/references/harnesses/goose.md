@@ -109,7 +109,7 @@ removed, signed in with a ChatGPT plan (`docs/harness-matrix.md`).
 **Models.** Only pass a model when the user asks, with `--provider` and `--model`. Goose
 reaches dozens of providers on your own key, local servers such as Ollama, LM Studio,
 Docker Model Runner and Ramalama, and subscriptions it signs in to: a ChatGPT Plus or Pro
-plan, GitHub Copilot, or Claude Code, Codex and Cursor through their own CLIs. `GOOSE_SUBAGENT_MODEL`
+plan, GitHub Copilot, or Claude Code, Codex and Grok Build through their own CLIs. `GOOSE_SUBAGENT_MODEL`
 and `GOOSE_SUBAGENT_PROVIDER` give subagents their own model.
 
 **Cost.** Goose itself is free and adds no fee. Inference is billed by whoever serves it:

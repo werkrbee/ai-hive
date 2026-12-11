@@ -34,7 +34,7 @@ for a qualified target.
 
 Usage:
   python3 scripts/export_pack.py werkrbee-core --target codex
-  python3 scripts/export_pack.py my-pack --target cursor --out /path/to/new-dir
+  python3 scripts/export_pack.py my-pack --target grok-build --out /path/to/new-dir
   python3 scripts/export_pack.py --check     the pinned schemas and the target profiles
 """
 import argparse
@@ -515,7 +515,7 @@ def check(targets=TARGETS, registry=None):
 def main(argv=None):
     ap = argparse.ArgumentParser(description="Export a pack as an Agent Plugins 1.0.0 package for one target.")
     ap.add_argument("pack", nargs="?", help="Pack name under packs/")
-    ap.add_argument("--target", help="A target profile under targets/, e.g. codex or cursor")
+    ap.add_argument("--target", help="A target profile under targets/, e.g. codex or grok-build")
     ap.add_argument("--out", help="An empty or new directory to write the package to, only if the target qualifies")
     ap.add_argument("--json", action="store_true", help="Print the report as JSON")
     ap.add_argument("--check", action="store_true", help="Check the pinned schemas and the target profiles")

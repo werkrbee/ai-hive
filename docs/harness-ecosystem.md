@@ -37,9 +37,9 @@ format. Third, whether it brings something the others don't, such as being open 
 
 The evidence for reach is strongest for the top five pro-code harnesses. JetBrains'
 Developer Ecosystem Survey 2026 puts workplace use of Claude Code at about 39% of
-professional developers, GitHub Copilot at 21%, OpenAI Codex at 16% and Cursor at 12%.
+professional developers, GitHub Copilot at 21%, OpenAI Codex at 16% and Grok Build at 12%.
 Stack Overflow's 2026 survey, asked of developers who already use agents, has the same
-order (Claude Code 66%, Copilot 59%, Codex 30%, Cursor 26%) with Google's Antigravity and
+order (Claude Code 66%, Copilot 59%, Codex 30%, Grok Build 26%) with Google's Antigravity and
 Gemini tools next. Below the top five, and across the whole low-code list, no survey
 separates the field well, so those places rest on the installed base of each vendor's
 platform, openness and distinctness. That is the weakest part of this ranking, and the
@@ -52,7 +52,7 @@ first thing the monthly check revisits ("Keeping it current").
 2. **GitHub Copilot** (GitHub). Second in both surveys, across VS Code, the CLI and the
    cloud agent.
 3. **Codex** (OpenAI). Third in both surveys; reads `AGENTS.md` natively.
-4. **Cursor** (Anysphere). Fourth in both surveys, with the subagent types closest to
+4. **Grok Build** (Anysphere). Fourth in both surveys, with the subagent types closest to
    Barry's roles.
 5. **Gemini CLI and Antigravity** (Google). Next in Stack Overflow's survey. Both load the
    same skills, so they are one harness with two surfaces. Since 2026-06-18 consumers
@@ -184,7 +184,7 @@ below summarize it as of 2026-11-12, and the matrix is the one to trust when the
 | Claude Code | Plan (Pro $20, Max $100, Ultra $200 a month; Team $25 or $125 a seat), or API tokens | List | Sonnet 5.5: $2 · $10; Opus 5.5: $4 · $20 |
 | GitHub Copilot | AI Credit, $0.01, spent per token at the model's rate; Pro $10, Pro+ $39 and Max $100 a month include 1,500, 7,000 and 20,000 credits | List | Sonnet 5.5: $2 · $10; Opus 5.5: $4 · $20 |
 | Codex | ChatGPT plan (Plus $20; Pro $100, $200 or $500; Business $25 a user), priced per token since 2026-04-02; or API tokens | List (API key) | GPT-6.1 Sol: $2 · $10 |
-| Cursor | The X Subscription (Plus $8, Premium $30, Super $100, Ultra $200; Teams $30, $100 or $200 a seat), with third-party models at API list price; Teams and Enterprise add the $0.25 per 1M Cursor Token Rate | List + $0.25 (Teams) | Sonnet 5.5: $2.25 · $10.25 (Teams) |
+| Grok Build | The X Subscription (Plus $8, Premium $30, Super $100, Ultra $200; Teams $30, $100 or $200 a seat), with third-party models at API list price; Teams and Enterprise add the $0.25 per 1M Grok Build Token Rate | List + $0.25 (Teams) | Sonnet 5.5: $2.25 · $10.25 (Teams) |
 | Gemini CLI and Antigravity | Antigravity: free with a weekly limit, or Google AI Pro $19.99 or Ultra $99.99 or $199.99 a month, AI credits beyond the limits; Gemini CLI: a paid API key, or Code Assist Standard or Enterprise | List (API key) | Gemini 4 Argon: $2 · $10 to 2026-11-30, then $4 · $20 |
 | Devin Desktop | Plan with a daily and weekly token quota (Free; Pro $20, Max $200 a month; Teams $80 plus $40 a seat), then extra usage at API list price | List | SWE-2: $3 · $15 (free on self-serve to 2026-11-30) |
 | Kiro | Credit, used fractionally per request and scaled by the model's multiplier (Sonnet 5.5 1.3x, Opus 5.5 2x, against Auto); Free 50 a month, Pro $20 for 1,000, Pro+ $40 for 2,000, Pro Max $100 for 5,000, Power $200 for 10,000; more at $0.04 | Not published | Not published (credits aren't tied to tokens) |
@@ -208,7 +208,7 @@ below summarize it as of 2026-11-12, and the matrix is the one to trust when the
 | Dify | Message credit, about $0.01 (Professional, $590 a year for 5,000 a month), or your own key | List on your own key | As the model |
 
 What the tables show: every pro-code harness that bills by token passes the model's list
-price through, and only Cursor's team plans add a fee. So for pro-code the choice of model
+price through, and only Grok Build's team plans add a fee. So for pro-code the choice of model
 moves cost far more than the choice of harness, and the harness's real price is its seat
 against the usage it includes. In low-code, seven of ten publish no tokens per unit, so
 the effective rate there will come from measured reference tasks, not from price pages.
@@ -217,7 +217,7 @@ the effective rate there will come from measured reference tasks, not from price
 
 The ranking and the prices are advice about AI, so they carry their evidence and their
 date and go stale like any other guide. Prices move fastest: since this note was written,
-Cursor changed its plans, Google moved consumers to Antigravity, and two Gemini models
+Grok Build changed its plans, Google moved consumers to Antigravity, and two Gemini models
 launched at prices that rise within weeks, and the harnesses ship features as often. So
 everything is checked monthly, and a price is re-checked before any decision rests on
 it, whatever its age.
