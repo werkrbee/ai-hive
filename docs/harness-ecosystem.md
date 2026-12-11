@@ -37,10 +37,10 @@ format. Third, whether it brings something the others don't, such as being open 
 
 The evidence for reach is strongest for the top five pro-code harnesses. JetBrains'
 Developer Ecosystem Survey 2026 puts workplace use of Claude Code at about 39% of
-professional developers, GitHub Copilot at 21%, OpenAI Codex at 16% and Grok Build at 12%.
-Stack Overflow's 2026 survey, asked of developers who already use agents, has the same
-order (Claude Code 66%, Copilot 59%, Codex 30%, Grok Build 26%) with Google's Antigravity and
-Gemini tools next. Below the top five, and across the whole low-code list, no survey
+professional developers, GitHub Copilot at 21%, OpenAI Codex at 16% and Cursor (now Grok
+Build) at 12%. Stack Overflow's 2026 survey, asked of developers who already use agents,
+has the same order (Claude Code 66%, Copilot 59%, Codex 30%, Cursor (now Grok Build) 26%)
+with Google's Antigravity and Gemini tools next. Below the top five, and across the whole low-code list, no survey
 separates the field well, so those places rest on the installed base of each vendor's
 platform, openness and distinctness. That is the weakest part of this ranking, and the
 first thing the monthly check revisits ("Keeping it current").
@@ -52,8 +52,8 @@ first thing the monthly check revisits ("Keeping it current").
 2. **GitHub Copilot** (GitHub). Second in both surveys, across VS Code, the CLI and the
    cloud agent.
 3. **Codex** (OpenAI). Third in both surveys; reads `AGENTS.md` natively.
-4. **Grok Build** (Anysphere). Fourth in both surveys, with the subagent types closest to
-   Barry's roles.
+4. **Grok Build** (maker unverified; sold with The X Subscription). Fourth in both
+   surveys as Cursor, with the subagent types closest to Barry's roles.
 5. **Gemini CLI and Antigravity** (Google). Next in Stack Overflow's survey. Both load the
    same skills, so they are one harness with two surfaces. Since 2026-06-18 consumers
    (free, Google AI Pro and Ultra) use Antigravity and its CLI, `agy`; Gemini CLI still
@@ -217,10 +217,10 @@ the effective rate there will come from measured reference tasks, not from price
 
 The ranking and the prices are advice about AI, so they carry their evidence and their
 date and go stale like any other guide. Prices move fastest: since this note was written,
-Grok Build changed its plans, Google moved consumers to Antigravity, and two Gemini models
-launched at prices that rise within weeks, and the harnesses ship features as often. So
-everything is checked monthly, and a price is re-checked before any decision rests on
-it, whatever its age.
+Cursor (now Grok Build) changed its plans, Google moved consumers to Antigravity, and two
+Gemini models launched at prices that rise within weeks, and the harnesses ship features
+as often. So everything is checked monthly, and a price is re-checked before any decision
+rests on it, whatever its age.
 
 **Prices.** Every harness's cost and every model's list price is re-read monthly, and a
 launch price as soon as it ends; CI fails on a price older than 30 days.

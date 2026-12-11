@@ -43,7 +43,7 @@ Options:
 Examples:
   ./scripts/install.sh --global --harness grok-build --skill barry
   ./scripts/install.sh --global --all --harness grok-build --harness claude-code
-  npx skills add https://github.com/werkrbee/ai-hive/tree/main/hives/skills-hive -g -a grok-build -y   # preferred when available
+  npx skills add https://github.com/werkrbee/ai-hive/tree/main/hives/skills-hive -g -a cursor -y   # preferred when available (the skills CLI still calls Grok Build cursor)
 
 Note: on Windows, use scripts/install.ps1 (junctions), not this script.
 Barry includes discover-outcomes for ambiguous product requests.

@@ -26,9 +26,9 @@ project skills and synced personal skills only. The skills installer writes to
 `.cursor/skills` and `~/.cursor/skills`.
 
 **Subagents.** Markdown files with YAML frontmatter in `.cursor/agents/` or
-`~/.cursor/agents/`; Grok Build also reads `.claude/agents/` and `.grok/agents/` (and their
-home versions), so agents installed for Claude Code show up too, and `.cursor/` wins a name
-conflict. The fields are
+`~/.cursor/agents/`; Grok Build also reads `.claude/agents/` (and its home version), so
+agents installed for Claude Code show up too, and `.grok/agents/` with Include Third-Party
+Plugins, Skills, and Other Configs turned on. `.cursor/` wins a name conflict. The fields are
 `name`, `description`, `model` (`inherit` or a model ID, with options such as
 `claude-opus-5[effort=high]`), `readonly` and `is_background`. There is no tools list.
 Instead `readonly: true` stops file edits and state-changing shell commands, so the agents
@@ -48,10 +48,10 @@ built-in subagents, Explore and Browser.
 | best-of-n-runner | several subagents (`is_background: true`), or Cloud Agents in parallel |
 
 **Cloud Agents.** Start one from the desktop app (Cloud in the dropdown under the agent
-input), the web or iOS app, Slack or Linear (`@Build`), a comment on a GitHub or Bitbucket
-pull request or issue, or the API. A local agent hands its work to one with `/in-cloud`.
-They need source control connected by an admin, and a plan that includes them: Premium and
-above, Teams, Enterprise or a legacy paid plan.
+input), the web or iOS app, Slack or Linear (`@Build`), a GitHub comment (`@cursor`), a
+Bitbucket pull request comment (`@build`), or the API. They need source control connected
+by an admin, and a plan that includes them: Premium and above, Teams, Enterprise or a
+legacy paid plan.
 
 **MCP servers.** `.cursor/mcp.json` in the project or `~/.cursor/mcp.json` for the person,
 under `mcpServers`, with `${env:NAME}` for values from the environment.
@@ -90,6 +90,6 @@ bill per token.
 pool for Grok Build's own models. Third-party models are billed at their API list price from
 prepaid credit, on Premium and above. Teams and Enterprise add the Grok Build Token Rate,
 $0.25 per million input, output and cached tokens, on eligible third-party models. A model
-whose cache-read price is under $0.10 per million on every tier is exempt. Pro, Pro+,
-the older Ultra, Start, and Teams Standard and Premium seats are legacy plans that keep working as they were. See the matrix for
-the current figures and their sources.
+whose cache-read price is under $0.10 per million on every tier is exempt. Hobby, Pro,
+Pro+, the older Ultra, Start, and Teams Standard and Premium seats are legacy plans that
+keep working as they were. See the matrix for the current figures and their sources.

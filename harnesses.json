@@ -404,11 +404,12 @@
     {
       "id": "grok-build",
       "name": "Grok Build",
-      "vendor": "Anysphere",
+      "vendor": "maker unverified",
       "category": "pro-code",
       "tier": "top-ten",
       "rank": 4,
       "adapter": "grok-build",
+      "note": "Formerly Cursor; its docs name no maker. The cost sources moved to docs.grok.com with the rename; the cost was checked on 2026-11-19 against the earlier cursor.com pages and hasn't been re-read since.",
       "surfaces": {
         "skills": {"global": "~/.cursor/skills", "project": ".cursor/skills", "windows_order": 4},
         "rules": {"project": ".cursor/rules/{name}.mdc", "windows_default_order": 3},

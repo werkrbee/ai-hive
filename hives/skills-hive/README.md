@@ -36,8 +36,8 @@ standard. Barry is the king; the art's cells are the ten pro-code harnesses in
 - **Frontier labs** — Claude Code (Anthropic), Codex (OpenAI), Gemini CLI (Google)
 - **Hyperscalers** — GitHub Copilot (Microsoft), Kiro (AWS)
 - **Data & analytics** — Databricks Genie Code, Snowflake Cortex Code
-- **Open source & independent** — Grok Build, Devin Desktop (Cognition), Cline,
-  Goose, OpenCode
+- **Open source & independent** — Devin Desktop (Cognition), Cline, Goose, OpenCode
+- **Maker unverified** — Grok Build (sold with The X Subscription; its docs name no maker)
 
 Microsoft 365 Copilot is a separate harness from GitHub Copilot, with its own
 concerns: Home (chat and cowork), Autopilot and Code. It has no skills folder to
@@ -74,7 +74,7 @@ skills-hive/
 ├── adapters/                     # WHERE skills run — harness taxonomy & overrides
 │   ├── README.md
 │   ├── claude-code/
-│   ├── grok-build/skills.json        # how Grok Build starts and selects skills, as documented
+│   ├── grok-build/skills.json    # how Grok Build starts and selects skills, as documented
 │   ├── codex/skills.json         # the same for Codex
 │   ├── gemini-cli/
 │   ├── goose/
@@ -120,11 +120,11 @@ Requires [Node.js](https://nodejs.org/). Installs straight from this hive's fold
 
 ```bash
 # All skills → Grok Build (global)
-npx skills add https://github.com/werkrbee/ai-hive/tree/main/hives/skills-hive --global -a grok-build -y
+npx skills add https://github.com/werkrbee/ai-hive/tree/main/hives/skills-hive --global -a cursor -y
 
 # Barry + outcome discovery → multiple harnesses
 npx skills add https://github.com/werkrbee/ai-hive/tree/main/hives/skills-hive --global \
-  -a grok-build -a claude-code -a codex -a github-copilot -a goose -a gemini-cli \
+  -a cursor -a claude-code -a codex -a github-copilot -a goose -a gemini-cli \
   -a opencode -a kiro \
   --skill barry --skill discover-outcomes -y
 
@@ -132,9 +132,11 @@ npx skills add https://github.com/werkrbee/ai-hive/tree/main/hives/skills-hive -
 npx skills add https://github.com/werkrbee/ai-hive/tree/main/hives/skills-hive --list
 ```
 
-For Grok Build, use this option (`-a grok-build`) or Option 2 (`--harness grok-build`). Grok Build
-imports skills from GitHub only as plugins published through a marketplace, and this
-hive doesn't publish one.
+The skills CLI still calls Grok Build `cursor`: its `-a cursor` writes to `.agents/skills/` and
+`~/.cursor/skills/`, where Grok Build reads, and its `-a grok` writes to `.grok/skills/`, which
+Grok Build doesn't load. For Grok Build, use this option (`-a cursor`) or Option 2
+(`--harness grok-build`). Grok Build imports skills from GitHub only as plugins published
+through a marketplace, and this hive doesn't publish one.
 
 ### Option 2 — install script (macOS / Linux)
 
@@ -172,7 +174,7 @@ your personal folders only; it has no project scope.
 ```powershell
 .\scripts\install.ps1                 # link into every installed Windows harness
 .\scripts\install.ps1 -DryRun         # preview only
-.\scripts\install.ps1 -Only grok-build    # just Grok Build
+.\scripts\install.ps1 -Only grok-build  # just Grok Build
 .\scripts\install.ps1 -Force          # replace an existing target
 ```
 
