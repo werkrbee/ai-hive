@@ -552,6 +552,7 @@ def approval(q, cfg, use, items, adapter="checkout", qdir=QUALITY_DIR, passports
     asked = [i for i in items if i["kind"] == "quality" and i["source"].get("quality") == q["quality"]
              and i["source"].get("config") == cfg and i["source"].get("use") == use]
     entries, problems = (None, []) if audit is None else ck.check_audit.chained_entries(audit)
+    asked = ck.check_audit.current(asked, entries, "quality", cfg)
     held += ck.check_audit.unordered(asked, entries, problems, "quality", cfg, audit)
     asked = ck.check_audit.in_request_order(asked, entries, "quality", cfg)
     latest = asked[-1] if asked else None

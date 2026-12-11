@@ -349,6 +349,7 @@ def approval(t, cfg, use, tenant, items, enforced, teams_dir=TEAMS_DIR, *, audit
              and i["source"].get("config") == cfg and i["source"].get("tenant") == tenant
              and i["source"].get("use") == use]
     entries, problems = (None, []) if audit is None else ck.check_audit.chained_entries(audit)
+    asked = ck.check_audit.current(asked, entries, "team", cfg)
     held += ck.check_audit.unordered(asked, entries, problems, "team", cfg, audit)
     asked = ck.check_audit.in_request_order(asked, entries, "team", cfg)
     latest = asked[-1] if asked else None

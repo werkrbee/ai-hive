@@ -305,18 +305,52 @@ def in_request_order(items, entries, kind, config):
     return sorted(items, key=lambda i: (i.get("id") in seq, seq.get(i.get("id"), 0)))
 
 
+STAMP = "%Y-%m-%dT%H:%M:%SZ"  # an entry's at, and a queue item's createdAt
+
+
+def current(items, entries, kind, config):
+    """items, the requests of kind for configuration config, without those made before the
+    log's first entry, which belong to a log a person archived and no longer count: with
+    nothing newer, the use is held as never asked, and asking again opens it once a person
+    answers. A request is from before the log when the log doesn't name it and its
+    createdAt is earlier than the log's first entry, or when an identical request (kind,
+    source and presentation) created one second before it is from before the log: the
+    engine moves a request made again in the same second to the next free second, so its
+    createdAt can run past the moment the log was archived. A request the log names always
+    counts. With no readable log or no entries, every request counts. The rule trusts the
+    clock of whoever wrote the log's first entry: one running fast could make a request
+    whose entry was lost in the log's first moments read as older, and then it no longer
+    counts, so the use is held or another answer decides."""
+    if not entries:
+        return list(items)
+    start, seq = entries[0].get("at") or "", requested(entries, kind, config)
+
+    def same(i):
+        return json.dumps([i.get("kind"), i.get("source"), i.get("present")], sort_keys=True)
+    unnamed = sorted((i for i in items if i.get("id") not in seq), key=lambda i: i.get("createdAt") or "")
+    by = {(same(i), i.get("createdAt")): i for i in unnamed}
+    before = set()
+    for i in unnamed:  # oldest first, so a request's copy one second earlier is decided before it
+        created = i.get("createdAt") or ""
+        try:
+            earlier = (datetime.datetime.strptime(created, STAMP) - datetime.timedelta(seconds=1)).strftime(STAMP)
+        except ValueError:
+            continue  # no time to compare: it counts, and unordered holds on it
+        prev = by.get((same(i), earlier))
+        if created < start or (prev is not None and prev.get("id") in before):
+            before.add(i.get("id"))
+    return [i for i in items if i.get("id") not in before]
+
+
 def unordered(items, entries, problems, kind, config, path):
     """Why the log at path can't say which of items, the requests of kind for configuration
-    config, is the latest, or [] when it can: there is no readable log, the log fails its
-    check (problems), or it doesn't name one of them that was created since its first
-    entry. Every request the engine makes writes its entry first, so a request the log
+    config that count (current), is the latest, or [] when it can: there is no readable
+    log, the log fails its check (problems), or it doesn't name one of them. Every request
+    the engine makes writes its entry first, so a request since the log began that it
     doesn't name was written outside the engine, or its entry was lost, and an answer to a
-    later request could be what was lost. A request created before the log's first entry
-    belongs to a log a person archived: it comes first in the order, so it never decides,
-    and it doesn't hold, so asking again after an archive opens the use once a person
-    answers. A log restored from an older copy still holds, since a request it lost was
-    created after that copy's first entry. A caller holds the use while this isn't empty.
-    Nothing to order (no items) is never held."""
+    later request could be what was lost; a log restored from an older copy is one. A
+    caller holds the use while this isn't empty. Nothing to order (no items) is never
+    held."""
     if not items:
         return []
     if entries is None:
@@ -326,9 +360,8 @@ def unordered(items, entries, problems, kind, config, path):
         return [f"the audit log fails its check ({problems[0]}{more}), so which request is the latest can't be "
                 "told; a person looks at it with knowledge-hive's check_audit.py"]
     seq = requested(entries, kind, config)
-    start = entries[0].get("at") if entries else None  # both are UTC, to the second, so they compare as text
     return [f"request {i.get('id')} isn't in the audit log, so which request is the latest can't be told"
-            for i in items if i.get("id") not in seq and not (start and (i.get("createdAt") or "") < start)]
+            for i in items if i.get("id") not in seq]
 
 
 PACKAGE_KINDS = ("package.requested", "package.answered", "package.revoked")

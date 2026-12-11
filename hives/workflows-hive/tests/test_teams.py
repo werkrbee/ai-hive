@@ -180,21 +180,43 @@ class Gate(TeamBase):
         with self.assertRaisesRegex(engine.EngineError, "there's no readable audit log"):
             self.lead()
 
-    def archive(self):
-        """Move the audit log aside, as a person archiving it does, and start the clock a
-        second later, so the new log begins after every request the old one held."""
-        self.e.audit_path.rename(self.e.audit_path.with_name("archived.jsonl"))
-        time.sleep(1.1)
-
     def test_asking_again_after_an_archive_opens_the_job(self):
+        real = self.e.clock  # the old requests were made long before the new log begins
+        self.e.clock = lambda: datetime(2026, 1, 5, tzinfo=timezone.utc)
         self.approved()
         self.lead()
-        self.archive()
+        self.e.clock = real
+        self.e.audit_path.rename(self.e.audit_path.with_name("archived.jsonl"))  # as a person archiving it does
         with self.assertRaisesRegex(engine.EngineError, "there's no readable audit log"):
             self.lead()
         asked = self.ask()
         with self.assertRaisesRegex(engine.EngineError, "is waiting for a person"):
             self.lead()  # the old requests don't hold, and the new one decides
+        self.e.answer_item(asked["id"], "approved", by="ci")
+        self.assertEqual(self.lead()["team"]["tenant"], "tenant-a")
+
+    def test_an_archive_with_nothing_asked_since_holds_the_job(self):
+        real = self.e.clock
+        self.e.clock = lambda: datetime(2026, 1, 5, tzinfo=timezone.utc)
+        self.approved()
+        self.e.clock = real
+        self.e.audit_path.rename(self.e.audit_path.with_name("archived.jsonl"))
+        self.ask(tenant="tenant-b")  # an unrelated request starts the new log
+        with self.assertRaisesRegex(engine.EngineError, "no person has approved"):
+            self.lead()  # the approval in the archived log no longer counts
+
+    def test_a_request_repeated_just_before_an_archive_doesnt_hold_once_asked_again(self):
+        """Made three times in the second before the archive, the request's copies take that
+        second and the next two, so two of them are no earlier than the new log's start."""
+        self.evidence()
+        just_before = datetime.now(timezone.utc).replace(microsecond=0) - timedelta(seconds=1)
+        real = self.e.clock
+        self.e.clock = lambda: just_before
+        copies = [self.ask() for _ in range(3)]
+        self.assertEqual(len({c["createdAt"] for c in copies}), 3)
+        self.e.clock = real
+        self.e.audit_path.rename(self.e.audit_path.with_name("archived.jsonl"))
+        asked = self.ask()
         self.e.answer_item(asked["id"], "approved", by="ci")
         self.assertEqual(self.lead()["team"]["tenant"], "tenant-a")
 
