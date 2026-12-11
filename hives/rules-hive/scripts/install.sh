@@ -38,7 +38,7 @@ Options:
   --global          Write to the user-level file where supported
   -h, --help        Show this help
 
-Default harnesses (if none given): agents claude-code cursor github-copilot gemini-cli
+Default harnesses (if none given): agents claude-code grok-build github-copilot gemini-cli
 
 Harnesses with an instruction file (from harnesses.json):
 EOF
@@ -68,14 +68,14 @@ if [ ! -f "$SRC" ]; then
 fi
 
 if [ -z "${HARNESSES// }" ]; then
-  HARNESSES="agents claude-code cursor github-copilot gemini-cli"
+  HARNESSES="agents claude-code grok-build github-copilot gemini-cli"
 fi
 
 write_file() {
-  # $1 = target path, $2 = harness (for Cursor's and Devin Desktop's frontmatter)
+  # $1 = target path, $2 = harness (for Grok Build's and Devin Desktop's frontmatter)
   target="$1"; harness="$2"
   mkdir -p "$(dirname "$target")"
-  if [ "$harness" = "cursor" ]; then
+  if [ "$harness" = "grok-build" ]; then
     {
       printf -- '---\ndescription: %s\nalwaysApply: true\n---\n\n' "$RULESET"
       cat "$SRC"

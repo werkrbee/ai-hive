@@ -44,7 +44,7 @@ class CheckTest(unittest.TestCase):
                            "neither an https URL nor a file in the repo")
 
     def test_a_claim_has_a_date_checked(self):
-        self.assertRefused(lambda r: self.harness(r, "cursor")["capabilities"]["skills"].update(checked="Nov 2026"),
+        self.assertRefused(lambda r: self.harness(r, "grok-build")["capabilities"]["skills"].update(checked="Nov 2026"),
                            "no date checked")
 
     def test_an_unknown_needs_no_evidence(self):
@@ -91,7 +91,7 @@ class CheckTest(unittest.TestCase):
         self.assertIn("plus each execution", text)
 
     def test_a_fee_makes_the_effective_rate_list_plus_fee(self):
-        [(name, inp, cached, out)] = harnesses.effective(self.harness(self.registry, "cursor"), self.registry)
+        [(name, inp, cached, out)] = harnesses.effective(self.harness(self.registry, "grok-build"), self.registry)
         self.assertEqual((inp, cached, out), ("$2.25", "$0.35", "$10.25"))
 
     def test_a_platform_rate_is_quoted_for_what_it_applies_to(self):
@@ -112,9 +112,9 @@ class CheckTest(unittest.TestCase):
 
     def test_a_model_with_cache_reads_under_the_threshold_is_exempt_from_the_fee(self):
         registry = copy.deepcopy(self.registry)
-        tokens = self.harness(registry, "cursor")["cost"]["tokens"]
+        tokens = self.harness(registry, "grok-build")["cost"]["tokens"]
         tokens["models"] = ["claude-sonnet-5-5", "gpt-6-luna"]  # cache reads $0.10 and $0.01
-        sonnet, luna = harnesses.effective(self.harness(registry, "cursor"), registry)
+        sonnet, luna = harnesses.effective(self.harness(registry, "grok-build"), registry)
         self.assertEqual(sonnet[1:], ("$2.25", "$0.35", "$10.25"), "$0.10 isn't strictly under $0.10")
         self.assertEqual(luna[1:], ("$0.10", "$0.01", "$0.50"), "no fee on any token of an exempt model")
         matrix = harnesses.render_matrix(registry)
@@ -125,19 +125,19 @@ class CheckTest(unittest.TestCase):
     def test_an_exemption_needs_a_recorded_cached_rate(self):
         registry = copy.deepcopy(self.registry)
         registry["models"]["claude-sonnet-5-5"]["cached"] = None
-        [row] = harnesses.effective(self.harness(registry, "cursor"), registry)
+        [row] = harnesses.effective(self.harness(registry, "grok-build"), registry)
         self.assertEqual(row[1:], ("unknown", "unknown", "unknown"))
 
     def test_an_exemption_is_a_number_and_goes_with_a_fee(self):
-        self.assertRefused(lambda r: self.harness(r, "cursor")["cost"]["tokens"].update(fee_exempt_below="cheap"),
+        self.assertRefused(lambda r: self.harness(r, "grok-build")["cost"]["tokens"].update(fee_exempt_below="cheap"),
                            "fee_exempt_below is a non-negative number")
         self.assertRefused(lambda r: self.harness(r, "codex")["cost"]["tokens"].update(fee_exempt_below=0.1),
                            "fee_exempt_below is a non-negative number, and goes with a fee")
 
     def test_a_fee_leaves_cached_unknown_unless_the_row_says_it_covers_it(self):
         registry = copy.deepcopy(self.registry)
-        self.harness(registry, "cursor")["cost"]["tokens"].pop("fee_cached")
-        [(_, _, cached, _)] = harnesses.effective(self.harness(registry, "cursor"), registry)
+        self.harness(registry, "grok-build")["cost"]["tokens"].pop("fee_cached")
+        [(_, _, cached, _)] = harnesses.effective(self.harness(registry, "grok-build"), registry)
         self.assertEqual(cached, "unknown")
 
     def test_a_verified_row_has_no_unknowns(self):

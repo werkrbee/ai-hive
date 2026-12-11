@@ -130,7 +130,7 @@ falling as the framework learns.
 
 A factory only compounds if it isn't bolted to one machine. Because every ai-hive
 artifact rides open standards (`SKILL.md`, `AGENTS.md`, MCP), the same skill runs on
-Claude Code, Codex, Cursor, Gemini CLI, Copilot, and the rest — so the factory **and
+Claude Code, Codex, Grok Build, Gemini CLI, Copilot, and the rest — so the factory **and
 every product it makes** port across harnesses. No vendor can strand the investment.
 That's the difference between fast prototypes that evaporate and fast prototypes that
 **accrete into infrastructure**. Harness-agnosticism is what makes the compounding real.

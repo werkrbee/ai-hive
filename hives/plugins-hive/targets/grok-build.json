@@ -1,0 +1,21 @@
+{
+  "harness": "grok-build",
+  "checked": "2026-12-07",
+  "level": "documented",
+  "sources": ["https://docs.grok.com/build/agents-window/plugins"],
+  "format": {
+    "agent_plugins": "1.0.0",
+    "evidence": "\"Agent Plugins require a root plugin.json with the standard's schema identifier\"; skills and MCP servers work in Agent Plugins packages. The product's old plugins page redirects to this page, which names Grok Build and keeps its .cursor paths"
+  },
+  "components": {
+    "skills": {"support": "portable", "evidence": "skills work in both Agent Plugins and Grok Build's own plugin format"},
+    "mcp": {"support": "portable", "transports": [], "evidence": "MCP servers work in both formats; which transports load isn't stated"}
+  },
+  "extensions": {},
+  "not_carried": {
+    "rules": "rules load only from Grok Build's own .cursor-plugin/plugin.json format, which is a different package, not an Agent Plugins extension",
+    "agents": "agents load only from Grok Build's own .cursor-plugin format",
+    "workflows": "no plugin component runs a workflow plan or its approval gates"
+  },
+  "native": "not verified: no Agent Plugins package has been loaded in Grok Build for this record"
+}

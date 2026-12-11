@@ -13,7 +13,7 @@ harness's remote config. See scripts/server_card.py.
 
 Usage:
   python3 scripts/install.py --dir /path/to/project
-  python3 scripts/install.py --harness cursor --server filesystem --server git
+  python3 scripts/install.py --harness grok-build --server filesystem --server git
   python3 scripts/install.py --global --harness claude-code
   python3 scripts/install.py --global --harness github-copilot   # Copilot CLI and VS Code's Copilot Global
   python3 scripts/install.py --harness gemini-cli                 # Antigravity's .agents/mcp_config.json
@@ -114,7 +114,7 @@ def json_config(harness, scope, name, spec, workspace):
                       **({"environment": config["env"]} if config.get("env") else {})}
         return config, []
     r = spec["remote"]
-    if harness in ("cursor", "devin-desktop", "kiro"):
+    if harness in ("grok-build", "devin-desktop", "kiro"):
         config = {"url": r["url"]}
     elif harness == "gemini-cli":
         config = {"serverUrl": r["url"]}  # Antigravity's key; it takes Streamable HTTP only
@@ -246,7 +246,7 @@ def print_snippet(fmt, servers, workspace):
 def main():
     ap = argparse.ArgumentParser(description="Install mcp-hive servers into harness configs.")
     ap.add_argument("--harness", action="append", default=[],
-                    help="Target harness (repeatable). Default: claude-code cursor github-copilot")
+                    help="Target harness (repeatable). Default: claude-code grok-build github-copilot")
     ap.add_argument("--server", action="append", default=[],
                     help="Server to install (repeatable). Default: all in servers/")
     ap.add_argument("--dir", default=".", help="Project directory (default: current)")

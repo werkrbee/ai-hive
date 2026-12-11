@@ -22,12 +22,12 @@ installer = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(installer)
 BASELINE = json.loads((Path(__file__).parent / 'fixtures/installer-paths-260.json').read_text())
 WINDOWS = [('github-copilot', '.copilot/skills'),
-           ('claude-code', '.claude/skills'), ('cursor', '.cursor/skills'),
+           ('claude-code', '.claude/skills'), ('grok-build', '.cursor/skills'),
            ('codex', '.agents/skills'), ('gemini-cli', '.gemini/skills'), ('kiro', '.kiro/skills')]
 RULES = {'agents': 'AGENTS.md', 'opencode': 'AGENTS.md', 'codex': 'AGENTS.md',
          'kiro': 'AGENTS.md', 'goose': 'AGENTS.md', 'databricks-genie-code': 'AGENTS.md',
          'snowflake-cortex-code': 'AGENTS.md', 'claude-code': 'CLAUDE.md',
-         'cursor': '.cursor/rules/queen-charter.mdc', 'github-copilot': '.github/copilot-instructions.md',
+         'grok-build': '.cursor/rules/queen-charter.mdc', 'github-copilot': '.github/copilot-instructions.md',
          'gemini-cli': 'GEMINI.md', 'devin-desktop': '.devin/rules/queen-charter.md',
          'cline': '.cline/rules/queen-charter.md'}
 
@@ -198,7 +198,7 @@ class PowerShellParity(unittest.TestCase):
         for h, rel in RULES.items():
             project = Path(self.tmp.name) / h
             self.run_ps('rules-hive', '-Harness', h, '-Dir', str(project))
-            prefix = ('---\ndescription: queen-charter\nalwaysApply: true\n---\n\n' if h == 'cursor' else
+            prefix = ('---\ndescription: queen-charter\nalwaysApply: true\n---\n\n' if h == 'grok-build' else
                       '---\ntrigger: always_on\n---\n\n' if h == 'devin-desktop' else '')
             self.assertEqual((project / rel).read_text(), prefix+content+'\n')
             self.assertEqual([p.relative_to(project).as_posix() for p in project.rglob('*') if p.is_file()], [rel])

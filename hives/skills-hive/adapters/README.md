@@ -9,7 +9,7 @@ Each harness has a folder here; a **sub-harness** nests one level deeper:
 ```text
 adapters/
   claude-code/
-  cursor/
+  grok-build/
   codex/
   gemini-cli/
   goose/
@@ -33,11 +33,11 @@ the fleet.
 A harness's `skills.json` records what it documents about starting and selecting skills:
 how the owner starts one, whether the agent selects one itself and how to turn that off,
 and what it loads when. Owner cards read it to say how a skill starts on that harness
-([Owner cards](../README.md#owner-cards)). Codex and Cursor have one; a harness without one
+([Owner cards](../README.md#owner-cards)). Codex and Grok Build have one; a harness without one
 is unknown, never assumed.
 
 Add a per-skill subfolder only when a skill needs materially different
-instructions on that harness, e.g. `adapters/cursor/barry/` for Cursor-only
+instructions on that harness, e.g. `adapters/grok-build/barry/` for Grok Build-only
 extensions. Until then the folders stand as the canonical harness list.
 
 **Barry** ships as a single portable, harness-agnostic skill under

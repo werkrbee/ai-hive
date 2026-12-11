@@ -6,14 +6,14 @@
 
 > **Harness-agnostic by design.** Skills here are portable `SKILL.md` files with
 > no lock-in to any one agent — the same skill runs across Claude Code, Codex,
-> Gemini CLI, GitHub Copilot, Cursor, Goose, OpenCode, Kiro,
+> Gemini CLI, GitHub Copilot, Grok Build, Goose, OpenCode, Kiro,
 > Databricks Genie Code, and Snowflake Cortex Code.
 
 *Part of the **[ai-hive](https://github.com/werkrbee/ai-hive)** family — werkrbee's House of Hives (skills · rules · tools · agents · and more).*
 
 Personal agent skills for [werkrbee](https://github.com/werkrbee), packaged for **multiple AI coding harnesses** using the open [Agent Skills](https://agentskills.io) standard (`SKILL.md`).
 
-One repo. Install into Cursor, Claude Code, Codex, GitHub Copilot, Gemini CLI, Goose, Kiro, Databricks Genie Code, Snowflake Cortex Code, and more.
+One repo. Install into Grok Build, Claude Code, Codex, GitHub Copilot, Gemini CLI, Goose, Kiro, Databricks Genie Code, Snowflake Cortex Code, and more.
 
 ## Skills
 
@@ -36,8 +36,8 @@ standard. Barry is the king; the art's cells are the ten pro-code harnesses in
 - **Frontier labs** — Claude Code (Anthropic), Codex (OpenAI), Gemini CLI (Google)
 - **Hyperscalers** — GitHub Copilot (Microsoft), Kiro (AWS)
 - **Data & analytics** — Databricks Genie Code, Snowflake Cortex Code
-- **Open source & independent** — Cursor, Devin Desktop (Cognition), Cline,
-  Goose, OpenCode
+- **Open source & independent** — Devin Desktop (Cognition), Cline, Goose, OpenCode
+- **Maker unverified** — Grok Build (sold with The X Subscription; its docs name no maker)
 
 Microsoft 365 Copilot is a separate harness from GitHub Copilot, with its own
 concerns: Home (chat and cowork), Autopilot and Code. It has no skills folder to
@@ -56,7 +56,7 @@ skills-hive/
 │           ├── fleet.md          # the agent roster (logical roles)
 │           └── harnesses/        # Barry's per-harness delegation notes
 │               ├── claude-code.md
-│               ├── cursor.md
+│               ├── grok-build.md
 │               ├── codex.md
 │               ├── gemini-cli.md
 │               ├── devin-desktop.md
@@ -74,7 +74,7 @@ skills-hive/
 ├── adapters/                     # WHERE skills run — harness taxonomy & overrides
 │   ├── README.md
 │   ├── claude-code/
-│   ├── cursor/skills.json        # how Cursor starts and selects skills, as documented
+│   ├── grok-build/skills.json    # how Grok Build starts and selects skills, as documented
 │   ├── codex/skills.json         # the same for Codex
 │   ├── gemini-cli/
 │   ├── goose/
@@ -119,7 +119,7 @@ one skill instead of sharing it across all of them.
 Requires [Node.js](https://nodejs.org/). Installs straight from this hive's folder in ai-hive on GitHub:
 
 ```bash
-# All skills → Cursor (global)
+# All skills → Grok Build (global)
 npx skills add https://github.com/werkrbee/ai-hive/tree/main/hives/skills-hive --global -a cursor -y
 
 # Barry + outcome discovery → multiple harnesses
@@ -132,8 +132,11 @@ npx skills add https://github.com/werkrbee/ai-hive/tree/main/hives/skills-hive -
 npx skills add https://github.com/werkrbee/ai-hive/tree/main/hives/skills-hive --list
 ```
 
-For Cursor, use this option (`-a cursor`) or Option 2 (`--harness cursor`). Cursor
-imports skills from GitHub only as plugins published through a marketplace, and this
+The skills CLI still calls Grok Build `cursor`: its `-a cursor` writes to `.agents/skills/` and
+`~/.cursor/skills/`, and its `-a grok` writes to `.grok/skills/`, which only the Terminal UI
+(`grok`) reads. The desktop app and Cloud Agents read `.agents/skills/` and `.cursor/skills/`.
+For Grok Build, use this option (`-a cursor`) or Option 2 (`--harness grok-build`). Grok
+Build imports skills from GitHub only as plugins published through a marketplace, and this
 hive doesn't publish one.
 
 ### Option 2 — install script (macOS / Linux)
@@ -143,11 +146,11 @@ git clone https://github.com/werkrbee/ai-hive.git
 cd ai-hive/hives/skills-hive
 chmod +x scripts/install.sh
 
-# Barry + its discovery dependency → global Cursor skills dir
-./scripts/install.sh --global --harness cursor --skill barry
+# Barry + its discovery dependency → global Grok Build skills dir
+./scripts/install.sh --global --harness grok-build --skill barry
 
-# All skills → Cursor + Claude Code (global)
-./scripts/install.sh --global --all --harness cursor --harness claude-code
+# All skills → Grok Build + Claude Code (global)
+./scripts/install.sh --global --all --harness grok-build --harness claude-code
 
 # Barry → one project's Claude Code skills dir, for whoever works in that project
 ./scripts/install.sh --dir /path/to/project --harness claude-code --skill barry
@@ -172,7 +175,7 @@ your personal folders only; it has no project scope.
 ```powershell
 .\scripts\install.ps1                 # link into every installed Windows harness
 .\scripts\install.ps1 -DryRun         # preview only
-.\scripts\install.ps1 -Only cursor    # just Cursor
+.\scripts\install.ps1 -Only grok-build  # just Grok Build
 .\scripts\install.ps1 -Force          # replace an existing target
 ```
 
@@ -191,7 +194,7 @@ directories together when copying them or selecting skills with the skills CLI.
 
 | Harness | Global path | Project path |
 |---------|-------------|--------------|
-| Cursor | `~/.cursor/skills/` | `.cursor/skills/` or `.agents/skills/` |
+| Grok Build | `~/.cursor/skills/` | `.cursor/skills/` or `.agents/skills/` |
 | Claude Code | `~/.claude/skills/` | `.claude/skills/` |
 | OpenAI Codex | `~/.agents/skills/` | `.agents/skills/` |
 | GitHub Copilot | `~/.copilot/skills/` | `.agents/skills/` |
@@ -258,9 +261,9 @@ sentences and the `## Example` section are read from `SKILL.md` when the card is
 **Starting and selecting.** A card says whether the owner starts the skill, the agent
 selects it, or both. How a harness does that isn't part of the Agent Skills standard, so
 each harness's documented behavior is an adapter profile, `adapters/<harness>/skills.json`,
-with its sources and the date it was checked. Codex and Cursor are profiled. On both, an
+with its sources and the date it was checked. Codex and Grok Build are profiled. On both, an
 owner-only skill needs an adapter setting (`policy.allow_implicit_invocation: false` in
-Codex's `agents/openai.yaml`, `disable-model-invocation: true` in Cursor's frontmatter), and
+Codex's `agents/openai.yaml`, `disable-model-invocation: true` in Grok Build's frontmatter), and
 neither can stop an owner starting a skill, so an agent-only skill is unsupported and the
 card says so. On any other harness the behavior is unknown. `skill_card.py start <skill>
 <harness>` prints the mapping. Starting or selecting a skill grants it no authority to act.
@@ -290,7 +293,7 @@ tokens depend on the model.
 3. Update the skills table in this README.
 4. Once it's reviewed, give it an owner card: write `cards/<skill-name>.json` and its
    cases, then `python3 scripts/skill_card.py record <skill-name> --date YYYY-MM-DD`.
-5. Run `./scripts/install.sh --global --harness cursor --skill <skill-name>` or use `npx skills add`.
+5. Run `./scripts/install.sh --global --harness grok-build --skill <skill-name>` or use `npx skills add`.
 
 ## Sync with local development
 

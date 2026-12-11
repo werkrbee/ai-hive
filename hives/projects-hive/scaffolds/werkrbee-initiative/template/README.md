@@ -16,7 +16,7 @@ of Hives via the `werkrbee-core` pack.
 
 ## Getting started
 
-Open this folder in any supported harness (Claude Code, Cursor, GitHub Copilot).
+Open this folder in any supported harness (Claude Code, Grok Build, GitHub Copilot).
 The charter, tools, and agents are already installed for the project. Skills
 (Barry, Patricia) install globally, so they're available here and everywhere.
 

@@ -1,8 +1,7 @@
 {
-  "harness": "cursor",
+  "harness": "grok-build",
   "checked": "2026-12-05",
   "sources": [
-    "https://cursor.com/docs/skills",
     "https://docs.grok.com/build/agents-window/skills"
   ],
   "level": "documented",
@@ -14,7 +13,7 @@
     "supported": true,
     "basis": "the agent decides when a skill is relevant from context",
     "turn_off": {
-      "where": "the skill's frontmatter, a Cursor adapter setting rather than an Agent Skills field",
+      "where": "the skill's frontmatter, a Grok Build adapter setting rather than an Agent Skills field",
       "setting": "disable-model-invocation: true"
     }
   },
@@ -27,5 +26,5 @@
     "use": "SKILL.md",
     "references": "on demand"
   },
-  "note": "cursor.com/docs/skills redirected to docs.grok.com on 2026-12-05, where the page calls the product Grok Build and keeps the .cursor/skills paths."
+  "note": "The product's old skills page redirected to docs.grok.com on 2026-12-05, where the page calls the product Grok Build and keeps the .cursor/skills paths."
 }

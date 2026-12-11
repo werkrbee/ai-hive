@@ -38,7 +38,7 @@ install, and for which harnesses. `knowledge` is true to start the product's
   "name": "werkrbee-core",
   "description": "The core werkrbee pack — …",
   "version": "1.0.0",
-  "harnesses": ["claude-code", "cursor", "github-copilot"],
+  "harnesses": ["claude-code", "grok-build", "github-copilot"],
   "skills": ["barry", "patricia", "discover-outcomes"],
   "rules": ["queen-charter"],
   "mcp": ["filesystem", "git", "fetch"],
@@ -59,7 +59,7 @@ plugins-hive/
 ├── schema/
 │   ├── pack.schema.json          # every field a pack can have, and nothing else
 │   └── agent-plugins/1.0.0/      # the Agent Plugins schemas, pinned with their digests
-├── targets/                      # codex.json, cursor.json: what each client documents for export
+├── targets/                      # codex.json, grok-build.json: what each client documents for export
 ├── tests/                        # the checker, the plan, installing a pack, and exporting one
 ├── scripts/
 │   ├── check_pack.py             # the one checker: schema, and every name a pack uses
@@ -129,7 +129,7 @@ from `harnesses.json`, and what writing there would do:
   this pack didn't install, a name that differs only by case or a link. `--replace` accepts
   them.
 
-A scope a harness can't honor, such as agents in personal scope or Cursor rules outside a
+A scope a harness can't honor, such as agents in personal scope or Grok Build rules outside a
 project, is listed as unsupported and the whole install is refused. Nothing falls back to a
 broader place. A destination that leads outside the selected project, through `..` or a link,
 is refused the same way. `--dry-run` prints the plan and the commands and writes nothing; it
@@ -159,7 +159,7 @@ the commit. No skill is copied by hand.
 
 ```bash
 python3 scripts/export_pack.py werkrbee-core --target codex           # the report only
-python3 scripts/export_pack.py my-pack --target cursor --out ./my-pack-cursor
+python3 scripts/export_pack.py my-pack --target grok-build --out ./my-pack-grok-build
 ```
 
 Each component the pack names gets one answer for the target:

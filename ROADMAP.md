@@ -198,7 +198,7 @@ the list is copied by hand into each installer, several install paths are guesse
 "verify", and nothing says what running an agent in one harness costs against another.
 This milestone commits the House to twenty harnesses in two categories and makes each one
 verifiable (`docs/harness-ecosystem.md`). The pro-code ten install the House's artifacts:
-Claude Code, GitHub Copilot, Codex, Cursor, Gemini CLI and Antigravity, Devin Desktop
+Claude Code, GitHub Copilot, Codex, Grok Build, Gemini CLI and Antigravity, Devin Desktop
 (formerly Windsurf), Kiro, Cline, OpenCode and Goose. The low-code ten call its agents and
 tools over MCP and A2A: Copilot Studio, Agentforce, Gemini Enterprise, ServiceNow AI
 Agents, Amazon Quick Suite, UiPath Agent Builder, Workato Agent Studio, n8n, Zapier Agents

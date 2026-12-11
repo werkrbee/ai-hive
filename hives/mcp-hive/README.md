@@ -6,7 +6,7 @@
 
 > **Harness-agnostic by design.** Tool/connector definitions written once in the
 > open [Model Context Protocol](https://modelcontextprotocol.io) format, merged
-> into whatever MCP config each harness reads — Claude Code, Cursor, VS Code /
+> into whatever MCP config each harness reads — Claude Code, Grok Build, VS Code /
 > GitHub Copilot, Codex, Goose, and more.
 
 *Part of the **[ai-hive](https://github.com/werkrbee/ai-hive)** family — werkrbee's House of Hives (skills · rules · tools · agents · and more).*
@@ -127,7 +127,7 @@ mcp-hive/
 │   ├── huggingface/mcp.json      # remote, via its Server Card
 │   └── patricia/mcp.json         # remote, the House's hosted review
 ├── adapters/                     # WHERE they run — harness taxonomy & overrides
-│   ├── claude-code/  cursor/  codex/  gemini-cli/  goose/  opencode/
+│   ├── claude-code/  grok-build/  codex/  gemini-cli/  goose/  opencode/
 │   ├── devin-desktop/  kiro/  cline/
 │   ├── databricks-genie-code/  snowflake-cortex-code/   # data workspaces
 │   └── github-copilot/
@@ -152,8 +152,8 @@ cd ai-hive/hives/mcp-hive
 # Merge all servers into the default harnesses for a project
 python3 scripts/install.py --dir /path/to/your/project
 
-# Just filesystem + git into Cursor
-python3 scripts/install.py --harness cursor --server filesystem --server git --dir /path/to/project
+# Just filesystem + git into Grok Build
+python3 scripts/install.py --harness grok-build --server filesystem --server git --dir /path/to/project
 
 # Preview without writing
 python3 scripts/install.py --dry-run
@@ -167,7 +167,7 @@ python3 scripts/install.py --harness codex --harness goose
 | Harness | Config file | Servers key |
 |---------|-------------|-------------|
 | Claude Code | `.mcp.json` (project) / `~/.claude.json` | `mcpServers` |
-| Cursor | `.cursor/mcp.json` / `~/.cursor/mcp.json` | `mcpServers` |
+| Grok Build | `.cursor/mcp.json` / `~/.cursor/mcp.json` | `mcpServers` |
 | VS Code / GitHub Copilot | `.vscode/mcp.json` | `servers` |
 | Gemini CLI and Antigravity | `.agents/mcp_config.json` / `~/.gemini/config/mcp_config.json` (Antigravity's) | `mcpServers` |
 | Devin Desktop | `.devin/mcp_config.json` / `~/.config/devin/mcp_config.json` | `mcpServers` |

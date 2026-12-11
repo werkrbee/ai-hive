@@ -76,7 +76,7 @@ class Definition(Base):
         for name, t, expected in (
             ("unknown field", self.changed(grants=["deploy"]), "unknown field 'grants'"),
             ("stale pin", self.changed(members=[dict(members[0], sha256="0" * 64)] + members[1:]),
-             "pins passport barry v7 000000000000, but it is now v7"),
+             f"pins passport barry v{lead['version']} 000000000000, but it is now v{lead['version']}"),
             ("lead outside", self.changed(lead="security-review"), "lead security-review isn't a member"),
             ("unknown harness", self.changed(members=[dict(members[0], route={"harness": "nope"})] + members[1:]),
              "route harness 'nope' isn't in harnesses.json"),
@@ -111,7 +111,7 @@ class Configuration(Base):
         self.assertEqual(self.config(), before)  # stable when nothing changes
         members = self.original["members"]
         for name, change in (
-            ("route", lambda: self.write(self.changed(members=[dict(members[0], route={"harness": "cursor"})]
+            ("route", lambda: self.write(self.changed(members=[dict(members[0], route={"harness": "grok-build"})]
                                                       + members[1:]))),
             ("handoff", lambda: self.write(self.changed(links=[dict(x, handoffs=["path"]) for x in self.original["links"]]))),
             ("topology", lambda: self.write(self.changed(links=self.original["links"][:2],

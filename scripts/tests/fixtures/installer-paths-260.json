@@ -10,7 +10,7 @@
         "mcpServers"
       ]
     },
-    "cursor": {
+    "grok-build": {
       "project": [
         ".cursor/mcp.json",
         "mcpServers"
@@ -93,12 +93,12 @@
       "value": "${%s}"
     },
     {
-      "harness": "cursor",
+      "harness": "grok-build",
       "scope": "project",
       "value": "${env:%s}"
     },
     {
-      "harness": "cursor",
+      "harness": "grok-build",
       "scope": "global",
       "value": "${env:%s}"
     },

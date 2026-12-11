@@ -163,7 +163,7 @@ recorded no costs, so its ledger is empty; the first entries will come from mete
 ```text
 knowledge-hive/
 ├── adapters/                     # WHERE it's read — harness taxonomy & overrides
-│   ├── claude-code/  cursor/  codex/  gemini-cli/  goose/  opencode/
+│   ├── claude-code/  grok-build/  codex/  gemini-cli/  goose/  opencode/
 │   ├── devin-desktop/  kiro/  cline/
 │   ├── databricks-genie-code/  snowflake-cortex-code/   # data workspaces
 │   └── github-copilot/

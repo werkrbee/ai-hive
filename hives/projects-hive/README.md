@@ -28,7 +28,7 @@ A scaffold is a small `scaffold.json` plus a `template/` directory:
 {
   "name": "werkrbee-initiative",
   "pack": "werkrbee-core",
-  "harnesses": ["claude-code", "cursor", "github-copilot"]
+  "harnesses": ["claude-code", "grok-build", "github-copilot"]
 }
 ```
 

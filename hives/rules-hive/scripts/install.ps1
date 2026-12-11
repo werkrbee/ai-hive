@@ -4,7 +4,7 @@
 .PARAMETER Ruleset
   Ruleset under rules/ (default: queen-charter).
 .PARAMETER Harness
-  One or more harnesses (default: agents, claude-code, cursor, github-copilot, gemini-cli).
+  One or more harnesses (default: agents, claude-code, grok-build, github-copilot, gemini-cli).
 .PARAMETER Dir
   Project directory to write into (default: current directory).
 .EXAMPLE
@@ -47,7 +47,7 @@ foreach ($h in $Harness) {
   if (-not $rel) { Write-Error "unknown harness: $h"; continue }
   $target = Join-Path $Dir $rel
   New-Item -ItemType Directory -Force -Path (Split-Path -Parent $target) | Out-Null
-  if ($h -eq "cursor") {
+  if ($h -eq "grok-build") {
     "---`ndescription: $Ruleset`nalwaysApply: true`n---`n`n$content" | Set-Content -Path $target -Encoding UTF8
   } elseif ($h -eq "devin-desktop") {
     "---`ntrigger: always_on`n---`n`n$content" | Set-Content -Path $target -Encoding UTF8

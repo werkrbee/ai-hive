@@ -571,7 +571,7 @@ agents-hive/
 │   └── team.schema.json
 ├── tests/                        # contract, passport, team, lesson, card-link, trust eval, roster, rollback and registration tests
 ├── adapters/                     # WHERE they run — harness taxonomy & overrides
-│   ├── claude-code/  cursor/  codex/  gemini-cli/  goose/  opencode/
+│   ├── claude-code/  grok-build/  codex/  gemini-cli/  goose/  opencode/
 │   ├── devin-desktop/  kiro/  cline/
 │   ├── databricks-genie-code/  snowflake-cortex-code/   # data workspaces
 │   └── github-copilot/
@@ -617,7 +617,7 @@ python3 scripts/install.py --dry-run
 |---------|-----------|
 | Claude Code | `.claude/agents/<name>.md` |
 | GitHub Copilot | `.github/agents/<name>.agent.md` (custom agents, which replaced chat modes) |
-| Cursor | `.cursor/agents/<name>.md` (`readonly: true` when the agent's tools can't write) |
+| Grok Build | `.cursor/agents/<name>.md` (`readonly: true` when the agent's tools can't write) |
 | Codex | `.codex/agents/<name>.toml` (TOML, the prompt as `developer_instructions`) |
 | Gemini CLI and Antigravity | `.agents/agents/<name>.md` (Antigravity's; `name` and `description` only) |
 | Devin Desktop | `.devin/agents/<name>.md` (`tools` as `allowed-tools`, in Devin's names) |
@@ -632,7 +632,7 @@ Antigravity can't take an agent's `tools` list, and neither can the shared folde
 reads, so the installer warns for each agent that has one and says how to keep the session
 read-only.
 
-Cursor's `readonly` classification ignores tool scopes such as `Bash(git:*)` and
+Grok Build's `readonly` classification ignores tool scopes such as `Bash(git:*)` and
 treats `Task`, `Agent` and every `mcp__*` tool as possible writers. These agents get
 no `readonly` flag; `Read, Grep, Glob` stays read-only. A tool's MCP name alone does
 not establish that it only reads.

@@ -402,13 +402,14 @@
       "verified": true
     },
     {
-      "id": "cursor",
-      "name": "Cursor",
-      "vendor": "Anysphere",
+      "id": "grok-build",
+      "name": "Grok Build",
+      "vendor": "maker unverified",
       "category": "pro-code",
       "tier": "top-ten",
       "rank": 4,
-      "adapter": "cursor",
+      "adapter": "grok-build",
+      "note": "Formerly Cursor; its docs name no maker. The cost sources moved to docs.grok.com with the rename; the cost was checked on 2026-11-19 against the earlier cursor.com pages and hasn't been re-read since.",
       "surfaces": {
         "skills": {"global": "~/.cursor/skills", "project": ".cursor/skills", "windows_order": 4},
         "rules": {"project": ".cursor/rules/{name}.mdc", "windows_default_order": 3},
@@ -453,7 +454,7 @@
         }
       },
       "cost": {
-        "unit": "The X Subscription: Plus $8, Premium $30, Super $100, Ultra $200 a month, with a weekly pool for Cursor's models; third-party models at API list price from prepaid credit (Premium and up); Teams $30, $100 or $200 a seat",
+        "unit": "The X Subscription: Plus $8, Premium $30, Super $100, Ultra $200 a month, with a weekly pool for Grok Build's models; third-party models at API list price from prepaid credit (Premium and up); Teams $30, $100 or $200 a seat",
         "tokens": {
           "basis": "list",
           "fee": 0.25,
@@ -462,7 +463,7 @@
           "fee_exempt_below": 0.1,
           "models": ["claude-sonnet-5-5"]
         },
-        "sources": ["https://cursor.com/docs/models-and-pricing", "https://cursor.com/docs/account/teams/pricing"],
+        "sources": ["https://docs.grok.com/build/agents-window/models-and-pricing", "https://docs.grok.com/build/agents-window/account/teams/pricing"],
         "checked": "2026-11-19"
       },
       "runs": [

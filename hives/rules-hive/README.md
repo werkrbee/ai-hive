@@ -39,10 +39,10 @@ cat rules/queen-charter/AGENTS.md \
 
 and copies the result to each other shared file it uses (`CLAUDE.md`,
 `.github/copilot-instructions.md`, `GEMINI.md`), without running the installer over
-them afterwards. Cursor, Devin Desktop and Cline keep one rule file per ruleset, so for
+them afterwards. Grok Build, Devin Desktop and Cline keep one rule file per ruleset, so for
 them run the installer once per ruleset, naming the harness so it writes nothing else:
-`--harness cursor --ruleset native-platform-product-group-design-consistency`
-(PowerShell: `-Harness cursor -Ruleset native-platform-product-group-design-consistency`).
+`--harness grok-build --ruleset native-platform-product-group-design-consistency`
+(PowerShell: `-Harness grok-build -Ruleset native-platform-product-group-design-consistency`).
 Without `--harness`, it writes to its default harnesses, shared files included.
 
 **The Charter Keeper.** Patricia keeps and enforces the law; how it's maintained,
@@ -173,7 +173,7 @@ rules-hive/
 ├── examples/
 │   └── lineup-etiquette/         # a product policy that extends the Charter's
 ├── adapters/                     # WHERE they apply — harness taxonomy & overrides
-│   ├── claude-code/  cursor/  codex/  gemini-cli/  goose/  opencode/
+│   ├── claude-code/  grok-build/  codex/  gemini-cli/  goose/  opencode/
 │   ├── devin-desktop/  kiro/  cline/
 │   ├── databricks-genie-code/  snowflake-cortex-code/   # data workspaces
 │   └── github-copilot/
@@ -193,14 +193,14 @@ is the harness taxonomy (`harnesses.json` lists it).
 
 Instructions are usually **project-scoped**, so the installer writes into the
 current directory by default. It renders the ruleset into each harness's native
-filename (adding Cursor `.mdc` frontmatter automatically).
+filename (adding Grok Build `.mdc` frontmatter automatically).
 
 ```bash
 git clone https://github.com/werkrbee/ai-hive.git
 cd ai-hive/hives/rules-hive
 chmod +x scripts/install.sh
 
-# Into the current project, default harnesses (AGENTS.md, CLAUDE.md, Cursor, Copilot, Gemini)
+# Into the current project, default harnesses (AGENTS.md, CLAUDE.md, Grok Build, Copilot, Gemini)
 ./scripts/install.sh --dir /path/to/your/project
 
 # Just AGENTS.md + Claude Code
@@ -218,7 +218,7 @@ On Windows: `.\scripts\install.ps1 -Dir C:\path\to\project`.
 |---------|----------------------------|
 | AGENTS.md standard (Codex, Amp, Jules, …) | `AGENTS.md` |
 | Claude Code | `CLAUDE.md` (or `~/.claude/CLAUDE.md`) |
-| Cursor | `.cursor/rules/<ruleset>.mdc` |
+| Grok Build | `.cursor/rules/<ruleset>.mdc` |
 | GitHub Copilot | `.github/copilot-instructions.md` |
 | Gemini CLI and Antigravity | `GEMINI.md` (or `~/.gemini/GEMINI.md`) |
 | Devin Desktop | `.devin/rules/<ruleset>.md` with `trigger: always_on` (or `~/.devin/global_rules.md`) |
