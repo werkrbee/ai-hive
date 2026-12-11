@@ -148,6 +148,32 @@ class Gate(TeamBase):
         with self.assertRaisesRegex(engine.EngineError, f"its approval {b['id']} was denied"):
             self.lead()
 
+    def denied_later(self):
+        """A approved, then B, for the same use, denied: B's denial is what holds the job.
+        Returns B and the audit log's lines, B's team.requested entry at its index."""
+        self.approved()
+        b = self.ask()
+        self.e.answer_item(b["id"], "denied", by="ci", reason="no longer")
+        with self.assertRaisesRegex(engine.EngineError, "was denied \\(no longer\\)"):
+            self.lead()
+        lines = self.e.audit_path.read_text().splitlines(keepends=True)
+        at = next(n for n, line in enumerate(lines) if json.loads(line).get("item") == b["id"])
+        return b, lines, at
+
+    def test_a_log_cut_before_a_later_denial_holds_the_job(self):
+        b, lines, at = self.denied_later()
+        self.e.audit_path.write_text("".join(lines[:at]))  # as an older backup restored would
+        with self.assertRaisesRegex(engine.EngineError, f"request {b['id']} isn't in the audit log"):
+            self.lead()
+
+    def test_a_log_edited_before_a_later_denial_holds_the_job(self):
+        b, lines, at = self.denied_later()
+        entry = json.loads(lines[at])
+        entry["team"] = "sha256:" + "0" * 64  # its hash no longer matches: the chain breaks here
+        self.e.audit_path.write_text("".join(lines[:at]) + json.dumps(entry) + "\n" + "".join(lines[at + 1:]))
+        with self.assertRaisesRegex(engine.EngineError, "the audit log fails its check"):
+            self.lead()
+
     def test_one_tenants_approval_doesnt_open_another_tenants_job_or_another_use(self):
         self.approved(tenant="tenant-a")
         with self.assertRaisesRegex(engine.EngineError, "for tenant tenant-b: .*no person has approved"):

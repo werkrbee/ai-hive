@@ -175,21 +175,9 @@ def chained(audit):
     count, and a log with problems holds every use (see held). A log that no longer reaches
     its package anchor, the last package entry written, is one: entries cut off its end
     could hold a later denial or revocation."""
-    path = Path(audit)
-    try:
-        text = path.read_text(encoding="utf-8")
-    except (OSError, UnicodeDecodeError):
-        return None, f"there's no readable audit log at {path}", []
-    problems, chain = ck.check_audit.check_text(text, path.name)
-    problems = problems or ck.check_audit.check_packages(text, chain, path, path.name)
-    entries = []
-    for line in text.splitlines():
-        try:
-            e = json.loads(line)
-        except ValueError:
-            continue
-        if isinstance(e, dict) and chain.get(e.get("seq")) == e.get("hash"):
-            entries.append(e)
+    entries, problems = ck.check_audit.chained_entries(audit)
+    if entries is None:
+        return None, f"there's no readable audit log at {Path(audit)}", []
     return entries, None, problems
 
 

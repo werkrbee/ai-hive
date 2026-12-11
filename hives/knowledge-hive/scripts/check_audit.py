@@ -253,14 +253,19 @@ def check_runs(chain, runs, name="audit.jsonl"):
 
 
 def chained_entries(path):
-    """The entries of the log at path in the unbroken part of its hash chain, oldest first,
-    or None when there is no readable log. An entry past the first break doesn't count."""
+    """(entries, problems) for the log at path: its entries in the unbroken part of the
+    hash chain, oldest first, and the problems check_text finds in it, or, when it has
+    none, those its package anchor shows (check_packages). (None, []) when there is no
+    readable log. An entry past the first break doesn't count, and a log with problems
+    can't be trusted for what it no longer holds: an entry cut off its end, or past an
+    edit, reads as never written."""
     path = Path(path)
     try:
         text = path.read_text(encoding="utf-8")
     except (OSError, UnicodeDecodeError):
-        return None
-    _, chain = check_text(text, path.name)
+        return None, []
+    problems, chain = check_text(text, path.name)
+    problems = problems or check_packages(text, chain, path, path.name)
     entries = []
     for line in text.splitlines():
         try:
@@ -269,7 +274,7 @@ def chained_entries(path):
             continue
         if isinstance(e, dict) and chain.get(e.get("seq")) == e.get("hash"):
             entries.append(e)
-    return entries
+    return entries, problems
 
 
 # For each kind of queue item a request makes: the entry that records the request, and the
@@ -298,6 +303,26 @@ def in_request_order(items, entries, kind, config):
     keep their order. With no readable log (entries is None) they all keep their order."""
     seq = requested(entries, kind, config)
     return sorted(items, key=lambda i: (i.get("id") in seq, seq.get(i.get("id"), 0)))
+
+
+def unordered(items, entries, problems, kind, config, path):
+    """Why the log at path can't say which of items, the requests of kind for configuration
+    config, is the latest, or [] when it can: there is no readable log, the log fails its
+    check (problems), or it doesn't name one of them. Every request the engine makes writes
+    its entry first, so a request the log doesn't name was written outside the engine, or
+    its entry was lost, and an answer to a later request could be what was lost. A caller
+    holds the use while this isn't empty. Nothing to order (no items) is never held."""
+    if not items:
+        return []
+    if entries is None:
+        return [f"there's no readable audit log at {path}, so which request is the latest can't be told"]
+    if problems:
+        more = f", and {len(problems) - 1} more" if len(problems) > 1 else ""
+        return [f"the audit log fails its check ({problems[0]}{more}), so which request is the latest can't be "
+                "told; a person looks at it with knowledge-hive's check_audit.py"]
+    seq = requested(entries, kind, config)
+    return [f"request {i.get('id')} isn't in the audit log, so which request is the latest can't be told"
+            for i in items if i.get("id") not in seq]
 
 
 PACKAGE_KINDS = ("package.requested", "package.answered", "package.revoked")

@@ -325,8 +325,8 @@ def evidence(t, cfg, teams_dir=TEAMS_DIR):
 def approval(t, cfg, use, tenant, items, enforced, teams_dir=TEAMS_DIR, *, audit):
     """What holds the team's use back for tenant, given the review queue's items, or []
     when it is approved. Missing or stale evidence holds it; nothing here opens it. audit
-    is the audit log, whose team.requested entries say which request is the latest; with
-    none (None, or no readable log) the requests keep the queue's createdAt order."""
+    is the audit log, whose team.requested entries say which request is the latest; while
+    it can't say (check_audit.unordered), the use is held."""
     held = [f"it requires {k}, which the engine doesn't enforce; a limit only written in the team "
             "isn't a control" for k in limits(t, enforced)["unsupported"]]
     found = evidence(t, cfg, teams_dir)
@@ -348,8 +348,9 @@ def approval(t, cfg, use, tenant, items, enforced, teams_dir=TEAMS_DIR, *, audit
     asked = [i for i in items if i["kind"] == "team" and i["source"].get("team") == t["team"]
              and i["source"].get("config") == cfg and i["source"].get("tenant") == tenant
              and i["source"].get("use") == use]
-    asked = ck.check_audit.in_request_order(asked, None if audit is None else ck.check_audit.chained_entries(audit),
-                                            "team", cfg)
+    entries, problems = (None, []) if audit is None else ck.check_audit.chained_entries(audit)
+    held += ck.check_audit.unordered(asked, entries, problems, "team", cfg, audit)
+    asked = ck.check_audit.in_request_order(asked, entries, "team", cfg)
     latest = asked[-1] if asked else None
     answer = (latest or {}).get("answer") or {}
     if latest is None:

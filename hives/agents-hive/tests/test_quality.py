@@ -376,6 +376,36 @@ class Approval(Base):
         held = self.held()
         self.assertTrue(any(f"its acceptance {b['id']} was denied" in h for h in held), held)
 
+    def denied_later(self):
+        """A accepted, then B, for the same use, denied. Returns B and the audit log's lines,
+        B's quality.requested entry at its index."""
+        self.record(self.judge().evaluate({t["id"]: good(t) for t in self.heldout}))
+        self.accept()
+        b = self.accept(decision="denied")
+        lines = self.e.audit_path.read_text().splitlines(keepends=True)
+        at = next(n for n, line in enumerate(lines) if json.loads(line).get("item") == b["id"])
+        return b, lines, at
+
+    def test_a_log_cut_before_a_later_denial_holds_the_use(self):
+        b, lines, at = self.denied_later()
+        self.e.audit_path.write_text("".join(lines[:at]))
+        held = self.held()
+        self.assertTrue(any(f"request {b['id']} isn't in the audit log" in h for h in held), held)
+
+    def test_a_log_edited_before_a_later_denial_holds_the_use(self):
+        b, lines, at = self.denied_later()
+        entry = json.loads(lines[at])
+        entry["quality"] = "sha256:" + "0" * 64
+        self.e.audit_path.write_text("".join(lines[:at]) + json.dumps(entry) + "\n" + "".join(lines[at + 1:]))
+        held = self.held()
+        self.assertTrue(any("the audit log fails its check" in h for h in held), held)
+
+    def test_without_a_readable_log_a_request_holds_the_use(self):
+        self.denied_later()
+        self.e.audit_path.unlink()
+        held = self.held()
+        self.assertTrue(any("there's no readable audit log" in h for h in held), held)
+
     def test_an_adopter_accepts_a_passed_evaluation_on_its_configuration(self):
         self.assertTrue(any("no evaluation is recorded" in h for h in self.held()))
         self.record(self.judge().evaluate({t["id"]: good(t) for t in self.heldout}))

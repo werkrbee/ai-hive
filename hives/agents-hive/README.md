@@ -169,7 +169,10 @@ on this configuration. One tenant's approval doesn't open another's
 ([running a team's job](../workflows-hive/README.md#run-an-agent-teams-job)). When the
 same use was asked more than once, the answer that counts is the one to the request the
 audit log wrote last, not the one with the latest `createdAt`, which can run ahead of the
-clock (workflows-hive's `DESIGN.md`).
+clock ([the review queue](../workflows-hive/DESIGN.md#the-review-queue)). While the log
+can't say which request that is, the use is held: there's no readable log, it fails
+knowledge-hive's `check_audit.py`, or it doesn't name one of the requests, as when an older
+copy was restored.
 
 ## Trust evaluation
 
@@ -325,7 +328,8 @@ independent separation is held, and says why. A passing result is evidence, not
 acceptance: one of the evaluation's adopters, never its evaluator, accepts the use as a
 `quality` item in the review queue, and `approval` holds it until then, until the latest
 result on this configuration passed, and while a candidate agent's own promotion is held.
-As for a team, the request that counts is the one the audit log wrote last.
+As for a team, the request that counts is the one the audit log wrote last, and while the
+log can't say which that is, the use is held.
 The design is in [`docs/assurance-loop.md`](../../docs/assurance-loop.md#quality-evidence).
 
 ### Lessons that outlive the model

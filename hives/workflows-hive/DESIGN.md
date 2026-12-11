@@ -381,7 +381,8 @@ holds a lock on `queue/.lock` while it picks the second and writes the audit ent
 item, so two processes can't take the same second and the log stays in step with the
 queue. A failure to take the lock is refused with the lock's path. Since `createdAt` can run
 ahead of the clock, it doesn't say which of two requests came first; the order of their
-audit entries does.
+audit entries does. A team or quality gate reads the whole log to find that order, so its
+cost grows with the log, about 200 ms at 20,000 entries; only a person archives the log.
 
 The run record stays the source of truth for an approval or an escalation. The engine
 writes the item after the record, and reading the queue brings each open item up to date
