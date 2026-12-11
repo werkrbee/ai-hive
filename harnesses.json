@@ -103,7 +103,7 @@
       "checked": "2026-12-11"
     },
     "grok-4-7": {
-      "name": "Grok 4.7 (prompts up to 256,000 tokens)",
+      "name": "Grok 4.7 (its 500k variant costs more)",
       "input": 2,
       "cached": 0.5,
       "output": 6,
@@ -112,9 +112,11 @@
     },
     "swe-2": {
       "name": "SWE-2 (Cognition's model; free in Devin Desktop and CLI on Pro, Max and Teams)",
-      "input": 3,
-      "cached": 0.3,
-      "output": 15,
+      "input": 0.5,
+      "cached": 0.05,
+      "output": 2.5,
+      "until": "2026-12-31",
+      "then": {"input": 3, "cached": 0.3, "output": 15},
       "source": "https://docs.devin.ai/desktop/models",
       "checked": "2026-12-11"
     },
@@ -528,7 +530,7 @@
         }
       },
       "cost": {
-        "unit": "Antigravity: free with a weekly limit, or Google AI Pro $19.99 or Ultra $99.99 or $199.99 a month with higher limits and AI credits beyond them; teams through Google Workspace Team Standard or Premium, or Gemini Enterprise from $30 a seat billed annually. Gemini CLI: a paid Gemini API key, or Gemini Code Assist Standard or Enterprise",
+        "unit": "Antigravity: free with a weekly limit, or Google AI Pro $19.99 or Ultra $99.99 or $199.99 a month with higher limits and AI credits beyond them; teams through Google Workspace Team Standard or Premium, or Gemini Enterprise Standard or Plus from $30 a seat. Gemini CLI: a paid Gemini API key at the API's prices, or Gemini Code Assist Standard or Enterprise",
         "tokens": {"basis": "list", "models": ["gemini-4-argon"]},
         "sources": [
           "https://antigravity.google/pricing",
@@ -621,7 +623,7 @@
         }
       },
       "cost": {
-        "unit": "Plan with a token quota shared by Devin Desktop, Devin CLI and Devin sessions (Free and Pro $20 a month, daily and weekly; Max $200 a month, weekly; Teams $80 a month in shared credits), then extra usage at the model's API list price; Enterprise in ACUs",
+        "unit": "Plan with a token quota shared by Devin Desktop, Devin CLI and Devin sessions (Free, or Pro $20 a month, each with a daily and weekly quota; Max $200 a month, weekly only; Teams $80 a month in shared credits), then extra usage at the model's API list price; Enterprise in ACUs",
         "tokens": {"basis": "list", "models": ["swe-2"]},
         "sources": [
           "https://docs.devin.ai/admin/billing/self-serve",
@@ -768,7 +770,7 @@
         "headless": {"supported": true, "source": "https://opencode.ai/docs/cli/commands/", "checked": "2026-12-11"}
       },
       "cost": {
-        "unit": "Your own key, a ChatGPT Plus or Pro plan, OpenCode Console credits pay as you go (plus a 4.6% + $0.31 processing fee on each purchase), or OpenCode Go ($10, Go Plus $40, Go Teams $20 a member a month) for popular coding models",
+        "unit": "Your own key at the provider's prices, a ChatGPT Plus or Pro plan, OpenCode Console credits pay as you go (plus a 4.6% + $0.31 processing fee on each purchase), or OpenCode Go ($10, Go Plus $40, Go Teams $20 a member a month) for a set of open and hosted coding models",
         "tokens": {"basis": "list", "models": ["claude-sonnet-5-5"]},
         "sources": [
           "https://opencode.ai/docs/console/models/",
@@ -856,7 +858,7 @@
       },
       "cost": {
         "unit": "Free and open source (Apache 2.0); your own key, or a subscription it signs in to, such as a ChatGPT Plus or Pro plan or GitHub Copilot",
-        "tokens": {"basis": "own-key", "note": "or a ChatGPT Plus or Pro plan or GitHub Copilot, signed in instead of a key"},
+        "tokens": {"basis": "own-key", "note": "A ChatGPT plan or GitHub Copilot can stand in for the key."},
         "sources": [
           "https://goose-docs.ai/docs/getting-started/providers",
           "https://github.com/aaif-goose/goose/blob/main/LICENSE"
@@ -1072,7 +1074,7 @@
         "auth": {"supported": "unknown"}
       },
       "cost": {
-        "unit": "Seat, $3, $20 or $40 a month (Essentials, Professional, Enterprise) plus $250 an account; extra agent hours $3 on Enterprise",
+        "unit": "Seat, $3, $20 or $40 a month (Essentials, Professional, Enterprise) plus $250 an account a month; extra agent hours $3 on Enterprise",
         "tokens": {"basis": "not-published"},
         "sources": ["https://aws.amazon.com/quick/pricing"],
         "checked": "2026-12-11"
