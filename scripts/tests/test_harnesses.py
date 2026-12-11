@@ -242,7 +242,7 @@ class LowCodeRunTest(unittest.TestCase):
     def verify(self, h):
         for c in h["capabilities"].values():
             c.update(supported=True, source="https://learn.microsoft.com/microsoft-copilot-studio/",
-                     checked="2026-11-10")
+                     checked=self.today.isoformat())  # as fresh as the registry, whenever it was last re-dated
         h["verified"] = True
 
     def test_a_verified_row_records_a_run_of_patricia(self):
