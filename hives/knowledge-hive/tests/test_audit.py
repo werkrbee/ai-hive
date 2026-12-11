@@ -384,14 +384,14 @@ class RequestOrder(Log):
             self.assertIn(field, audit.KINDS[entry_kind])
 
     def test_the_log_orders_requests_whatever_their_creation_time(self):
-        a, b = self.item(1, "2026-12-09T15:30:02Z"), self.item(2, "2026-12-09T15:30:01Z")
+        a, b = self.item(1, "2099-01-01T00:00:02Z"), self.item(2, "2099-01-01T00:00:01Z")
         self.ask(a)
         self.ask(b)
         self.assertEqual(self.order([b, a]), [a["id"], b["id"]])
         self.assertEqual(self.unordered([b, a]), [])
 
     def test_an_item_the_log_doesnt_name_is_never_the_latest_and_holds(self):
-        named, unnamed, other = self.item(1, "2026-12-09T15:30:00Z"), self.item(2, "2099-01-01T00:00:00Z"), \
+        named, unnamed, other = self.item(1, "2099-01-01T00:00:00Z"), self.item(2, "2099-01-01T00:00:00Z"), \
             self.item(3, "2099-01-01T00:00:01Z")
         self.ask(named)
         self.ask(other, config=self.OTHER)  # an entry for another configuration doesn't name it
@@ -401,7 +401,7 @@ class RequestOrder(Log):
                           for i in (unnamed, other)])
 
     def test_a_break_between_two_requests_holds(self):
-        a, b = self.item(1, "2026-12-09T15:30:00Z"), self.item(2, "2026-12-09T15:30:01Z")
+        a, b = self.item(1, "2099-01-01T00:00:00Z"), self.item(2, "2099-01-01T00:00:01Z")
         self.ask(a)
         self.ask(b)
         lines = self.lines()
@@ -416,7 +416,7 @@ class RequestOrder(Log):
         self.assertIn("the audit log fails its check", held[0])
 
     def test_a_log_cut_before_the_last_request_holds(self):
-        a, b = self.item(1, "2026-12-09T15:30:00Z"), self.item(2, "2026-12-09T15:30:01Z")
+        a, b = self.item(1, "2099-01-01T00:00:00Z"), self.item(2, "2099-01-01T00:00:01Z")
         self.ask(a)
         self.ask(b)
         self.rewrite(self.lines()[:-1])  # the chain is whole, but B's entry is gone
@@ -424,10 +424,18 @@ class RequestOrder(Log):
         self.assertEqual(self.unordered([a, b]),
                          [f"request {b['id']} isn't in the audit log, so which request is the latest can't be told"])
 
+    def test_a_request_from_before_the_log_began_doesnt_hold(self):
+        """A log a person archived took its requests' entries with it; a request asked again
+        is in the new log, and the old ones, created before it began, come first."""
+        old, new = self.item(1, "2000-01-01T00:00:00Z"), self.item(2, "2099-01-01T00:00:00Z")
+        self.ask(new)
+        self.assertEqual(self.order([new, old]), [old["id"], new["id"]])
+        self.assertEqual(self.unordered([new, old]), [])
+
     def test_without_a_readable_log_requests_hold(self):
         self.log.unlink()
         self.assertEqual(audit.chained_entries(self.log), (None, []))
-        a, b = self.item(1, "2026-12-09T15:30:00Z"), self.item(2, "2026-12-09T15:30:01Z")
+        a, b = self.item(1, "2099-01-01T00:00:00Z"), self.item(2, "2099-01-01T00:00:01Z")
         self.assertEqual(self.order([a, b]), [a["id"], b["id"]])
         self.assertEqual(self.unordered([a, b]),
                          [f"there's no readable audit log at {self.log}, so which request is the latest can't be told"])

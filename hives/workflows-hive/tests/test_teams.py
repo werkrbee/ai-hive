@@ -174,6 +174,30 @@ class Gate(TeamBase):
         with self.assertRaisesRegex(engine.EngineError, "the audit log fails its check"):
             self.lead()
 
+    def test_without_a_readable_log_the_job_is_held(self):
+        self.denied_later()
+        self.e.audit_path.unlink()
+        with self.assertRaisesRegex(engine.EngineError, "there's no readable audit log"):
+            self.lead()
+
+    def archive(self):
+        """Move the audit log aside, as a person archiving it does, and start the clock a
+        second later, so the new log begins after every request the old one held."""
+        self.e.audit_path.rename(self.e.audit_path.with_name("archived.jsonl"))
+        time.sleep(1.1)
+
+    def test_asking_again_after_an_archive_opens_the_job(self):
+        self.approved()
+        self.lead()
+        self.archive()
+        with self.assertRaisesRegex(engine.EngineError, "there's no readable audit log"):
+            self.lead()
+        asked = self.ask()
+        with self.assertRaisesRegex(engine.EngineError, "is waiting for a person"):
+            self.lead()  # the old requests don't hold, and the new one decides
+        self.e.answer_item(asked["id"], "approved", by="ci")
+        self.assertEqual(self.lead()["team"]["tenant"], "tenant-a")
+
     def test_one_tenants_approval_doesnt_open_another_tenants_job_or_another_use(self):
         self.approved(tenant="tenant-a")
         with self.assertRaisesRegex(engine.EngineError, "for tenant tenant-b: .*no person has approved"):

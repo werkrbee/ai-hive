@@ -14,6 +14,7 @@ import io
 import json
 import shutil
 import tempfile
+import time
 import unittest
 from pathlib import Path
 
@@ -405,6 +406,14 @@ class Approval(Base):
         self.e.audit_path.unlink()
         held = self.held()
         self.assertTrue(any("there's no readable audit log" in h for h in held), held)
+
+    def test_asking_again_after_an_archive_opens_the_use(self):
+        self.denied_later()
+        self.e.audit_path.rename(self.e.audit_path.with_name("archived.jsonl"))
+        time.sleep(1.1)  # the new log begins after every request the old one held
+        self.assertTrue(any("there's no readable audit log" in h for h in self.held()))
+        self.accept()
+        self.assertEqual(self.held(), [])
 
     def test_an_adopter_accepts_a_passed_evaluation_on_its_configuration(self):
         self.assertTrue(any("no evaluation is recorded" in h for h in self.held()))

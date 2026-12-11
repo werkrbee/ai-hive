@@ -308,10 +308,15 @@ def in_request_order(items, entries, kind, config):
 def unordered(items, entries, problems, kind, config, path):
     """Why the log at path can't say which of items, the requests of kind for configuration
     config, is the latest, or [] when it can: there is no readable log, the log fails its
-    check (problems), or it doesn't name one of them. Every request the engine makes writes
-    its entry first, so a request the log doesn't name was written outside the engine, or
-    its entry was lost, and an answer to a later request could be what was lost. A caller
-    holds the use while this isn't empty. Nothing to order (no items) is never held."""
+    check (problems), or it doesn't name one of them that was created since its first
+    entry. Every request the engine makes writes its entry first, so a request the log
+    doesn't name was written outside the engine, or its entry was lost, and an answer to a
+    later request could be what was lost. A request created before the log's first entry
+    belongs to a log a person archived: it comes first in the order, so it never decides,
+    and it doesn't hold, so asking again after an archive opens the use once a person
+    answers. A log restored from an older copy still holds, since a request it lost was
+    created after that copy's first entry. A caller holds the use while this isn't empty.
+    Nothing to order (no items) is never held."""
     if not items:
         return []
     if entries is None:
@@ -321,8 +326,9 @@ def unordered(items, entries, problems, kind, config, path):
         return [f"the audit log fails its check ({problems[0]}{more}), so which request is the latest can't be "
                 "told; a person looks at it with knowledge-hive's check_audit.py"]
     seq = requested(entries, kind, config)
+    start = entries[0].get("at") if entries else None  # both are UTC, to the second, so they compare as text
     return [f"request {i.get('id')} isn't in the audit log, so which request is the latest can't be told"
-            for i in items if i.get("id") not in seq]
+            for i in items if i.get("id") not in seq and not (start and (i.get("createdAt") or "") < start)]
 
 
 PACKAGE_KINDS = ("package.requested", "package.answered", "package.revoked")

@@ -171,8 +171,11 @@ same use was asked more than once, the answer that counts is the one to the requ
 audit log wrote last, not the one with the latest `createdAt`, which can run ahead of the
 clock ([the review queue](../workflows-hive/DESIGN.md#the-review-queue)). While the log
 can't say which request that is, the use is held: there's no readable log, it fails
-knowledge-hive's `check_audit.py`, or it doesn't name one of the requests, as when an older
-copy was restored.
+knowledge-hive's `check_audit.py`, its package anchor included, or it doesn't name a request
+made since it began, as when an older copy was restored. plugins-hive's README says what a
+person does, under "When the audit log fails its check". After the log is archived, ask
+for the use again: a request made before the new log began doesn't count, so the answer to
+the new one decides.
 
 ## Trust evaluation
 
