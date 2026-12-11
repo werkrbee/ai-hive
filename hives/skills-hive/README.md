@@ -133,10 +133,11 @@ npx skills add https://github.com/werkrbee/ai-hive/tree/main/hives/skills-hive -
 ```
 
 The skills CLI still calls Grok Build `cursor`: its `-a cursor` writes to `.agents/skills/` and
-`~/.cursor/skills/`, where Grok Build reads, and its `-a grok` writes to `.grok/skills/`, which
-Grok Build doesn't load. For Grok Build, use this option (`-a cursor`) or Option 2
-(`--harness grok-build`). Grok Build imports skills from GitHub only as plugins published
-through a marketplace, and this hive doesn't publish one.
+`~/.cursor/skills/`, and its `-a grok` writes to `.grok/skills/`, which only the Terminal UI
+(`grok`) reads. The desktop app and Cloud Agents read `.agents/skills/` and `.cursor/skills/`.
+For Grok Build, use this option (`-a cursor`) or Option 2 (`--harness grok-build`). Grok
+Build imports skills from GitHub only as plugins published through a marketplace, and this
+hive doesn't publish one.
 
 ### Option 2 — install script (macOS / Linux)
 

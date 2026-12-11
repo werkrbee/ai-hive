@@ -40,10 +40,10 @@ Developer Ecosystem Survey 2026 puts workplace use of Claude Code at about 39% o
 professional developers, GitHub Copilot at 21%, OpenAI Codex at 16% and Cursor (now Grok
 Build) at 12%. Stack Overflow's 2026 survey, asked of developers who already use agents,
 has the same order (Claude Code 66%, Copilot 59%, Codex 30%, Cursor (now Grok Build) 26%)
-with Google's Antigravity and Gemini tools next. Below the top five, and across the whole low-code list, no survey
-separates the field well, so those places rest on the installed base of each vendor's
-platform, openness and distinctness. That is the weakest part of this ranking, and the
-first thing the monthly check revisits ("Keeping it current").
+with Google's Antigravity and Gemini tools next. Below the top five, and across the whole
+low-code list, no survey separates the field well, so those places rest on the installed
+base of each vendor's platform, openness and distinctness. That is the weakest part of
+this ranking, and the first thing the monthly check revisits ("Keeping it current").
 
 ## The pro-code ten
 
