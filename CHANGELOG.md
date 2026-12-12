@@ -1,5 +1,36 @@
 # Changelog
 
+## [0.32.0](https://github.com/werkrbee/ai-hive/compare/v0.31.0...v0.32.0) (2026-12-12)
+
+
+### Features
+
+* **plugins-hive:** hold shared-scope installs on package approval ([#477](https://github.com/werkrbee/ai-hive/issues/477)) ([fddf092](https://github.com/werkrbee/ai-hive/commit/fddf0921d00ea3dc74bb2e68249cf0f71e6ee6da))
+
+
+### Bug fixes
+
+* **agents-hive:** take the latest team and quality request from the audit log, not createdAt order ([#496](https://github.com/werkrbee/ai-hive/issues/496)) ([16821f5](https://github.com/werkrbee/ai-hive/commit/16821f57d1fc67373722a24e47f043dfe3650f88))
+* **knowledge-hive,plugins-hive:** require an opaque ID for a package's audience ([#481](https://github.com/werkrbee/ai-hive/issues/481)) ([0e7cd41](https://github.com/werkrbee/ai-hive/commit/0e7cd416559ba8444e2da4a8a14f64edf85608de))
+* **plugins-hive:** anchor package entries so a log cut short is caught ([#485](https://github.com/werkrbee/ai-hive/issues/485)) ([d42da80](https://github.com/werkrbee/ai-hive/commit/d42da8044f9643aa34e59c811cbb814f2ec370a0))
+* **plugins-hive:** check package revocations against the audit log ([#482](https://github.com/werkrbee/ai-hive/issues/482)) ([15c72f7](https://github.com/werkrbee/ai-hive/commit/15c72f751357ed14015c8c12a91c57e6b667805e))
+* **plugins-hive:** take the latest package request from the audit log, not createdAt order ([#493](https://github.com/werkrbee/ai-hive/issues/493)) ([c6c728e](https://github.com/werkrbee/ai-hive/commit/c6c728e7548d2b7f30f744725452212ee41c1505))
+* **plugins-hive:** write the revocation record before its audit entry ([#473](https://github.com/werkrbee/ai-hive/issues/473)) ([baf53fb](https://github.com/werkrbee/ai-hive/commit/baf53fb9dee47a3aaad7b073cca52500fb5898da)), closes [#471](https://github.com/werkrbee/ai-hive/issues/471)
+* **skills-hive:** install global Grok Build skills where the Terminal UI reads them ([#504](https://github.com/werkrbee/ai-hive/issues/504)) ([c31fe7b](https://github.com/werkrbee/ai-hive/commit/c31fe7b220b8462bd2573e2f0d4e3267d3263701))
+* **workflows-hive:** keep both items when the same request comes twice in one second ([#489](https://github.com/werkrbee/ai-hive/issues/489)) ([2c09caf](https://github.com/werkrbee/ai-hive/commit/2c09caf4fa32839dd1325847337e5a6d9a358959))
+
+
+### Refactoring
+
+* rename Cursor to Grok Build ([#501](https://github.com/werkrbee/ai-hive/issues/501)) ([ab1b11f](https://github.com/werkrbee/ai-hive/commit/ab1b11fd96b787ab3080add7dd2575f4e1f2dc92))
+* **skills-hive:** rename Cursor to Grok Build in Barry's skill, with a v8 baseline ([#508](https://github.com/werkrbee/ai-hive/issues/508)) ([afb5523](https://github.com/werkrbee/ai-hive/commit/afb5523853ea370b10d8da1e90c488808a077984))
+
+
+### Documentation
+
+* **plugins-hive:** explain recovery when the audit log fails its check ([#487](https://github.com/werkrbee/ai-hive/issues/487)) ([256c1da](https://github.com/werkrbee/ai-hive/commit/256c1da3bbe45cb047bd95318657cc7234e1e611))
+* **skills-hive:** note the Grok Build install move and refresh its skills profile ([#506](https://github.com/werkrbee/ai-hive/issues/506)) ([ae6cc5e](https://github.com/werkrbee/ai-hive/commit/ae6cc5ea39eddace0ed7b94eabc352455b17edf5))
+
 ## [0.31.0](https://github.com/werkrbee/ai-hive/compare/v0.30.0...v0.31.0) (2026-12-07)
 
 
