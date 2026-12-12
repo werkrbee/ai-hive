@@ -133,11 +133,11 @@ npx skills add https://github.com/werkrbee/ai-hive/tree/main/hives/skills-hive -
 ```
 
 The skills CLI still calls Grok Build `cursor`: its `-a cursor` writes to `.agents/skills/` and
-`~/.cursor/skills/`, and its `-a grok` writes to `.grok/skills/`, which only the Terminal UI
-(`grok`) reads. The desktop app and Cloud Agents read `.agents/skills/` and `.cursor/skills/`.
-For Grok Build, use this option (`-a cursor`) or Option 2 (`--harness grok-build`). Grok
-Build imports skills from GitHub only as plugins published through a marketplace, and this
-hive doesn't publish one.
+`~/.cursor/skills/`, which the desktop app reads but the Terminal UI (`grok`) doesn't, and its
+`-a grok` writes to `.grok/skills/`, which only the Terminal UI reads. For both, use Option 2
+(`--global --harness grok-build`), which writes `~/.agents/skills/`, the one folder both
+read; `-a cursor` reaches the desktop app only. Grok Build imports skills from GitHub only
+as plugins published through a marketplace, and this hive doesn't publish one.
 
 ### Option 2 — install script (macOS / Linux)
 
@@ -182,9 +182,9 @@ your personal folders only; it has no project scope.
 ### Option 4 — manual copy
 
 ```bash
-mkdir -p ~/.cursor/skills
-cp -R skills/barry ~/.cursor/skills/barry
-cp -R skills/discover-outcomes ~/.cursor/skills/discover-outcomes
+mkdir -p ~/.agents/skills
+cp -R skills/barry ~/.agents/skills/barry
+cp -R skills/discover-outcomes ~/.agents/skills/discover-outcomes
 ```
 
 Barry uses `discover-outcomes` for ambiguous product requests. Keep both skill
@@ -194,7 +194,7 @@ directories together when copying them or selecting skills with the skills CLI.
 
 | Harness | Global path | Project path |
 |---------|-------------|--------------|
-| Grok Build | `~/.cursor/skills/` | `.cursor/skills/` or `.agents/skills/` |
+| Grok Build | `~/.agents/skills/` | `.cursor/skills/` or `.agents/skills/` (desktop app); `.grok/skills/` (Terminal UI) |
 | Claude Code | `~/.claude/skills/` | `.claude/skills/` |
 | OpenAI Codex | `~/.agents/skills/` | `.agents/skills/` |
 | GitHub Copilot | `~/.copilot/skills/` | `.agents/skills/` |
@@ -300,9 +300,9 @@ tokens depend on the model.
 While editing this repo, symlink for live reload:
 
 ```bash
-mkdir -p ~/.cursor/skills
-ln -sf "$(pwd)/skills/barry" ~/.cursor/skills/barry
-ln -sf "$(pwd)/skills/discover-outcomes" ~/.cursor/skills/discover-outcomes
+mkdir -p ~/.agents/skills
+ln -sf "$(pwd)/skills/barry" ~/.agents/skills/barry
+ln -sf "$(pwd)/skills/discover-outcomes" ~/.agents/skills/discover-outcomes
 ```
 
 Or re-run install after changes.

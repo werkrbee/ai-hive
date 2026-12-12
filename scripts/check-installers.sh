@@ -92,7 +92,7 @@ run "skills-hive default project install" bash "$skill_installer"
 check_skills "skills-hive default project" "$sandbox/house/hives/skills-hive/.cursor/skills" barry discover-outcomes
 
 run "skills-hive default global install" bash "$skill_installer" --global --harness grok-build --harness claude-code
-for dest in "$HOME/.cursor/skills" "$HOME/.claude/skills"; do
+for dest in "$HOME/.agents/skills" "$HOME/.claude/skills"; do
   check_skills "skills-hive default global $dest" "$dest" barry discover-outcomes
 done
 
@@ -113,13 +113,13 @@ for first in barry discover-outcomes; do
     flunk "skills-hive explicit dependency after $first installed once"
     printf '%s\n' "$out" | sed 's/^/      /'
   fi
-  check_skills "skills-hive explicit dependency after $first" "$dest_home/.cursor/skills" barry discover-outcomes
+  check_skills "skills-hive explicit dependency after $first" "$dest_home/.agents/skills" barry discover-outcomes
 done
 
 for skill in patricia discover-outcomes; do
   dest_home="$sandbox/only-$skill"
   run "skills-hive $skill only" env HOME="$dest_home" bash "$skill_installer" --global --harness grok-build --skill "$skill"
-  check_skills "skills-hive $skill only" "$dest_home/.cursor/skills" "$skill"
+  check_skills "skills-hive $skill only" "$dest_home/.agents/skills" "$skill"
 done
 
 # A damaged source must fail before installing Barry without its dependency.
@@ -127,7 +127,7 @@ copy_house "$sandbox/missing-dependency"
 rm "$sandbox/missing-dependency/hives/skills-hive/skills/discover-outcomes/SKILL.md"
 dest_home="$sandbox/missing-home"
 out=$(HOME="$dest_home" bash "$sandbox/missing-dependency/hives/skills-hive/scripts/install.sh" --global --harness grok-build --skill barry 2>&1); code=$?
-if [ "$code" -ne 0 ] && [ ! -e "$dest_home/.cursor/skills/barry" ] \
+if [ "$code" -ne 0 ] && [ ! -e "$dest_home/.agents/skills/barry" ] \
   && printf '%s\n' "$out" | grep -q '^error: discover-outcomes '; then
   pass "skills-hive missing dependency fails before copying"
 else
@@ -138,7 +138,7 @@ fi
 all_home="$sandbox/all-home"
 run "skills-hive install.sh" \
   env HOME="$all_home" bash hives/skills-hive/scripts/install.sh --global --all --harness claude-code --harness grok-build
-for dest in "$all_home/.claude/skills" "$all_home/.cursor/skills"; do
+for dest in "$all_home/.claude/skills" "$all_home/.agents/skills"; do
   # shellcheck disable=SC2046  # skill directory names have no spaces
   check_skills "skills-hive all $dest" "$dest" $(ls hives/skills-hive/skills)
 done

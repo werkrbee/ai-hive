@@ -47,6 +47,7 @@ $Src       = Join-Path $RepoRoot "skills"
 $HouseRoot = Split-Path -Parent (Split-Path -Parent $RepoRoot)
 $Registry = Get-Content (Join-Path $HouseRoot "harnesses.json") -Raw | ConvertFrom-Json
 $Harnesses = [ordered]@{}
+$Detect = @{}
 $Aliases = @{}
 foreach ($h in ($Registry.harnesses | Where-Object { $_.surfaces.skills.windows_order } |
                 Sort-Object { $_.surfaces.skills.windows_order })) {
@@ -55,6 +56,11 @@ foreach ($h in ($Registry.harnesses | Where-Object { $_.surfaces.skills.windows_
     throw "Harness '$($h.id)' needs a global skills path under ~/ in harnesses.json"
   }
   $Harnesses[$h.id] = Join-Path $env:USERPROFILE ($h.surfaces.skills.global -replace '^~[/\\]', '')
+  # A harness whose skills folder is shared (such as ~/.agents/skills) names its own
+  # folder to show it is installed; otherwise the skills folder's parent does.
+  $Detect[$h.id] = if ($h.surfaces.skills.windows_detect) {
+    Join-Path $env:USERPROFILE ($h.surfaces.skills.windows_detect -replace '^~[/\\]', '')
+  } else { Split-Path -Parent $Harnesses[$h.id] }
   foreach ($alias in $h.surfaces.skills.windows_aliases) { $Aliases[$alias] = $h.id }
 }
 if ($Only -and $Aliases.ContainsKey($Only)) {
@@ -82,10 +88,8 @@ function Remove-Target($target) {
 }
 
 function Install-Into($label, $hdir) {
-  $parent = Split-Path -Parent $hdir
-
   # Skip harnesses that aren't installed, unless the user named one explicitly.
-  if (-not $Only -and -not (Test-Path $parent)) { return }
+  if (-not $Only -and -not (Test-Path $Detect[$label])) { return }
 
   Write-Host "-> $label ($hdir)"
   if (-not $DryRun -and -not (Test-Path $hdir)) {

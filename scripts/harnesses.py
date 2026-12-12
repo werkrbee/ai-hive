@@ -635,6 +635,11 @@ def check(registry=None, today=None):
             if "windows_order" in s and (name != "skills" or not isinstance(s.get("global"), str)
                                          or not s["global"].startswith("~/")):
                 problems.append(f"{where}: windows_order needs a global skills path under ~/")
+            if "windows_detect" in s and (name != "skills" or "windows_order" not in s
+                                          or not isinstance(s["windows_detect"], str)
+                                          or not s["windows_detect"].startswith("~/")
+                                          or len(s["windows_detect"]) < 3):
+                problems.append(f"{where}: windows_detect needs windows_order and a folder under ~/")
             if "windows_default_order" in s and (name != "rules" or not isinstance(s.get("project"), str)
                                                  or not s["project"]):
                 problems.append(f"{where}: windows_default_order needs a project rules path")

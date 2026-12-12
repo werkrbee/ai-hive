@@ -100,6 +100,9 @@ the person to fill in; `%s` marks an environment variable name. TOML/YAML target
 set `snippet: true`: the installer prints snippets at either scope, as before.
 `default_order` keeps MCP's default target selection stable. Windows skills use
 `windows_order` to preserve their existing auto-detected target set and order,
-and `windows_aliases` for deprecated short labels. Rules use
+and `windows_aliases` for deprecated short labels. A harness is detected by its
+skills folder's parent, or by `windows_detect`, a folder under `~/`, when that
+folder is shared with other harnesses (Grok Build installs to `~/.agents/skills`
+but is detected by `~/.cursor`). Rules use
 `windows_default_order` for their default target selection. Paths remain shared
 with the other installers; PowerShell expands `~` under `USERPROFILE`.

@@ -22,7 +22,7 @@ installer = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(installer)
 BASELINE = json.loads((Path(__file__).parent / 'fixtures/installer-paths-260.json').read_text())
 WINDOWS = [('github-copilot', '.copilot/skills'),
-           ('claude-code', '.claude/skills'), ('grok-build', '.cursor/skills'),
+           ('claude-code', '.claude/skills'), ('grok-build', '.agents/skills'),
            ('codex', '.agents/skills'), ('gemini-cli', '.gemini/skills'), ('kiro', '.kiro/skills')]
 RULES = {'agents': 'AGENTS.md', 'opencode': 'AGENTS.md', 'codex': 'AGENTS.md',
          'kiro': 'AGENTS.md', 'goose': 'AGENTS.md', 'databricks-genie-code': 'AGENTS.md',
@@ -112,6 +112,17 @@ class RegistryParity(unittest.TestCase):
             harnesses.surface(hid, name, reg).pop(path)
             self.assertTrue(any(message in p for p in harnesses.check(reg)))
 
+    def test_windows_detect_needs_windows_order_and_a_home_folder(self):
+        self.assertEqual(harnesses.surface('grok-build', 'skills')['windows_detect'], '~/.cursor')
+        for hid, mutate in [('grok-build', lambda s: s.update(windows_detect='.cursor')),
+                            ('grok-build', lambda s: s.update(windows_detect='~/')),
+                            ('grok-build', lambda s: s.update(windows_detect=None)),
+                            ('grok-build', lambda s: s.pop('windows_order')),
+                            ('cline', lambda s: s.update(windows_detect='~/.cline'))]:
+            reg = copy.deepcopy(harnesses.load())
+            mutate(harnesses.surface(hid, 'skills', reg))
+            self.assertTrue(any('windows_detect' in p for p in harnesses.check(reg)), hid)
+
     def test_invalid_metadata_containers_report_problems_without_crashing(self):
         for field, value, message in [('keys', None, 'servers key'), ('env', None, 'env reference'),
                                       ('default_order', {}, 'positive integer')]:
@@ -141,10 +152,20 @@ class PowerShellParity(unittest.TestCase):
 
     def test_skills_defaults_preserve_targets_and_order(self):
         for _, rel in WINDOWS: (self.home / rel).parent.mkdir(parents=True, exist_ok=True)
+        (self.home / '.cursor').mkdir()
         out = self.run_ps('skills-hive', '-DryRun').stdout
         lines = [line for line in out.splitlines() if line.startswith('-> ')]
         self.assertEqual(lines, [f'-> {h} ({self.home / p})' for h, p in WINDOWS])
         self.assertFalse(any(self.home.rglob('SKILL.md')))
+
+    def test_skills_detect_grok_build_by_its_own_folder(self):
+        # Grok Build installs into the shared ~/.agents/skills but is detected by ~/.cursor.
+        (self.home / '.cursor').mkdir()
+        lines = [l for l in self.run_ps('skills-hive', '-DryRun').stdout.splitlines() if l.startswith('-> ')]
+        self.assertEqual(lines, [f'-> grok-build ({self.home / ".agents/skills"})'])
+        (self.home / '.cursor').rmdir(); (self.home / '.agents').mkdir()
+        lines = [l for l in self.run_ps('skills-hive', '-DryRun').stdout.splitlines() if l.startswith('-> ')]
+        self.assertEqual(lines, [f'-> codex ({self.home / ".agents/skills"})'])
 
     def test_skills_canonical_ids_and_deprecated_aliases_keep_paths(self):
         for h, rel in WINDOWS:
