@@ -106,3 +106,11 @@ folder is shared with other harnesses (Grok Build installs to `~/.agents/skills`
 but is detected by `~/.cursor`). Rules use
 `windows_default_order` for their default target selection. Paths remain shared
 with the other installers; PowerShell expands `~` under `USERPROFILE`.
+
+A renamed harness keeps working under its old id. `former_ids` lists the ids it had
+before a rename (Grok Build's is `cursor`); every installer accepts one, says what it is
+now, and installs as for the current id, so existing scripts and setups keep working.
+`python3 scripts/harnesses.py resolve NAME` prints the current id. The plugin pack
+checker refuses a former id with the current one named, because what a pack names is a
+reviewed edit and a rename renews no approval. `formerly` is the old display name, which
+the generated matrix and guides index show after the current one.

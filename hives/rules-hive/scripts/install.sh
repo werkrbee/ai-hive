@@ -71,6 +71,19 @@ if [ -z "${HARNESSES// }" ]; then
   HARNESSES="agents claude-code grok-build github-copilot gemini-cli"
 fi
 
+# A harness's former id (from before a rename, such as cursor for grok-build) still
+# works: it is replaced by the current id, with a note, so its frontmatter is right.
+resolved=""
+for harness in $HARNESSES; do
+  current="$(python3 "$REGISTRY_PY" resolve "$harness" 2>/dev/null || true)"
+  if [ -n "$current" ] && [ "$current" != "$harness" ]; then
+    echo "note: harness '$harness' is now '$current'" >&2
+    harness="$current"
+  fi
+  resolved="$resolved $harness"
+done
+HARNESSES="$resolved"
+
 write_file() {
   # $1 = target path, $2 = harness (for Grok Build's and Devin Desktop's frontmatter)
   target="$1"; harness="$2"

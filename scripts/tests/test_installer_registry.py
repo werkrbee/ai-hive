@@ -134,6 +134,41 @@ class RegistryParity(unittest.TestCase):
             harnesses.surface('claude-code', 'skills', reg)['windows_aliases'] = value
             self.assertTrue(any('windows_aliases' in p for p in harnesses.check(reg)))
 
+    def test_a_former_id_resolves_to_the_current_harness(self):
+        self.assertEqual(harnesses.resolve('cursor'), 'grok-build')
+        self.assertEqual(harnesses.resolve('grok-build'), 'grok-build')
+        self.assertIsNone(harnesses.resolve('no-such-harness'))
+        self.assertEqual(harnesses.path('cursor', 'skills', 'project'), '.cursor/skills')
+        for value in (['cursor'], ['claude-code'], ['claude'], 'old', ['']):
+            reg = copy.deepcopy(harnesses.load())
+            harnesses.get('cline', reg)['former_ids'] = value
+            self.assertTrue(any('former_ids' in p for p in harnesses.check(reg)), value)
+
+
+class FormerIds(unittest.TestCase):
+    """Setups written before a rename keep working: each installer takes a former id, says
+    what it is now, and installs as for the current one."""
+
+    def test_every_installer_takes_a_former_id(self):
+        with tempfile.TemporaryDirectory() as d:
+            env = {**os.environ, 'HOME': d}
+            for cmd, rel in [
+                    (['bash', 'hives/skills-hive/scripts/install.sh', '--skill', 'patricia'],
+                     '.cursor/skills/patricia/SKILL.md'),
+                    (['bash', 'hives/rules-hive/scripts/install.sh'], '.cursor/rules/queen-charter.mdc'),
+                    ([sys.executable, 'hives/mcp-hive/scripts/install.py', '--server', 'filesystem'],
+                     '.cursor/mcp.json'),
+                    ([sys.executable, 'hives/agents-hive/scripts/install.py', '--agent', 'explore'],
+                     '.cursor/agents/explore.md')]:
+                out = subprocess.run([*cmd, '--dir', d, '--harness', 'cursor'], cwd=ROOT, env=env,
+                                     capture_output=True, text=True)
+                self.assertEqual(out.returncode, 0, out.stdout + out.stderr)
+                self.assertIn("harness 'cursor' is now 'grok-build'", out.stderr, cmd[1])
+                self.assertTrue((Path(d) / rel).is_file(), rel)
+            # Grok Build's own rule frontmatter, which a plain AGENTS.md copy would lack.
+            self.assertTrue((Path(d) / '.cursor/rules/queen-charter.mdc').read_text()
+                            .startswith('---\ndescription: queen-charter\nalwaysApply: true\n---'))
+
 
 @unittest.skipUnless(shutil.which('pwsh'), 'PowerShell not installed')
 class PowerShellParity(unittest.TestCase):
@@ -230,5 +265,14 @@ class PowerShellParity(unittest.TestCase):
         self.assertEqual([x for x in out.splitlines() if x.startswith('wrote:')],
                          ['wrote: '+str(project / p) for p in paths])
         self.run_ps('rules-hive', '-Harness', 'unknown', '-Dir', str(project), success=False)
+
+    def test_a_former_id_installs_as_the_current_harness(self):
+        out = self.run_ps('skills-hive', '-Only', 'cursor', '-DryRun').stdout
+        self.assertIn(f'-> grok-build ({self.home / ".agents/skills"})', out)
+        project = Path(self.tmp.name) / 'former'
+        out = self.run_ps('rules-hive', '-Harness', 'cursor', '-Dir', str(project))
+        self.assertIn("'cursor' is now 'grok-build'", out.stdout + out.stderr)
+        self.assertTrue((project / '.cursor/rules/queen-charter.mdc').read_text()
+                        .startswith('---\ndescription: queen-charter\nalwaysApply: true'))
 
 if __name__ == '__main__': unittest.main()

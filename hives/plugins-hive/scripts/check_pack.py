@@ -90,6 +90,14 @@ def harness_ids(registry):
     return {h["id"] for h in json.loads(Path(registry).read_text())["harnesses"]}
 
 
+def former_ids(registry):
+    """Each harness's former id (from before a rename) and its current id. A pack that
+    names a former id is refused, not rewritten: changing what the pack names is a
+    reviewed edit, and a rename never renews its approval."""
+    return {old: h["id"] for h in json.loads(Path(registry).read_text())["harnesses"]
+            for old in h.get("former_ids", [])}
+
+
 def mcp_names(hives):
     names = set()
     for f in (Path(hives) / "mcp-hive" / "servers").glob("*/mcp.json"):
@@ -124,8 +132,9 @@ def check(path, hives=HIVES, registry=None):
     if not registry.is_file():
         errs.append(f"the harness registry isn't at {registry}")
     else:
-        known = harness_ids(registry)
-        errs += [f"harnesses: {h} isn't in harnesses.json" for h in pack["harnesses"] if h not in known]
+        known, renamed = harness_ids(registry), former_ids(registry)
+        errs += [f"harnesses: {h} is now {renamed[h]}; name {renamed[h]} instead" if h in renamed
+                 else f"harnesses: {h} isn't in harnesses.json" for h in pack["harnesses"] if h not in known]
     if not pack["harnesses"] and any(pack.get(f) for f in HARNESS_FIELDS):
         errs.append("harnesses is empty, but the pack names skills, rules, MCP servers or agents to install for them")
     return errs

@@ -403,7 +403,9 @@
     },
     {
       "id": "grok-build",
+      "former_ids": ["cursor"],
       "name": "Grok Build",
+      "formerly": "Cursor",
       "vendor": "maker unverified",
       "category": "pro-code",
       "tier": "top-ten",
