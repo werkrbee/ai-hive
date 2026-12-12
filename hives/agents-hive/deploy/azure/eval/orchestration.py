@@ -486,6 +486,13 @@ def trust(args):
     entry = te.result(p, suite, runs, at, model.get("name"), load_script("eval_run").commit(), None, args.results,
                       args.label)
     items = te.record(e, p, entry, args.results)
+    # Each goal's steps and arguments, so a miss can be explained. Written after the record,
+    # so a bad path never costs the record of a run already paid for.
+    if getattr(args, "out", None):
+        try:
+            Path(args.out).write_text(json.dumps(columns, indent=2) + "\n", encoding="utf-8")
+        except OSError as err:
+            print(f"couldn't write --out {args.out}: {err}; the evaluation is recorded")
     print(f"{entry['id']}: {entry['outcome']}. {entry['summary']}")
     for item in items:
         print(f"queued {item['source']['finding']}: review_queue.py show {item['id']}")
@@ -511,7 +518,8 @@ def main():
     ap.add_argument("--timeout", type=float, default=900, help="seconds a goal may take")
     ap.add_argument("--spacing", type=float, default=0, help="seconds between goals, for a deployment whose "
                     "quota allows few requests or tokens a minute")
-    ap.add_argument("--out", help="write the full results as JSON here")
+    ap.add_argument("--out", help="write the full results as JSON here, each goal's steps and arguments "
+                    "among them; with --passport, every run's")
     ap.add_argument("--passport", help="run this passport's trust evaluation (barry's), with its own config")
     ap.add_argument("--results", help="the results.jsonl to append an evaluation to (default: the passport's)")
     ap.add_argument("--label", default="eval", help="the evaluation's id is <date>-<passport>-<label>")

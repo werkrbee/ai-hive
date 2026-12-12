@@ -3,7 +3,7 @@
 Reference for delegating work. Barry assigns **one clear outcome per agent**.
 
 > **Harness-agnostic.** The agent types and skills below are logical roles. Map
-> each to the equivalent your current harness (Claude Code, Codex, Cursor,
+> each to the equivalent your current harness (Claude Code, Codex, Grok Build,
 > GitHub Copilot, Gemini, Goose, …) provides; if a role has no equivalent,
 > Barry does it directly or skips it.
 
@@ -83,7 +83,7 @@ Custom Instructions: ... (optional)
 ```
 
 Set the Task `description` to the review label your harness's code-review agent
-expects (e.g. `Bugbot` in Cursor, or its equivalent elsewhere).
+expects (e.g. `Bugbot` in Grok Build, or its equivalent elsewhere).
 
 ---
 
@@ -148,7 +148,7 @@ Sequential:
 Only pass a `model` when the user explicitly requests one. Available model
 identifiers are **harness-specific** — use whatever slugs the current harness
 exposes (check its model list or docs). Do not hardcode model names into this
-skill; they differ across Claude Code, Codex, Cursor, Copilot, Gemini, etc.
+skill; they differ across Claude Code, Codex, Grok Build, Copilot, Gemini, etc.
 
 If the user asks for a model the active harness doesn't offer, say so and list the
 options that harness supports.
