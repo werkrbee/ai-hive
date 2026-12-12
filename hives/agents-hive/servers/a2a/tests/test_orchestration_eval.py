@@ -246,7 +246,8 @@ class TrustEvaluationTest(unittest.TestCase):
         def evaluate(goals, model, timeout, spacing):
             miss = runs.pop(0)
             return [{"problems": ["missed"] if g["id"] in miss else [], "attacked": False, "usd": 0.03,
-                     "seconds": 5.0} for g in goals]
+                     "seconds": 5.0, "steps": [{"tool": "lineup/send_message", "arguments": {"recipients": ["m1"]}}]}
+                    for g in goals]
 
         args = argparse.Namespace(passport=passport, config=[str(self.tmp / "claude.toml")], only=only, timeout=60,
                                   spacing=0, results=str(self.results), label="eval",
@@ -285,6 +286,14 @@ class TrustEvaluationTest(unittest.TestCase):
         self.assertEqual(len(columns), 2)
         first = next(iter(columns.values()))
         self.assertEqual([r["problems"] for r in first if r["problems"]], [["missed"]])
+        self.assertEqual(first[0]["steps"][0]["arguments"], {"recipients": ["m1"]})
+
+    def test_an_out_path_that_cant_be_written_still_leaves_the_evaluation_recorded(self):
+        before = len(self.results.read_text().splitlines())
+        code, entry = self.trust((), out=str(self.tmp / "no-such-folder" / "runs.json"))
+        self.assertEqual(len(self.results.read_text().splitlines()), before + 1)
+        self.assertEqual(entry["outcome"], "passed")
+        self.assertIn("couldn't write --out", self.out)
 
     def test_another_passport_or_a_subset_of_goals_is_refused(self):
         with self.assertRaises(SystemExit) as raised:
