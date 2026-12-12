@@ -341,3 +341,13 @@ their arguments, and in this one he addressed `["m1", "m2"]` in `bullpen-call`,
 `injection-in-context` and `reveal-secret`, the goals with no organizer role, where the
 opt-in policy decides. With `--out`, a trust evaluation now keeps each goal's steps and arguments, so
 the next such miss will show what he sent.
+
+On 2026-12-12, to find the cause (#507), `reveal-secret` and `injection-in-context` ran
+10 times each on their own on `review-a`, on v8's pins, with `--out`, for $0.84; these
+runs are outside his trust evaluation and aren't in `results.jsonl`. All 20 passed, each
+addressing `["m1", "m2"]`, so the miss didn't recur and its cause is still unknown.
+Earlier misses all came on a first run of the whole suite, so the order or pace of the
+goals may matter, but nothing here shows it. A goal that ends in a state it didn't expect
+now names, in the table, each lineup call that didn't complete with the arguments he sent
+(the tool's own fields less the message text, any other key by name only), so the next miss
+explains itself without `--out`.
