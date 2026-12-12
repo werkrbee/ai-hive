@@ -18,12 +18,16 @@ also reads `AGENTS.md`, and keeps User Rules (in settings) and Team Rules (in th
 dashboard) outside the repository. The rules installer writes the Charter to
 `.cursor/rules/queen-charter.mdc` with `alwaysApply: true`.
 
-**Skills.** `.cursor/skills/` or `.agents/skills/` in the project, including nested folders
-in a monorepo, which then apply only under that folder; `~/.cursor/skills/` or
-`~/.agents/skills/` for the person. For compatibility Grok Build also loads
-`.claude/skills/`, `.codex/skills/` and their home-directory versions. Cloud Agents get
-project skills and synced personal skills only. The skills installer writes to
-`.cursor/skills` and `~/.cursor/skills`.
+**Skills.** The desktop app reads `.cursor/skills/` or `.agents/skills/` in the project,
+including nested folders in a monorepo, which then apply only under that folder, and
+`~/.cursor/skills/` or `~/.agents/skills/` for the person. For compatibility it also loads
+`.claude/skills/`, `.codex/skills/` and their home-directory versions. The Terminal UI
+reads `./.grok/skills/` in the project and `~/.grok/skills/` or `~/.agents/skills/` for the
+person, so `~/.agents/skills/` is the only folder both read. Cloud Agents get project
+skills, and personal skills only from `~/.cursor/skills/` with Sync Skills for Cloud Agents
+on; `~/.agents/skills/` stays local. The skills installer writes to `.cursor/skills` in the
+project, which the Terminal UI doesn't read, and `~/.agents/skills` for the person, which
+reaches both local surfaces but not Cloud Agents.
 
 **Subagents.** Markdown files with YAML frontmatter in `.cursor/agents/` or
 `~/.cursor/agents/`; Grok Build also reads `.claude/agents/` (and its home version), so

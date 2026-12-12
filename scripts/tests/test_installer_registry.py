@@ -22,7 +22,7 @@ installer = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(installer)
 BASELINE = json.loads((Path(__file__).parent / 'fixtures/installer-paths-260.json').read_text())
 WINDOWS = [('github-copilot', '.copilot/skills'),
-           ('claude-code', '.claude/skills'), ('grok-build', '.cursor/skills'),
+           ('claude-code', '.claude/skills'), ('grok-build', '.agents/skills'),
            ('codex', '.agents/skills'), ('gemini-cli', '.gemini/skills'), ('kiro', '.kiro/skills')]
 RULES = {'agents': 'AGENTS.md', 'opencode': 'AGENTS.md', 'codex': 'AGENTS.md',
          'kiro': 'AGENTS.md', 'goose': 'AGENTS.md', 'databricks-genie-code': 'AGENTS.md',
