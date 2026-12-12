@@ -63,9 +63,14 @@ foreach ($h in ($Registry.harnesses | Where-Object { $_.surfaces.skills.windows_
   } else { Split-Path -Parent $Harnesses[$h.id] }
   foreach ($alias in $h.surfaces.skills.windows_aliases) { $Aliases[$alias] = $h.id }
 }
-# A harness's former id (from before a rename, such as cursor) works the same way.
+# A harness's former id (from before a rename, such as cursor) still works, with a note.
+$Former = @{}
 foreach ($h in $Registry.harnesses) {
-  foreach ($old in $h.former_ids) { $Aliases[$old] = $h.id }
+  foreach ($old in $h.former_ids) { $Former[$old] = $h.id }
+}
+if ($Only -and $Former.ContainsKey($Only)) {
+  Write-Warning "Harness '$Only' is now '$($Former[$Only])'."
+  $Only = $Former[$Only]
 }
 if ($Only -and $Aliases.ContainsKey($Only)) {
   $canonical = $Aliases[$Only]

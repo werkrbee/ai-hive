@@ -139,10 +139,22 @@ class RegistryParity(unittest.TestCase):
         self.assertEqual(harnesses.resolve('grok-build'), 'grok-build')
         self.assertIsNone(harnesses.resolve('no-such-harness'))
         self.assertEqual(harnesses.path('cursor', 'skills', 'project'), '.cursor/skills')
-        for value in (['cursor'], ['claude-code'], ['claude'], 'old', ['']):
+        for value in (['cursor'], ['claude-code'], ['claude'], 'old', [''], None, 5, ['my cursor'], ['Old']):
             reg = copy.deepcopy(harnesses.load())
             harnesses.get('cline', reg)['former_ids'] = value
             self.assertTrue(any('former_ids' in p for p in harnesses.check(reg)), value)
+        # A string isn't a list: no part of it matches a name.
+        reg = copy.deepcopy(harnesses.load())
+        harnesses.get('grok-build', reg)['former_ids'] = 'rsor'
+        self.assertIsNone(harnesses.resolve('rs', reg))
+        for value in ('', '  ', 'Grok Build', None):
+            reg = copy.deepcopy(harnesses.load())
+            harnesses.get('grok-build', reg)['formerly'] = value
+            self.assertTrue(any('formerly' in p for p in harnesses.check(reg)), value)
+        # A fallback names a current id, so an installer gets the id it handles.
+        reg = copy.deepcopy(harnesses.load())
+        harnesses.surface('databricks-genie-code', 'agents', reg)['fallback'] = 'cursor'
+        self.assertTrue(any('current harness id' in p for p in harnesses.check(reg)))
 
 
 class FormerIds(unittest.TestCase):
@@ -267,8 +279,9 @@ class PowerShellParity(unittest.TestCase):
         self.run_ps('rules-hive', '-Harness', 'unknown', '-Dir', str(project), success=False)
 
     def test_a_former_id_installs_as_the_current_harness(self):
-        out = self.run_ps('skills-hive', '-Only', 'cursor', '-DryRun').stdout
-        self.assertIn(f'-> grok-build ({self.home / ".agents/skills"})', out)
+        out = self.run_ps('skills-hive', '-Only', 'cursor', '-DryRun')
+        self.assertIn("'cursor' is now 'grok-build'", out.stdout + out.stderr)
+        self.assertIn(f'-> grok-build ({self.home / ".agents/skills"})', out.stdout)
         project = Path(self.tmp.name) / 'former'
         out = self.run_ps('rules-hive', '-Harness', 'cursor', '-Dir', str(project))
         self.assertIn("'cursor' is now 'grok-build'", out.stdout + out.stderr)

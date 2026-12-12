@@ -91,6 +91,8 @@ LOW_CODE_RUN_FIELDS = ("agent", "date", "version", "binding", "auth", "units", "
 BINDINGS = ("mcp", "a2a", "openapi")
 AUTH_ROUTES = ("app", "delegated")
 UNIT_BASES = ("reported", "estimated", "not-reported")
+# A former id is written like an id: lowercase words joined by hyphens.
+FORMER_ID = re.compile(r"[a-z0-9]+(?:-[a-z0-9]+)*")
 
 
 def load(path=REGISTRY):
@@ -113,7 +115,8 @@ def resolve(name, registry=None):
     """The current id for NAME: NAME itself, or the id of the harness that lists it in
     former_ids (a name it had before a rename, which existing setups may still use)."""
     for h in (registry or load())["harnesses"]:
-        if name == h["id"] or name in h.get("former_ids", []):
+        former = h.get("former_ids")
+        if name == h["id"] or (isinstance(former, list) and name in former):
             return h["id"]
     return None
 
@@ -227,8 +230,9 @@ def link(source):
 
 
 def shown(h):
-    """A harness's name as the catalog pages show it, with the name it had before a rename
-    (its formerly field), so people find the tool they know."""
+    """A harness's name as the matrix shows it, with the name it had before a rename (its
+    formerly field), so people find the tool they know. The guides index words it as
+    "Name, formerly Old" to sit beside the maker in parentheses."""
     return f"{h['name']} (formerly {h['formerly']})" if h.get("formerly") else h["name"]
 
 
@@ -370,7 +374,8 @@ def render_guides(registry=None, guide_dir=None):
             runs = ", ".join(f"{r['agent'].capitalize()} {r['date']}" +
                              (f" over {r['binding']}" if cat == "low-code" else "") for r in h.get("runs", []))
             vendor = "" if h["vendor"] in h["name"] else f" ({h['vendor']})"
-            out.append(f"| {h['rank']}. {shown(h)}{vendor} | {guide} | {row} | "
+            name = f"{h['name']}, formerly {h['formerly']}" if h.get("formerly") else h["name"]
+            out.append(f"| {h['rank']}. {name}{vendor} | {guide} | {row} | "
                        f"{h['cost']['unit']} | {h['cost']['checked']} | {runs or 'none yet'} |")
         out.append("")
     return "\n".join(out) + "\n"
@@ -618,6 +623,9 @@ def check(registry=None, today=None):
         for name, s in h["surfaces"].items():
             if name not in SURFACES:
                 problems.append(f"{where}: unknown surface {name!r}")
+            elif "fallback" in s and s["fallback"] not in ids:
+                problems.append(f"{where}: {name} falls back to {s['fallback']!r}, which isn't a current "
+                                f"harness id; name the current one")
             elif "fallback" in s:
                 target = surface(s["fallback"], name, reg)
                 if not target or "fallback" in target:
@@ -683,13 +691,15 @@ def check(registry=None, today=None):
     if len(aliases) != len(set(aliases)) or set(aliases) & {i.lower() for i in ids}:
         problems.append("skills: Windows aliases must be unique and distinct from harness ids")
     for h in entries:
-        if "formerly" in h and (not isinstance(h["formerly"], str) or not h["formerly"]):
-            problems.append(f"{h.get('id')}: formerly must be a nonempty string")
+        if "formerly" in h and (not isinstance(h["formerly"], str) or not h["formerly"].strip()
+                                or h["formerly"].strip() == h.get("name")):
+            problems.append(f"{h.get('id')}: formerly must be the earlier name, not blank or the current one")
     former = []
     for h in entries:
         names = h.get("former_ids", [])
-        if not isinstance(names, list) or any(not isinstance(n, str) or not n for n in names):
-            problems.append(f"{h.get('id')}: former_ids must be a list of nonempty strings")
+        if not isinstance(names, list) or any(not isinstance(n, str) or not FORMER_ID.fullmatch(n)
+                                              for n in names):
+            problems.append(f"{h.get('id')}: former_ids must be a list of lowercase ids such as cursor")
         else:
             former.extend(n.lower() for n in names)
     if len(former) != len(set(former)) or set(former) & ({i.lower() for i in ids} | set(aliases)):

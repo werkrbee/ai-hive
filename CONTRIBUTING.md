@@ -108,8 +108,10 @@ but is detected by `~/.cursor`). Rules use
 with the other installers; PowerShell expands `~` under `USERPROFILE`.
 
 A renamed harness keeps working under its old id. `former_ids` lists the ids it had
-before a rename (Grok Build's is `cursor`); every installer accepts one, says what it is
-now, and installs as for the current id, so existing scripts and setups keep working.
+before a rename (Grok Build's is `cursor`), written like an id. The skills, rules, MCP and
+agents installers accept one, say what it is now, and install as for the current id, so
+existing scripts and setups keep working. Bash matches names exactly; PowerShell ignores
+case, as it does for current ids.
 `python3 scripts/harnesses.py resolve NAME` prints the current id. The plugin pack
 checker refuses a former id with the current one named, because what a pack names is a
 reviewed edit and a rename renews no approval. `formerly` is the old display name, which
