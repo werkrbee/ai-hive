@@ -290,6 +290,12 @@ def main():
     ap.add_argument("--dry-run", action="store_true")
     args = ap.parse_args()
 
+    # A harness's former id (from before a rename, such as cursor) still works, with a note.
+    for i, h in enumerate(args.harness):
+        current = harnesses.resolve(h)
+        if current and current != h:
+            print(f"note: harness '{h}' is now '{current}'", file=sys.stderr)
+            args.harness[i] = current
     targets = args.harness or ["claude-code", "github-copilot", "agents"]
     agents = load_agents(args.agent)
     if not agents:

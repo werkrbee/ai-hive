@@ -110,6 +110,16 @@ if ! command -v python3 >/dev/null; then
   exit 1
 fi
 
+# A harness's former id (from before a rename, such as cursor for grok-build) still
+# works: it is replaced by the current id, with a note.
+for i in "${!TARGETS[@]}"; do
+  current="$(python3 "$REGISTRY_PY" resolve "${TARGETS[$i]}" 2>/dev/null || true)"
+  if [ -n "$current" ] && [ "$current" != "${TARGETS[$i]}" ]; then
+    echo "note: harness '${TARGETS[$i]}' is now '${current}'" >&2
+    TARGETS[$i]="$current"
+  fi
+done
+
 # Barry's intake invokes discover-outcomes. Include it for default and explicit
 # Barry installs, without duplicating an explicit selection or --all entry.
 has_barry=false

@@ -255,6 +255,12 @@ def main():
     ap.add_argument("--dry-run", action="store_true")
     args = ap.parse_args()
 
+    # A harness's former id (from before a rename, such as cursor) still works, with a note.
+    for i, h in enumerate(args.harness):
+        current = registry.resolve(h)
+        if current and current != h:
+            print(f"note: harness '{h}' is now '{current}'", file=sys.stderr)
+            args.harness[i] = current
     harnesses = args.harness or sorted((h for h, s in MCP_TARGETS.items() if "default_order" in s),
                                           key=lambda h: MCP_TARGETS[h]["default_order"])
     servers = load_servers(Path(args.servers_dir), args.server)

@@ -21,6 +21,9 @@ Usage:
   python3 scripts/harnesses.py path SURFACE SCOPE HARNESS [--name NAME]
       print where HARNESS reads SURFACE (skills, rules, agents) at SCOPE (global or
       project), with ~ expanded and {name} filled in; exit 1 if it has none
+  python3 scripts/harnesses.py resolve NAME
+      print the current id for NAME, which may be a harness's former id from before a
+      rename (its former_ids); exit 1 if no harness has that name
   python3 scripts/harnesses.py list [--surface SURFACE] [--category CATEGORY]
       print harness ids, one per line, in registry order
   python3 scripts/harnesses.py matrix
@@ -88,6 +91,8 @@ LOW_CODE_RUN_FIELDS = ("agent", "date", "version", "binding", "auth", "units", "
 BINDINGS = ("mcp", "a2a", "openapi")
 AUTH_ROUTES = ("app", "delegated")
 UNIT_BASES = ("reported", "estimated", "not-reported")
+# A former id is written like an id: lowercase words joined by hyphens.
+FORMER_ID = re.compile(r"[a-z0-9]+(?:-[a-z0-9]+)*")
 
 
 def load(path=REGISTRY):
@@ -106,9 +111,21 @@ def harnesses(registry=None, surface=None, category=None):
     return out
 
 
-def get(harness_id, registry=None):
+def resolve(name, registry=None):
+    """The current id for NAME: NAME itself, or the id of the harness that lists it in
+    former_ids (a name it had before a rename, which existing setups may still use)."""
     for h in (registry or load())["harnesses"]:
-        if h["id"] == harness_id:
+        former = h.get("former_ids")
+        if name == h["id"] or (isinstance(former, list) and name in former):
+            return h["id"]
+    return None
+
+
+def get(harness_id, registry=None):
+    registry = registry or load()
+    current = resolve(harness_id, registry)
+    for h in registry["harnesses"]:
+        if h["id"] == current:
             return h
     return None
 
@@ -212,6 +229,13 @@ def link(source):
     return f"[`{source}`](../{source}) (the House's installer, not the vendor's docs)"
 
 
+def shown(h):
+    """A harness's name as the matrix shows it, with the name it had before a rename (its
+    formerly field), so people find the tool they know. The guides index words it as
+    "Name, formerly Old" to sit beside the maker in parentheses."""
+    return f"{h['name']} (formerly {h['formerly']})" if h.get("formerly") else h["name"]
+
+
 def render_matrix(registry=None):
     """docs/harness-matrix.md, generated from the registry."""
     reg = registry or load()
@@ -251,7 +275,7 @@ def render_matrix(registry=None):
                     paths = [c["path"]]
                 cells.append("yes" + "".join(f"<br>`{p}`" for p in paths))
             row = "verified" if h["verified"] else "unverified"
-            out.append(f"| {h['name']} | " + " | ".join(cells) + f" | {row} |")
+            out.append(f"| {shown(h)} | " + " | ".join(cells) + f" | {row} |")
         out += ["", "### What it costs", "",
                 "| Harness | Billing unit and retail price | Effective $ per 1M tokens: input · cached input · output | Checked |",
                 "|---|---|---|---|"]
@@ -350,7 +374,8 @@ def render_guides(registry=None, guide_dir=None):
             runs = ", ".join(f"{r['agent'].capitalize()} {r['date']}" +
                              (f" over {r['binding']}" if cat == "low-code" else "") for r in h.get("runs", []))
             vendor = "" if h["vendor"] in h["name"] else f" ({h['vendor']})"
-            out.append(f"| {h['rank']}. {h['name']}{vendor} | {guide} | {row} | "
+            name = f"{h['name']}, formerly {h['formerly']}" if h.get("formerly") else h["name"]
+            out.append(f"| {h['rank']}. {name}{vendor} | {guide} | {row} | "
                        f"{h['cost']['unit']} | {h['cost']['checked']} | {runs or 'none yet'} |")
         out.append("")
     return "\n".join(out) + "\n"
@@ -598,6 +623,9 @@ def check(registry=None, today=None):
         for name, s in h["surfaces"].items():
             if name not in SURFACES:
                 problems.append(f"{where}: unknown surface {name!r}")
+            elif "fallback" in s and s["fallback"] not in ids:
+                problems.append(f"{where}: {name} falls back to {s['fallback']!r}, which isn't a current "
+                                f"harness id; name the current one")
             elif "fallback" in s:
                 target = surface(s["fallback"], name, reg)
                 if not target or "fallback" in target:
@@ -662,6 +690,20 @@ def check(registry=None, today=None):
             aliases.extend(a.lower() for a in names if isinstance(a, str))
     if len(aliases) != len(set(aliases)) or set(aliases) & {i.lower() for i in ids}:
         problems.append("skills: Windows aliases must be unique and distinct from harness ids")
+    for h in entries:
+        if "formerly" in h and (not isinstance(h["formerly"], str) or not h["formerly"].strip()
+                                or h["formerly"].strip() == h.get("name")):
+            problems.append(f"{h.get('id')}: formerly must be the earlier name, not blank or the current one")
+    former = []
+    for h in entries:
+        names = h.get("former_ids", [])
+        if not isinstance(names, list) or any(not isinstance(n, str) or not FORMER_ID.fullmatch(n)
+                                              for n in names):
+            problems.append(f"{h.get('id')}: former_ids must be a list of lowercase ids such as cursor")
+        else:
+            former.extend(n.lower() for n in names)
+    if len(former) != len(set(former)) or set(former) & ({i.lower() for i in ids} | set(aliases)):
+        problems.append("former_ids must be unique and distinct from harness ids and Windows aliases")
 
     for cat in ("pro-code", "low-code"):
         ranks = sorted(h["rank"] for h in entries if h["category"] == cat and h["tier"] == "top-ten")
@@ -897,6 +939,12 @@ def main(argv):
         if p is None:
             return 1
         print(p)
+        return 0
+    if cmd == "resolve" and len(rest) == 1:
+        current = resolve(rest[0])
+        if current is None:
+            return 1
+        print(current)
         return 0
     if cmd == "list" and not rest:
         for h in harnesses(surface=opts.get("surface"), category=opts.get("category")):

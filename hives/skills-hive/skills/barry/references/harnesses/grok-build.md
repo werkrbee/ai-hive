@@ -5,12 +5,13 @@ specific to this harness. Checked against Grok Build's docs (docs.grok.com/build
 2026-12-11. The registry row in `harnesses.json` is the source of truth for paths; this
 guide explains them.
 
-Grok Build runs as the desktop app (the Agents Window), as the Terminal UI (`grok`), and as
-Cloud Agents, which work in their own VMs and open pull requests. The desktop app and Cloud
-Agents read the project's `.cursor/` folder; Cloud Agents don't see your home directory.
-The Terminal UI also reads `.grok/`, with its settings in `~/.grok/config.toml`. The
-installers write to Grok Build's own `.cursor/` folders, except personal skills, which go
-to the shared `~/.agents/skills/` so both the desktop app and the Terminal UI read them.
+Grok Build (formerly Cursor) runs as the desktop app (the Agents Window), as the Terminal
+UI (`grok`), and as Cloud Agents, which work in their own VMs and open pull requests. The
+desktop app and Cloud Agents read the project's `.cursor/` folder; Cloud Agents don't see
+your home directory. The Terminal UI also reads `.grok/`, with its settings in
+`~/.grok/config.toml`. The installers write to Grok Build's own `.cursor/` folders, except
+personal skills, which go to the shared `~/.agents/skills/` so both the desktop app and the
+Terminal UI read them.
 
 **Rules.** Project rules are `.mdc` files in `.cursor/rules/`, each with frontmatter that
 says when it applies: `alwaysApply: true` for every request, `globs` for matching files,
@@ -53,10 +54,33 @@ built-in subagents, Explore and Browser.
 | best-of-n-runner | several subagents (`is_background: true`), or Cloud Agents in parallel |
 
 **Cloud Agents.** Start one from the desktop app (Cloud in the dropdown under the agent
-input), the web or iOS app, Slack or Linear (`@Build`), a GitHub comment (`@cursor`), a
-Bitbucket pull request comment (`@build`), or the API. They need source control connected
-by an admin, and a plan that includes them: Premium and above, Teams, Enterprise or a
-legacy paid plan.
+input), the web or iOS app, a mention in another service (below), or the API. They need
+source control connected by an admin, and a plan that includes them: Premium and above,
+Teams, Enterprise or a legacy paid plan.
+
+**Mentions.** The [rename announcement](https://grok.com/news/cursor-is-now-grok-build)
+(November 30, 2026) told people to switch from `@Cursor` to `@Build` from December 7 in
+Slack, GitHub, Linear, Jira and other apps. The docs, checked on 2026-12-12, haven't all
+caught up:
+
+| Service | Mention the docs give | App listed as |
+|---------|-----------------------|---------------|
+| [Slack](https://docs.grok.com/build/agents-window/integrations/slack) | `@Build` | Build (fka Cursor) |
+| [Microsoft Teams](https://docs.grok.com/build/agents-window/integrations/microsoft-teams) | `@Build` | Cursor |
+| [Linear](https://docs.grok.com/build/agents-window/integrations/linear) | `@Build`, or assign the issue to Build | Build |
+| [Jira](https://docs.grok.com/build/agents-window/integrations/jira) | `@Cursor`, or assign the work item to Cursor | Cursor |
+| [GitHub](https://docs.grok.com/build/agents-window/integrations/github) | `@cursor` on a pull request or issue ([Cloud Agents page](https://docs.grok.com/build/agents-window/cloud-agent) only) | Cursor |
+| [Bitbucket](https://docs.grok.com/build/agents-window/integrations/bitbucket) | `@build` on a pull request ([Cloud Agents page](https://docs.grok.com/build/agents-window/cloud-agent) only) | Cursor |
+
+Use the mention each service's page gives. Where a page still says Cursor, that is a gap
+in the docs, not a tested behavior: none of them says whether the other mention works. A
+renamed app needs no reconnecting and no new permissions.
+
+**Automation.** The announcement says command-line and API automations that call `agent`
+keep working as written. The Terminal UI is a separate program, `grok` (headless
+`grok -p`), with its own settings in `~/.grok/config.toml`; don't assume it takes
+`agent`'s flags, paths or approval settings. The House's installers still accept the
+harness's former id, `cursor`, and install as for `grok-build`, with a note.
 
 **MCP servers.** `.cursor/mcp.json` in the project or `~/.cursor/mcp.json` for the person,
 under `mcpServers`, with `${env:NAME}` for values from the environment.

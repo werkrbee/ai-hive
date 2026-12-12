@@ -72,6 +72,11 @@ class CheckPack(unittest.TestCase):
         self.assertIn("harnesses: no-such-harness isn't in harnesses.json",
                       self.check(harnesses=["claude-code", "no-such-harness"]))
 
+    def test_a_former_harness_id_is_refused_with_its_current_id(self):
+        # Refused, not rewritten: what a pack names is a reviewed edit, and a rename renews no approval.
+        self.assertIn("harnesses: cursor is now grok-build; name grok-build instead",
+                      self.check(harnesses=["claude-code", "cursor"]))
+
     def test_artifacts_need_a_harness(self):
         errs = self.check(harnesses=[])
         self.assertTrue(any("harnesses is empty" in e for e in errs))

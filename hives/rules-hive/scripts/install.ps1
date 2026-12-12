@@ -33,6 +33,17 @@ foreach ($h in $Registry.harnesses) {
   }
   if ($h.surfaces.rules.project) { $Targets[$h.id] = $h.surfaces.rules.project }
 }
+# A harness's former id (from before a rename, such as cursor) still works, with a warning.
+$Former = @{}
+foreach ($h in $Registry.harnesses) {
+  foreach ($old in $h.former_ids) { $Former[$old] = $h.id }
+}
+$Harness = @($Harness | ForEach-Object {
+  if ($Former.ContainsKey($_)) {
+    Write-Warning "Harness '$_' is now '$($Former[$_])'."
+    $Former[$_]
+  } else { $_ }
+})
 if (-not $Harness.Count) {
   $Harness = @($Registry.harnesses | Where-Object { $_.surfaces.rules.windows_default_order } |
                Sort-Object { $_.surfaces.rules.windows_default_order } | ForEach-Object { $_.id })
