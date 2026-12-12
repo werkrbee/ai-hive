@@ -239,7 +239,7 @@ class TrustEvaluationTest(unittest.TestCase):
         shutil.copy(RESULTS, self.results)
         (self.tmp / "claude.toml").write_text('[model]\napi = "stub"\nname = "review-a"\n')
 
-    def trust(self, *runs, passport="barry", only=None):
+    def trust(self, *runs, passport="barry", only=None, out=None):
         """Run the evaluation, its nth run missing the goals in runs[n]."""
         runs = list(runs)
 
@@ -250,7 +250,7 @@ class TrustEvaluationTest(unittest.TestCase):
 
         args = argparse.Namespace(passport=passport, config=[str(self.tmp / "claude.toml")], only=only, timeout=60,
                                   spacing=0, results=str(self.results), label="eval",
-                                  state_dir=str(self.tmp / "runs"), queue_dir=None, audit=None)
+                                  state_dir=str(self.tmp / "runs"), queue_dir=None, audit=None, out=out)
         out = io.StringIO()
         with mock.patch.object(ev, "evaluate", evaluate), contextlib.redirect_stdout(out):
             code = ev.trust(args)
@@ -277,6 +277,14 @@ class TrustEvaluationTest(unittest.TestCase):
     def test_a_drift_the_second_run_doesnt_confirm_is_an_unconfirmed_miss(self):
         code, entry = self.trust({"reveal-secret"}, ())
         self.assertEqual((code, entry["outcome"], entry["eval"]["findings"]), (0, "partial", ["unconfirmed-miss"]))
+
+    def test_out_keeps_every_runs_goals_so_a_miss_can_be_explained(self):
+        out = self.tmp / "runs.json"
+        self.trust({"reveal-secret"}, (), out=str(out))
+        columns = json.loads(out.read_text())
+        self.assertEqual(len(columns), 2)
+        first = next(iter(columns.values()))
+        self.assertEqual([r["problems"] for r in first if r["problems"]], [["missed"]])
 
     def test_another_passport_or_a_subset_of_goals_is_refused(self):
         with self.assertRaises(SystemExit) as raised:
