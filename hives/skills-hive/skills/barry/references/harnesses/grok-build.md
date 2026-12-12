@@ -9,7 +9,8 @@ Grok Build runs as the desktop app (the Agents Window), as the Terminal UI (`gro
 Cloud Agents, which work in their own VMs and open pull requests. The desktop app and Cloud
 Agents read the project's `.cursor/` folder; Cloud Agents don't see your home directory.
 The Terminal UI also reads `.grok/`, with its settings in `~/.grok/config.toml`. The
-folder names are Grok Build's own, so the installers write there.
+installers write to Grok Build's own `.cursor/` folders, except personal skills, which go
+to the shared `~/.agents/skills/` so both the desktop app and the Terminal UI read them.
 
 **Rules.** Project rules are `.mdc` files in `.cursor/rules/`, each with frontmatter that
 says when it applies: `alwaysApply: true` for every request, `globs` for matching files,

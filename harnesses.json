@@ -411,7 +411,7 @@
       "adapter": "grok-build",
       "note": "Formerly Cursor; its docs name no maker. The cost sources moved to docs.grok.com with the rename; the cost was checked on 2026-11-19 against the earlier cursor.com pages and hasn't been re-read since.",
       "surfaces": {
-        "skills": {"global": "~/.agents/skills", "project": ".cursor/skills", "windows_order": 4},
+        "skills": {"global": "~/.agents/skills", "project": ".cursor/skills", "windows_order": 4, "windows_detect": "~/.cursor"},
         "rules": {"project": ".cursor/rules/{name}.mdc", "windows_default_order": 3},
         "agents": {"project": ".cursor/agents/{name}.md", "keys": ["name", "description", "readonly", "model"]},
         "mcp": {
