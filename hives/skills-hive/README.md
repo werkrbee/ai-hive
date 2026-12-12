@@ -214,8 +214,26 @@ Many harnesses also read `~/.agents/skills/` as a shared fallback.
 Grok Build's global install moved from `~/.cursor/skills/` to `~/.agents/skills/` on
 2026-12-11 (#503). The desktop app reads both folders, and its docs don't say which skill
 wins when both hold the same name, so after reinstalling, remove the House's skills from
-`~/.cursor/skills/` (on Windows they are junctions: remove them with `rmdir`, which leaves
-this checkout alone), unless you keep them there for Sync Skills for Cloud Agents.
+`~/.cursor/skills/`, unless you keep them there for Sync Skills for Cloud Agents. On macOS
+or Linux, where they are copies:
+
+```bash
+rm -rf ~/.cursor/skills/barry ~/.cursor/skills/discover-outcomes ~/.cursor/skills/patricia
+```
+
+On Windows, if `install.ps1` linked them, they are junctions into this checkout. Remove
+each with `cmd /c rmdir`, which removes the link and leaves the checkout alone:
+
+```powershell
+foreach ($s in 'barry', 'discover-outcomes', 'patricia') {
+  $p = Join-Path $env:USERPROFILE ".cursor\skills\$s"
+  if (Test-Path $p) { cmd /c rmdir "`"$p`"" }
+}
+```
+
+Don't use `Remove-Item` or PowerShell's `rmdir` alias on a junction: Windows PowerShell
+5.1 can follow it and delete the skills in this checkout. Skills copied by hand or by the
+skills CLI are ordinary folders, which `cmd /c rmdir` refuses; delete those as usual.
 
 ‡ Databricks Genie Code and Snowflake Cortex Code are **data / analytics**
 harnesses; skills are provisioned in the platform workspace (publish-based, like
