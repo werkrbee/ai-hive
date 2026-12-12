@@ -1,8 +1,9 @@
 {
   "harness": "grok-build",
-  "checked": "2026-12-05",
+  "checked": "2026-12-11",
   "sources": [
-    "https://docs.grok.com/build/agents-window/skills"
+    "https://docs.grok.com/build/agents-window/skills",
+    "https://docs.grok.com/build/features/skills-plugins-marketplaces"
   ],
   "level": "documented",
   "start": {
@@ -19,12 +20,12 @@
   },
   "hide_from_owner": {
     "supported": false,
-    "note": "the documentation names no setting that stops the owner starting a skill"
+    "note": "the desktop app's documentation names no setting that stops the owner starting a skill; the Terminal UI's user-invocable: false hides a skill from the model as well as the owner"
   },
   "loads": {
     "discovery": "skills are discovered at start; the documentation doesn't say what of each is loaded",
     "use": "SKILL.md",
     "references": "on demand"
   },
-  "note": "The product's old skills page redirected to docs.grok.com on 2026-12-05, where the page calls the product Grok Build and keeps the .cursor/skills paths."
+  "note": "This profile is the desktop app's (the Agents Window). It reads .agents/skills and .cursor/skills in the project and ~/.agents/skills and ~/.cursor/skills for the person; the Terminal UI reads ./.grok/skills, ~/.grok/skills and ~/.agents/skills, so ~/.agents/skills is the only folder both read. Only ~/.cursor/skills syncs to Cloud Agents, with Sync Skills for Cloud Agents on. Neither page says which skill wins when two folders hold the same name."
 }

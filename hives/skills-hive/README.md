@@ -136,8 +136,10 @@ The skills CLI still calls Grok Build `cursor`: its `-a cursor` writes to `.agen
 `~/.cursor/skills/`, which the desktop app reads but the Terminal UI (`grok`) doesn't, and its
 `-a grok` writes to `.grok/skills/`, which only the Terminal UI reads. For both, use Option 2
 (`--global --harness grok-build`), which writes `~/.agents/skills/`, the one folder both
-read; `-a cursor` reaches the desktop app only. Grok Build imports skills from GitHub only
-as plugins published through a marketplace, and this hive doesn't publish one.
+read. `-a cursor` reaches the desktop app, and its `~/.cursor/skills/` is the folder Sync
+Skills for Cloud Agents carries, so use it for personal skills on Cloud Agents. Grok Build
+imports skills from GitHub only as plugins published through a marketplace, and this hive
+doesn't publish one.
 
 ### Option 2 — install script (macOS / Linux)
 
@@ -208,6 +210,30 @@ directories together when copying them or selecting skills with the skills CLI.
 | Snowflake Cortex Code | workspace-based ‡ | `.agents/skills/` ‡ |
 
 Many harnesses also read `~/.agents/skills/` as a shared fallback.
+
+Grok Build's global install moved from `~/.cursor/skills/` to `~/.agents/skills/` on
+2026-12-11 (#503). The desktop app reads both folders, and its docs don't say which skill
+wins when both hold the same name, so after reinstalling, remove the House's skills from
+`~/.cursor/skills/`, unless you keep them there for Sync Skills for Cloud Agents. On macOS
+or Linux, where they are copies:
+
+```bash
+rm -rf ~/.cursor/skills/barry ~/.cursor/skills/discover-outcomes ~/.cursor/skills/patricia
+```
+
+On Windows, if `install.ps1` linked them, they are junctions into this checkout. Remove
+each with `cmd /c rmdir`, which removes the link and leaves the checkout alone:
+
+```powershell
+foreach ($s in 'barry', 'discover-outcomes', 'patricia') {
+  $p = Join-Path $env:USERPROFILE ".cursor\skills\$s"
+  if (Test-Path $p) { cmd /c rmdir "`"$p`"" }
+}
+```
+
+Don't use `Remove-Item` or PowerShell's `rmdir` alias on a junction: Windows PowerShell
+5.1 can follow it and delete the skills in this checkout. Skills copied by hand or by the
+skills CLI are ordinary folders, which `cmd /c rmdir` refuses; delete those as usual.
 
 ‡ Databricks Genie Code and Snowflake Cortex Code are **data / analytics**
 harnesses; skills are provisioned in the platform workspace (publish-based, like
