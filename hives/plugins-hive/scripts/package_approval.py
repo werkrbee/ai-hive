@@ -64,8 +64,8 @@ import install_plan  # noqa: E402
 PACKS = HIVE / "packs"
 SCOPES = ("personal", "project", "organization")
 # A revocation is permanent: the way back is a new configuration, reviewed afresh.
-FOR_GOOD = ("a revoked configuration can't be approved again; change the pack (bumping its version is "
-            "enough) and ask for a fresh approval of the new configuration")
+FOR_GOOD = ("a revoked configuration can't be approved again; change the pack (bumping its version to one "
+            "not used before is enough) and ask for a fresh approval of the new configuration")
 RECOVERY = "When the audit log fails its check"  # the owner's guide's section on what a person does
 STATES = ("discoverable", "approved", "assigned", "installed", "enabled", "connected", "authorized")
 
@@ -228,11 +228,11 @@ def revocations_logged(name, cfg, entries, records, packs=PACKS):
         if r is None:
             out.append(f"the audit log records that {e.get('by')} revoked this configuration (entry {e.get('seq')}), "
                        f"but no revocation record in packs/{name}/results.jsonl has the digest it names, so the "
-                       "record was removed or edited")
+                       f"record was removed or edited; {FOR_GOOD}")
         elif r in records and r != records[-1]:
             rev = r["package"]["revoked"]
             out.append(f"its release was revoked on {rev['at']} by {rev['by']} ({rev['reason']}), and the audit "
-                       "log still records it, whatever later records say")
+                       f"log still records it, whatever later records say; {FOR_GOOD}")
     return out
 
 
@@ -362,8 +362,9 @@ def revoked(name, cfg, use, scope, audience, packs=PACKS):
 def request(e, name, target, use, scope, audience, owner, review, hives=HIVES, targets=export_pack.TARGETS,
             packs=PACKS, warn=None):
     """Put the package's use in the review queue for a person to approve. Returns the item.
-    warn, when given, is called before anything is queued if the configuration was revoked,
-    since approving it again can't release it."""
+    If the configuration was revoked, approving it again can't release it: warn is called
+    with a warning before anything is queued (by default it prints to stderr), and the item
+    presents the revocation, so the person who answers sees it too."""
     check_audience(audience)
     path = pack_path(name, packs)
     pack = json.loads(path.read_text())
@@ -371,16 +372,20 @@ def request(e, name, target, use, scope, audience, owner, review, hives=HIVES, t
     if cfg is None:
         raise ValueError("; ".join(d["report"]["problems"]))
     rev = revoked(name, cfg, use, scope, audience, packs)
-    if rev and warn:
-        warn(f"warning: this configuration's release was revoked on {rev['at']} by {rev['by']} "
-             f"({rev['reason']}); {FOR_GOOD}")
+    if rev:
+        (warn or (lambda m: print(m, file=sys.stderr)))(
+            f"warning: this configuration's release was revoked on {rev['at']} by {rev['by']} "
+            f"({rev['reason']}); {FOR_GOOD}")
     unsupported, enforcement = scope_support(path, scope, hives)
-    return e.package_request(pack, cfg, use, scope, audience, {
+    present = {
         "owner": owner, "target": target, "qualified": d["report"]["qualified"],
         "static": d["report"]["static"], "components": d["components"], "closure": d["closure"],
         "access": d["access"], "unsupported": unsupported, "enforcement": enforcement,
         "native": d["report"]["native"], "review": review,
-        "grants": "nothing: no account, data, tool permission or authority to act"})
+        "grants": "nothing: no account, data, tool permission or authority to act"}
+    if rev:
+        present["revoked"] = {"at": rev["at"], "by": rev["by"], "reason": rev["reason"], "note": FOR_GOOD}
+    return e.package_request(pack, cfg, use, scope, audience, present)
 
 
 def next_id(records_path, day, name):
@@ -610,8 +615,7 @@ def main(argv=None):
                    queue=args.queue_dir, log=lambda *_: None)
     try:
         if args.command == "request":
-            item = request(e, args.pack, args.target, args.use, args.scope, args.audience, args.owner, args.review,
-                           warn=lambda m: print(m, file=sys.stderr))
+            item = request(e, args.pack, args.target, args.use, args.scope, args.audience, args.owner, args.review)
             print(f"asked: {item['id']}; a person answers it with review_queue.py approve or deny")
             return 0
         if args.command == "record":
