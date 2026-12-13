@@ -9,8 +9,10 @@ library only. Run from the repo root:
   python3 -B -m unittest discover -s hives/plugins-hive/tests
 """
 import ast
+import contextlib
 import functools
 import importlib.util
+import io
 import json
 import shutil
 import socket
@@ -495,6 +497,59 @@ class Approval(unittest.TestCase):
         self.reference().write_text(original)
         self.assertEqual(self.held(), [], "the version approved before is approved again")
         self.assertNotEqual(v1["package"]["config"], v11["package"]["config"])
+
+    def test_a_revoked_configuration_cant_be_approved_again(self):
+        released = self.ship()
+        pa.revoke(self.e, "web-discovery", released["id"], "revoked by mistake", REVIEWER, packs=self.packs)
+        warnings, queued = [], []
+        item = pa.request(self.e, "web-discovery", "codex", USE, "project", "proj_web", OWNER,
+                          "PR with its Patricia verdict", **self.kw(),
+                          warn=lambda m: (warnings.append(m), queued.append(len(self.e.items(None)))))
+        self.assertEqual(len(warnings), 1)
+        self.assertIn("was revoked", warnings[0])
+        self.assertIn("bumping its version to one not used before is enough", warnings[0])
+        self.assertEqual(queued, [1], "the warning comes before the request is queued")
+        self.assertEqual(item["present"]["revoked"]["reason"], "revoked by mistake",
+                         "the person who answers sees the revocation too")
+        self.assertIn("can't be approved again", item["present"]["revoked"]["note"])
+        self.approve(item)
+        reasons = self.held()
+        self.assertTrue(any("can't be approved again" in h for h in reasons), reasons)
+        with self.assertRaisesRegex(ValueError, "can't be approved again"):
+            self.record()
+
+    def test_request_warns_on_stderr_when_the_caller_passes_no_warn(self):
+        released = self.ship()
+        pa.revoke(self.e, "web-discovery", released["id"], "revoked by mistake", REVIEWER, packs=self.packs)
+        err = io.StringIO()
+        with contextlib.redirect_stderr(err):
+            self.request()
+        self.assertIn("can't be approved again", err.getvalue())
+
+    def test_going_back_to_a_revoked_versions_contents_brings_the_revocation_back(self):
+        released = self.ship()
+        pa.revoke(self.e, "web-discovery", released["id"], "a wrong instruction", REVIEWER, packs=self.packs)
+        self.pack("1.0.1")
+        self.approve(self.request())
+        self.record()
+        self.assertEqual(self.held(), [])
+        self.pack("1.0.0")
+        self.assertTrue(any("can't be approved again" in h for h in self.held()))
+
+    def test_a_version_bump_after_a_revocation_is_a_new_configuration_to_approve(self):
+        released = self.ship()
+        pa.revoke(self.e, "web-discovery", released["id"], "concern since resolved", REVIEWER, packs=self.packs)
+        self.pack("1.0.1")
+        warnings = []
+        item = pa.request(self.e, "web-discovery", "codex", USE, "project", "proj_web", OWNER,
+                          "PR with its Patricia verdict", **self.kw(), warn=warnings.append)
+        self.assertEqual(warnings, [], "a new configuration carries no revocation")
+        self.assertNotIn("revoked", item["present"])
+        self.assertNotEqual(item["source"]["config"], released["package"]["config"])
+        self.assertTrue(any("is waiting for a person" in h for h in self.held()))
+        self.approve(item)
+        self.record()
+        self.assertEqual(self.held(), [])
 
     def test_a_deleted_revocation_record_doesnt_bring_the_release_back(self):
         released = self.ship()
