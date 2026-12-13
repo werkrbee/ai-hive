@@ -160,6 +160,83 @@ class Gate(TeamBase):
         at = next(n for n, line in enumerate(lines) if json.loads(line).get("item") == b["id"])
         return b, lines, at
 
+    # Each answer is backed by the audit log (#497): the queue item alone isn't evidence.
+
+    def rewrite(self, item, **answer):
+        """Write an answer into a queue item by hand, as someone with write access to the
+        queue folder could, without the engine or the log."""
+        path = self.e.item_path(item["id"])
+        written = json.loads(path.read_text())
+        written.update(status="answered", answer=dict(written.get("answer") or {}, **answer))
+        path.write_text(json.dumps(written))
+
+    def test_an_answer_edited_in_the_queue_holds_the_job(self):
+        self.evidence()
+        b = self.ask()
+        self.e.answer_item(b["id"], "denied", by="ci", reason="not yet")
+        self.rewrite(b, decision="approved")
+        with self.assertRaisesRegex(engine.EngineError, f"its approval {b['id']} has no matching team.answered entry"):
+            self.lead()
+
+    def test_an_answer_with_no_log_entry_holds_the_job(self):
+        self.evidence()
+        b = self.ask()
+        self.rewrite(b, decision="approved", by="ci", via="cli", at="2026-12-13T00:00:00Z")
+        with self.assertRaisesRegex(engine.EngineError, "the queue item alone isn't evidence a person answered"):
+            self.lead()
+
+    def test_an_approval_moved_to_another_tenant_or_use_in_the_queue_holds_the_job(self):
+        for field, value in (("tenant", "tenant-b"), ("use", "another use")):
+            with self.subTest(field=field):
+                self.approved()
+                a = [i for i in self.e.items(None) if i["kind"] == "team"][-1]
+                path = self.e.item_path(a["id"])
+                written = json.loads(path.read_text())
+                written["source"][field] = value  # same ID and file: only its contents changed
+                path.write_text(json.dumps(written))
+                with self.assertRaisesRegex(engine.EngineError, f"queue item {a['id']} was edited after it was written"):
+                    self.lead(**{field: value})
+                path.write_text(json.dumps(dict(written, source=a["source"])))
+
+    def test_a_later_denial_deleted_from_the_queue_holds_the_job(self):
+        b, _, _ = self.denied_later()
+        self.e.item_path(b["id"]).unlink()  # A's approval would decide again
+        with self.assertRaisesRegex(engine.EngineError, f"the audit log names queue item {b['id']} for this "
+                                    "configuration, but it's missing from the queue"):
+            self.lead()
+
+    @unittest.expectedFailure
+    def test_a_planted_chain_after_a_cut_log_holds_the_job(self):
+        """#496's planted chain: B's entries cut off the log's end, then copies of B planted a
+        second apart back past the log's start, so current() drops B and A's approval, which
+        the log does back, decides. Backing answers can't catch it; the log's anchor not
+        covering team entries is the gap (#519). Expected to fail until then."""
+        self.evidence()
+        at = datetime.now(timezone.utc).replace(microsecond=0) + timedelta(seconds=2)
+        self.e.clock = lambda: at
+
+        def ask(review):
+            return self.e.team_request(self.team(), self.config(), USE, "tenant-a",
+                                       {"owner": "@werkrbee", "review": review})
+        self.e.answer_item(ask("first")["id"], "approved", by="ci")
+        at += timedelta(seconds=5)  # B, a different request, asked later and denied
+        b = ask("second")
+        self.e.answer_item(b["id"], "denied", by="ci", reason="no longer")
+        lines = self.e.audit_path.read_text().splitlines(keepends=True)
+        cut = next(n for n, line in enumerate(lines) if json.loads(line).get("item") == b["id"])
+        self.e.audit_path.write_text("".join(lines[:cut]))
+        with self.assertRaisesRegex(engine.EngineError, "isn't in the audit log"):
+            self.lead()  # the cut alone is held
+        start = json.loads(lines[0])["at"]
+        created = datetime.strptime(b["createdAt"], "%Y-%m-%dT%H:%M:%SZ")
+        while created.strftime("%Y-%m-%dT%H:%M:%SZ") >= start:
+            created -= timedelta(seconds=1)
+            copy = dict(b, createdAt=created.strftime("%Y-%m-%dT%H:%M:%SZ"), status="open", answer=None)
+            copy["id"] = engine.check_audit.digest({k: copy[k] for k in ("kind", "source", "present", "createdAt")})
+            self.e.item_path(copy["id"]).write_text(json.dumps(copy))
+        with self.assertRaisesRegex(engine.EngineError, "the audit log fails its check"):
+            self.lead()
+
     def test_a_log_cut_before_a_later_denial_holds_the_job(self):
         b, lines, at = self.denied_later()
         self.e.audit_path.write_text("".join(lines[:at]))  # as an older backup restored would

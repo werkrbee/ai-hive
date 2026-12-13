@@ -21,7 +21,8 @@ combine. It points at passports and never copies them. Design: docs/assurance-lo
   - approval says what holds the use back, or nothing when it is approved: the team must be
     valid, every limit it requires enforced, its latest check on this configuration passed,
     every evaluated member promotable (trust_eval.py), and a person must have approved this
-    use for this tenant on this configuration. The engine refuses to start a team's job
+    use for this tenant on this configuration, with a team.answered entry in the audit log
+    backing the answer (check_audit.answer_logged). The engine refuses to start a team's job
     without it, so a passing score for one agent never stands in for the team's.
 
 Standard library only.
@@ -351,6 +352,8 @@ def approval(t, cfg, use, tenant, items, enforced, teams_dir=TEAMS_DIR, *, audit
     entries, problems = (None, []) if audit is None else ck.check_audit.chained_entries(audit)
     asked = ck.check_audit.current(asked, entries, "team", cfg)
     held += ck.check_audit.unordered(asked, entries, problems, "team", cfg, audit)
+    held += ck.check_audit.tampered(items, entries, "team", cfg,
+                                    lambda i: (i.get("source") or {}).get("team") == t["team"])
     asked = ck.check_audit.in_request_order(asked, entries, "team", cfg)
     latest = asked[-1] if asked else None
     answer = (latest or {}).get("answer") or {}
@@ -362,6 +365,10 @@ def approval(t, cfg, use, tenant, items, enforced, teams_dir=TEAMS_DIR, *, audit
     elif answer.get("decision") != "approved":
         held.append(f"its approval {latest['id']} was {answer.get('decision', latest['status'])}"
                     + (f" ({answer['reason']})" if answer.get("reason") else ""))
+    elif entries is not None and not ck.check_audit.answer_logged(entries, "team", latest):
+        # with no readable log, unordered has already held it and said why
+        held.append(f"its approval {latest['id']} has no matching team.answered entry in the unbroken part of "
+                    f"the audit log; the queue item alone isn't evidence a person answered")
     return held
 
 

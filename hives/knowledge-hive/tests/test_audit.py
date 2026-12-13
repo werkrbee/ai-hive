@@ -469,5 +469,62 @@ class RequestOrder(Log):
                          [f"there's no readable audit log at {self.log}, so which request is the latest can't be told"])
         self.assertEqual(self.unordered([]), [])  # nothing to order is never held
 
+
+class AnswerLogged(unittest.TestCase):
+    """answer_logged: a person's answer counts only when the log backs it (#497)."""
+
+    def item(self, kind="team", **answer):
+        return {"id": "sha256:" + "1" * 64, "kind": kind, "source": {"config": "sha256:" + "2" * 64},
+                "answer": dict({"decision": "approved", "by": "usr_a", "via": "cli"}, **answer)}
+
+    def entry(self, of="team", **fields):
+        return dict({"kind": f"{of}.answered", of: "sha256:" + "2" * 64, "item": "sha256:" + "1" * 64,
+                     "decision": "approved", "by": "usr_a", "via": "cli"}, **fields)
+
+    def test_a_matching_entry_backs_the_answer_for_each_kind(self):
+        for kind in ("team", "quality", "package"):
+            self.assertTrue(audit.answer_logged([self.entry(kind)], kind, self.item(kind)), kind)
+
+    def test_any_difference_or_no_log_leaves_it_unbacked(self):
+        item = self.item()
+        self.assertFalse(audit.answer_logged(None, "team", item))
+        self.assertFalse(audit.answer_logged([], "team", item))
+        for change in ({"decision": "denied"}, {"by": "usr_b"}, {"via": "mcp"}, {"item": "sha256:" + "3" * 64},
+                       {"team": "sha256:" + "3" * 64}, {"kind": "quality.answered"}):
+            self.assertFalse(audit.answer_logged([self.entry(**change)], "team", item), change)
+
+
+class Tampered(unittest.TestCase):
+    """tampered: the queue is a copy of what the log wrote, so an edited or missing item holds (#497)."""
+
+    def item(self, use="a use"):
+        item = {"kind": "team", "source": {"team": "t", "config": "sha256:" + "2" * 64, "use": use},
+                "present": {}, "createdAt": "2026-12-13T00:00:00Z"}
+        return dict(item, id=audit.digest(item))
+
+    def named(self, *items):
+        return [{"kind": "team.requested", "team": "sha256:" + "2" * 64, "item": i["id"], "seq": n}
+                for n, i in enumerate(items)]
+
+    def check(self, items, entries):
+        return audit.tampered(items, entries, "team", "sha256:" + "2" * 64, lambda i: i["source"].get("team") == "t")
+
+    def test_an_intact_queue_the_log_names_is_clean(self):
+        a = self.item()
+        self.assertTrue(audit.intact(a))
+        self.assertEqual(self.check([a], self.named(a)), [])
+        self.assertEqual(self.check([a], None), [])
+
+    def test_an_edited_item_or_a_missing_one_holds(self):
+        a, b = self.item(), self.item("another use")
+        moved = dict(a, source=dict(a["source"], use="another use"))
+        self.assertFalse(audit.intact(moved))
+        self.assertTrue(any("was edited after it was written" in h for h in self.check([moved], self.named(a))))
+        self.assertTrue(any("was edited after it was written" in h for h in self.check([moved], None)))
+        missing = self.check([a], self.named(a, b))
+        self.assertEqual(len(missing), 1)
+        self.assertIn(f"names queue item {b['id']}", missing[0])
+
+
 if __name__ == "__main__":
     unittest.main()
