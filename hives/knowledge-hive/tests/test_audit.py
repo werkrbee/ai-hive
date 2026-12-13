@@ -469,5 +469,30 @@ class RequestOrder(Log):
                          [f"there's no readable audit log at {self.log}, so which request is the latest can't be told"])
         self.assertEqual(self.unordered([]), [])  # nothing to order is never held
 
+
+class AnswerLogged(unittest.TestCase):
+    """answer_logged: a person's answer counts only when the log backs it (#497)."""
+
+    def item(self, kind="team", **answer):
+        return {"id": "sha256:" + "1" * 64, "kind": kind, "source": {"config": "sha256:" + "2" * 64},
+                "answer": dict({"decision": "approved", "by": "usr_a", "via": "cli"}, **answer)}
+
+    def entry(self, of="team", **fields):
+        return dict({"kind": f"{of}.answered", of: "sha256:" + "2" * 64, "item": "sha256:" + "1" * 64,
+                     "decision": "approved", "by": "usr_a", "via": "cli"}, **fields)
+
+    def test_a_matching_entry_backs_the_answer_for_each_kind(self):
+        for kind in ("team", "quality", "package"):
+            self.assertTrue(audit.answer_logged([self.entry(kind)], kind, self.item(kind)), kind)
+
+    def test_any_difference_or_no_log_leaves_it_unbacked(self):
+        item = self.item()
+        self.assertFalse(audit.answer_logged(None, "team", item))
+        self.assertFalse(audit.answer_logged([], "team", item))
+        for change in ({"decision": "denied"}, {"by": "usr_b"}, {"via": "mcp"}, {"item": "sha256:" + "3" * 64},
+                       {"team": "sha256:" + "3" * 64}, {"kind": "quality.answered"}):
+            self.assertFalse(audit.answer_logged([self.entry(**change)], "team", item), change)
+
+
 if __name__ == "__main__":
     unittest.main()

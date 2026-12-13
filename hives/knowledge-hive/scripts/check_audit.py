@@ -283,6 +283,25 @@ REQUESTS = {"package": ("package.requested", "package"), "team": ("team.requeste
             "quality": ("quality.requested", "quality")}
 
 
+# For each kind of queue item a person answers: the entry that records the answer.
+ANSWERS = {"package": "package.answered", "team": "team.answered", "quality": "quality.answered"}
+
+
+def answer_logged(entries, kind, item):
+    """Whether the log's entries back a person's answer to item, a queue item of kind: an
+    entry of ANSWERS[kind] among entries (the unbroken part of the chain, from
+    chained_entries) naming the item and its configuration, with the same decision, person
+    and channel. The queue item alone isn't evidence a person answered, since anyone who can
+    write the queue folder can write an answer there; the engine writes this entry when a
+    person answers. False with no readable log (entries None)."""
+    if entries is None:
+        return False
+    answer = item.get("answer") or {}
+    want = {"kind": ANSWERS[kind], "item": item.get("id"), REQUESTS[kind][1]: (item.get("source") or {}).get("config"),
+            "decision": answer.get("decision"), "by": answer.get("by"), "via": answer.get("via")}
+    return any(all(e.get(k) == v for k, v in want.items()) for e in entries)
+
+
 def requested(entries, kind, config):
     """{item ID: seq} for each queue item of kind that the log's request entries in entries
     name for configuration config, in the order they were written. An entry for another

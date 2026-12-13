@@ -242,10 +242,7 @@ def answer_logged(entries, why, item):
     item and its configuration with the same decision, person and channel."""
     if entries is None:
         return f"{why}, so who answered {item['id']} can't be confirmed"
-    answer = item.get("answer") or {}
-    want = {"kind": "package.answered", "item": item["id"], "package": item["source"].get("config"),
-            "decision": answer.get("decision"), "by": answer.get("by"), "via": answer.get("via")}
-    if any(all(e.get(k) == v for k, v in want.items()) for e in entries):
+    if ck.check_audit.answer_logged(entries, "package", item):
         return None
     return (f"its approval {item['id']} has no matching package.answered entry in the unbroken part of "
             f"the audit log; the queue item alone isn't evidence a person answered")

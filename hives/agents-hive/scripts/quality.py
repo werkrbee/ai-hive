@@ -28,7 +28,8 @@ docs/assurance-loop.md, "Quality evidence".
   - approval says what holds the use back, or nothing when it is accepted: the boundary
     must meet the requirement, the latest result on this configuration must have passed,
     a candidate agent must be promotable (trust_eval.py), and an adopter who isn't an
-    evaluator must have accepted it. The evaluator's own result never accepts.
+    evaluator must have accepted it, with a quality.answered entry in the audit log backing
+    the answer (check_audit.answer_logged). The evaluator's own result never accepts.
   - report explains in plain words what was checked and what remains uncertain.
 
 The judge here is a deterministic stub over structured outputs, run offline. The
@@ -565,6 +566,9 @@ def approval(q, cfg, use, items, adapter="checkout", qdir=QUALITY_DIR, passports
     elif answer.get("decision") != "approved":
         held.append(f"its acceptance {latest['id']} was {answer.get('decision', latest['status'])}"
                     + (f" ({answer['reason']})" if answer.get("reason") else ""))
+    elif not ck.check_audit.answer_logged(entries, "quality", latest):
+        held.append(f"its acceptance {latest['id']} has no matching quality.answered entry in the unbroken part of "
+                    f"the audit log; the queue item alone isn't evidence a person answered")
     elif answer.get("by") in q["roles"]["evaluator"] or answer.get("by") not in q["roles"]["adopter"]:
         held.append(f"its acceptance {latest['id']} was answered by {answer.get('by')}, who isn't one of its "
                     "adopters; an evaluator's own result, or anyone else's word, isn't business acceptance")

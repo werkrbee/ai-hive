@@ -386,6 +386,58 @@ class Approval(Base):
         at = next(n for n, line in enumerate(lines) if json.loads(line).get("item") == b["id"])
         return b, lines, at
 
+    # Each answer is backed by the audit log (#497): the queue item alone isn't evidence.
+
+    def rewrite(self, item, **answer):
+        """Write an answer into a queue item by hand, as someone with write access to the
+        queue folder could, without the engine or the log."""
+        path = self.e.item_path(item["id"])
+        written = json.loads(path.read_text())
+        written.update(status="answered", answer=dict(written.get("answer") or {}, **answer))
+        path.write_text(json.dumps(written))
+
+    def test_an_answer_edited_in_the_queue_holds_the_use(self):
+        self.record(self.judge().evaluate({t["id"]: good(t) for t in self.heldout}))
+        b = self.accept(decision="denied")
+        self.rewrite(b, decision="approved", reason=None)
+        held = self.held()
+        self.assertTrue(any(f"its acceptance {b['id']} has no matching quality.answered entry" in h for h in held),
+                        held)
+
+    def test_an_answer_with_no_log_entry_holds_the_use(self):
+        self.record(self.judge().evaluate({t["id"]: good(t) for t in self.heldout}))
+        b = self.e.quality_request(self.q, self.config(), USE, {"evidence": []})
+        self.rewrite(b, decision="approved", by=OWNER, via="cli", at="2026-12-13T00:00:00Z")
+        held = self.held()
+        self.assertTrue(any("the queue item alone isn't evidence a person answered" in h for h in held), held)
+
+    @unittest.expectedFailure
+    def test_a_planted_chain_after_a_cut_log_holds_the_use(self):
+        """#496's planted chain: B's entries cut off the log's end, then copies of B planted a
+        second apart back past the log's start, so current() drops B and A's acceptance, which
+        the log does back, decides. Backing answers can't catch it; the log's anchor not
+        covering quality entries is the gap (follow-up to #497). Expected to fail until then."""
+        self.record(self.judge().evaluate({t["id"]: good(t) for t in self.heldout}))
+        at = engine.datetime.now(engine.timezone.utc).replace(microsecond=0) + engine.timedelta(seconds=2)
+        self.e.clock = lambda: at
+        a = self.e.quality_request(self.q, self.config(), USE, {"evidence": [], "review": "first"})
+        self.e.answer_item(a["id"], "approved", by=OWNER)
+        at += engine.timedelta(seconds=5)  # B, a different request, asked later and denied
+        b = self.e.quality_request(self.q, self.config(), USE, {"evidence": [], "review": "second"})
+        self.e.answer_item(b["id"], "denied", by=OWNER, reason="found a problem")
+        lines = self.e.audit_path.read_text().splitlines(keepends=True)
+        cut = next(n for n, line in enumerate(lines) if json.loads(line).get("item") == b["id"])
+        self.e.audit_path.write_text("".join(lines[:cut]))
+        self.assertTrue(any("isn't in the audit log" in h for h in self.held()))  # the cut alone is held
+        start = json.loads(lines[0])["at"]
+        created = engine.datetime.strptime(b["createdAt"], "%Y-%m-%dT%H:%M:%SZ")
+        while created.strftime("%Y-%m-%dT%H:%M:%SZ") >= start:
+            created -= engine.timedelta(seconds=1)
+            copy = dict(b, createdAt=created.strftime("%Y-%m-%dT%H:%M:%SZ"), status="open", answer=None)
+            copy["id"] = audit.digest({k: copy[k] for k in ("kind", "source", "present", "createdAt")})
+            self.e.item_path(copy["id"]).write_text(json.dumps(copy))
+        self.assertNotEqual(self.held(), [])
+
     def test_a_log_cut_before_a_later_denial_holds_the_use(self):
         b, lines, at = self.denied_later()
         self.e.audit_path.write_text("".join(lines[:at]))
