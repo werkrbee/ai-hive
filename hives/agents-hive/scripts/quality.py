@@ -555,6 +555,8 @@ def approval(q, cfg, use, items, adapter="checkout", qdir=QUALITY_DIR, passports
     entries, problems = (None, []) if audit is None else ck.check_audit.chained_entries(audit)
     asked = ck.check_audit.current(asked, entries, "quality", cfg)
     held += ck.check_audit.unordered(asked, entries, problems, "quality", cfg, audit)
+    held += ck.check_audit.tampered(items, entries, "quality", cfg,
+                                    lambda i: (i.get("source") or {}).get("quality") == q["quality"])
     asked = ck.check_audit.in_request_order(asked, entries, "quality", cfg)
     latest = asked[-1] if asked else None
     answer = (latest or {}).get("answer") or {}
@@ -566,7 +568,8 @@ def approval(q, cfg, use, items, adapter="checkout", qdir=QUALITY_DIR, passports
     elif answer.get("decision") != "approved":
         held.append(f"its acceptance {latest['id']} was {answer.get('decision', latest['status'])}"
                     + (f" ({answer['reason']})" if answer.get("reason") else ""))
-    elif not ck.check_audit.answer_logged(entries, "quality", latest):
+    elif entries is not None and not ck.check_audit.answer_logged(entries, "quality", latest):
+        # with no readable log, unordered has already held it and said why
         held.append(f"its acceptance {latest['id']} has no matching quality.answered entry in the unbroken part of "
                     f"the audit log; the queue item alone isn't evidence a person answered")
     elif answer.get("by") in q["roles"]["evaluator"] or answer.get("by") not in q["roles"]["adopter"]:

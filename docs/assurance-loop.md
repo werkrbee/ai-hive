@@ -367,8 +367,12 @@ answers, naming the owner, the permitted use, the tenant, the limits, the eviden
 independent review. The engine starts a team's job only when the team is valid, every
 required limit is enforced, its latest check on this configuration passed, each evaluated
 member passes its own promotion, and a person approved this use for this tenant on this
-configuration. It reads only the team, its results and the queue, so a failed collector
-can't open it, and a passing score for one agent can't stand in for the team's check.
+configuration. It reads only the team, its results, the queue and the audit log, so a
+failed collector can't open it, and a passing score for one agent can't stand in for the
+team's check. The log is the record and the queue a copy: an answer counts only when a
+`team.answered` entry in the log's unbroken chain backs it, and a queue item edited after
+it was written, or one the log names but the queue has lost, holds the use. Quality
+acceptances follow the same rule with `quality.answered`.
 
 ## Harness-agnostic
 

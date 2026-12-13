@@ -177,6 +177,15 @@ person does, under "When the audit log fails its check". After the log is archiv
 for the use again: a request made before the new log began doesn't count, so the answer to
 the new one decides.
 
+The queue is a copy of what the log recorded, and anyone who can write its folder can
+change it, so the log is what counts. An answer counts only when a `team.answered` entry in
+the unbroken part of the log names the item with the same decision, person and channel.
+The use is also held while a queue item for the team no longer gives its own ID (its source
+or presentation was edited after it was written), or while the log names a request on this
+configuration that's missing from the queue. An answer can't be given twice, so when an
+answer isn't backed by the log, ask again with `team.py request` and have a person answer
+the new item.
+
 ## Trust evaluation
 
 An agent drifts when it stops behaving the way it did when it was approved, and its trust
@@ -332,7 +341,10 @@ acceptance: one of the evaluation's adopters, never its evaluator, accepts the u
 `quality` item in the review queue, and `approval` holds it until then, until the latest
 result on this configuration passed, and while a candidate agent's own promotion is held.
 As for a team, the request that counts is the one the audit log wrote last, and while the
-log can't say which that is, the use is held.
+log can't say which that is, the use is held. Also as for a team, an acceptance counts only
+when a `quality.answered` entry in the unbroken part of the log backs it, and an edited or
+missing queue item holds the use; ask again with `quality.py request` when an acceptance
+isn't backed by the log.
 The design is in [`docs/assurance-loop.md`](../../docs/assurance-loop.md#quality-evidence).
 
 ### Lessons that outlive the model

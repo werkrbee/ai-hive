@@ -390,7 +390,10 @@ with `by`, `via` and `record`, the digest of the release record that keeps the r
 person's answer to a team, quality or package request counts only when an `*.answered`
 entry in the unbroken part of the chain names the item and its configuration with the same
 `decision`, `by` and `via` (`check_audit.answer_logged`): the queue item alone isn't
-evidence, since anyone who can write the queue folder can write an answer there.
+evidence, since anyone who can write the queue folder can write an answer there. For the
+same reason a use is held while one of its queue items no longer gives its own ID, or while
+the log names a request on its configuration that the queue has lost
+(`check_audit.tampered`).
 
 **Hash rules.** Each `hash` is `sha256:` followed by the SHA-256 of the entry without
 `hash`, serialized as canonical JSON: keys sorted, no insignificant whitespace, UTF-8,

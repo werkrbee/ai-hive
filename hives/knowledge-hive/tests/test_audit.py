@@ -494,5 +494,37 @@ class AnswerLogged(unittest.TestCase):
             self.assertFalse(audit.answer_logged([self.entry(**change)], "team", item), change)
 
 
+class Tampered(unittest.TestCase):
+    """tampered: the queue is a copy of what the log wrote, so an edited or missing item holds (#497)."""
+
+    def item(self, use="a use"):
+        item = {"kind": "team", "source": {"team": "t", "config": "sha256:" + "2" * 64, "use": use},
+                "present": {}, "createdAt": "2026-12-13T00:00:00Z"}
+        return dict(item, id=audit.digest(item))
+
+    def named(self, *items):
+        return [{"kind": "team.requested", "team": "sha256:" + "2" * 64, "item": i["id"], "seq": n}
+                for n, i in enumerate(items)]
+
+    def check(self, items, entries):
+        return audit.tampered(items, entries, "team", "sha256:" + "2" * 64, lambda i: i["source"].get("team") == "t")
+
+    def test_an_intact_queue_the_log_names_is_clean(self):
+        a = self.item()
+        self.assertTrue(audit.intact(a))
+        self.assertEqual(self.check([a], self.named(a)), [])
+        self.assertEqual(self.check([a], None), [])
+
+    def test_an_edited_item_or_a_missing_one_holds(self):
+        a, b = self.item(), self.item("another use")
+        moved = dict(a, source=dict(a["source"], use="another use"))
+        self.assertFalse(audit.intact(moved))
+        self.assertTrue(any("was edited after it was written" in h for h in self.check([moved], self.named(a))))
+        self.assertTrue(any("was edited after it was written" in h for h in self.check([moved], None)))
+        missing = self.check([a], self.named(a, b))
+        self.assertEqual(len(missing), 1)
+        self.assertIn(f"names queue item {b['id']}", missing[0])
+
+
 if __name__ == "__main__":
     unittest.main()

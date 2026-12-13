@@ -302,6 +302,35 @@ def answer_logged(entries, kind, item):
     return any(all(e.get(k) == v for k, v in want.items()) for e in entries)
 
 
+def intact(item):
+    """Whether a queue item still gives its own ID: the engine names each item by the digest
+    of its kind, source, presentation and creation time, so an edit to any of them shows."""
+    return item.get("id") == digest({k: item.get(k) for k in ("kind", "source", "present", "createdAt")})
+
+
+def tampered(items, entries, kind, config, mine):
+    """What says the queue no longer matches what the log wrote, for the requests of kind
+    for configuration config: an item edited since it was written (one mine(item) says
+    belongs to the subject, or one the log names for config), or an item the log names for
+    config missing from the queue. The log is the record; the queue is a copy anyone who
+    can write the folder can change, and an edit to an approved item's source, or a later
+    denial deleted, would otherwise let an earlier answer decide for a use nobody approved.
+    The log's entries name the configuration, not the tenant or use, so an item missing for
+    any use of config holds every use of it."""
+    out = []
+    ids = {i.get("id") for i in items}
+    named = requested(entries, kind, config)
+    for i in items:  # whatever its stored kind: an edited kind would otherwise hide it
+        if (mine(i) or i.get("id") in named) and not intact(i):
+            out.append(f"queue item {i.get('id')} was edited after it was written: its contents no longer "
+                       "give its ID")
+    for item_id in named:
+        if item_id not in ids:
+            out.append(f"the audit log names queue item {item_id} for this configuration, but it's missing "
+                       "from the queue, so its answer can't be read")
+    return out
+
+
 def requested(entries, kind, config):
     """{item ID: seq} for each queue item of kind that the log's request entries in entries
     name for configuration config, in the order they were written. An entry for another

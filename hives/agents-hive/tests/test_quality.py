@@ -411,12 +411,29 @@ class Approval(Base):
         held = self.held()
         self.assertTrue(any("the queue item alone isn't evidence a person answered" in h for h in held), held)
 
+    def test_an_acceptance_moved_to_another_use_in_the_queue_holds_it(self):
+        self.record(self.judge().evaluate({t["id"]: good(t) for t in self.heldout}))
+        a = self.accept()
+        path = self.e.item_path(a["id"])
+        written = json.loads(path.read_text())
+        written["source"]["use"] = "another use"  # same ID and file: only its contents changed
+        path.write_text(json.dumps(written))
+        held = self.held(use="another use")
+        self.assertTrue(any(f"queue item {a['id']} was edited after it was written" in h for h in held), held)
+
+    def test_a_later_denial_deleted_from_the_queue_holds_the_use(self):
+        b, _, _ = self.denied_later()
+        self.e.item_path(b["id"]).unlink()  # A's acceptance would decide again
+        held = self.held()
+        self.assertTrue(any(f"the audit log names queue item {b['id']} for this configuration, but it's missing "
+                            "from the queue" in h for h in held), held)
+
     @unittest.expectedFailure
     def test_a_planted_chain_after_a_cut_log_holds_the_use(self):
         """#496's planted chain: B's entries cut off the log's end, then copies of B planted a
         second apart back past the log's start, so current() drops B and A's acceptance, which
         the log does back, decides. Backing answers can't catch it; the log's anchor not
-        covering quality entries is the gap (follow-up to #497). Expected to fail until then."""
+        covering quality entries is the gap (#519). Expected to fail until then."""
         self.record(self.judge().evaluate({t["id"]: good(t) for t in self.heldout}))
         at = engine.datetime.now(engine.timezone.utc).replace(microsecond=0) + engine.timedelta(seconds=2)
         self.e.clock = lambda: at
@@ -436,7 +453,8 @@ class Approval(Base):
             copy = dict(b, createdAt=created.strftime("%Y-%m-%dT%H:%M:%SZ"), status="open", answer=None)
             copy["id"] = audit.digest({k: copy[k] for k in ("kind", "source", "present", "createdAt")})
             self.e.item_path(copy["id"]).write_text(json.dumps(copy))
-        self.assertNotEqual(self.held(), [])
+        held = self.held()
+        self.assertTrue(any("the audit log fails its check" in h for h in held), held)
 
     def test_a_log_cut_before_a_later_denial_holds_the_use(self):
         b, lines, at = self.denied_later()

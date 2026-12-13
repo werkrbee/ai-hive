@@ -187,28 +187,16 @@ def chained(audit):
 
 
 def intact(item):
-    """Whether a queue item still gives its own ID: the engine names each item by the digest
-    of its kind, source, presentation and creation time, so an edit to any of them shows."""
-    return item.get("id") == ck.check_audit.digest({k: item.get(k) for k in ("kind", "source", "present",
-                                                                             "createdAt")})
+    """Whether a queue item still gives its own ID (check_audit.intact)."""
+    return ck.check_audit.intact(item)
 
 
 def queue_tampered(name, cfg, items, entries):
     """What says the queue no longer matches what was written: an item of this package edited
-    since, or an item the audit log names for this configuration missing from the queue. The
-    log is the record; the queue is a copy anyone who can write the folder can change."""
-    out = []
-    ids = {i.get("id") for i in items}
-    named = requested(entries, cfg)
-    for i in items:  # whatever its stored kind: an edited kind would otherwise hide it
-        if (i["source"].get("package") == name or i.get("id") in named) and not intact(i):
-            out.append(f"queue item {i.get('id')} was edited after it was written: its contents no longer "
-                       "give its ID")
-    for item_id in named:
-        if item_id not in ids:
-            out.append(f"the audit log names queue item {item_id} for this configuration, but it's missing "
-                       "from the queue, so its answer can't be read")
-    return out
+    since, or an item the audit log names for this configuration missing from the queue
+    (check_audit.tampered)."""
+    return ck.check_audit.tampered(items, entries, "package", cfg,
+                                   lambda i: (i.get("source") or {}).get("package") == name)
 
 
 def revocations_logged(name, cfg, entries, records, packs=PACKS):
