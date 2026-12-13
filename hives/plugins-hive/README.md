@@ -319,6 +319,14 @@ harness's own tools, and roll back runs with workflows-hive's rollback, under it
 approvals. A version approved before stays approved, so returning to it needs no new
 review.
 
+A revocation is permanent. A revoked configuration can't be approved again, even by the
+same person with the same contents, use, scope and audience: `status` and `record` go on
+holding it, and `request` warns before putting it in the queue. If you revoked by mistake,
+or the concern is resolved, make a new configuration and ask for its approval through the
+queue like any change. Any change to the pack file does it, and bumping its `version` is
+enough, because a configuration's digest covers the pack file's bytes. That keeps the
+revocation in the history and puts the way back through review.
+
 **When the audit log fails its check.** While knowledge-hive's `check_audit.py` finds a
 problem in the audit log, `status` and `install.py` hold every package's use, and the
 engine writes no package request, answer or revocation. Only a person repairs or archives

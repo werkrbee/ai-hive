@@ -25,7 +25,9 @@ configuration, saying why, through the same queue.
     publisher.commit is null when the working tree has changes git hasn't committed, so the
     record never names a commit the contents didn't come from.
   - revoke records that a person revoked a release: a new record superseding it, then an
-    audit entry naming that record's digest. New use is held from then on. Nothing
+    audit entry naming that record's digest. New use is held from then on, for good: a
+    revoked configuration can't be approved again, and request warns before asking. The
+    way back is a new configuration, such as the pack with its version bumped. Nothing
     installed is removed, nothing connected is disconnected, and shared MCP servers another
     package uses are untouched.
 
@@ -61,6 +63,9 @@ import install_plan  # noqa: E402
 
 PACKS = HIVE / "packs"
 SCOPES = ("personal", "project", "organization")
+# A revocation is permanent: the way back is a new configuration, reviewed afresh.
+FOR_GOOD = ("a revoked configuration can't be approved again; change the pack (bumping its version is "
+            "enough) and ask for a fresh approval of the new configuration")
 RECOVERY = "When the audit log fails its check"  # the owner's guide's section on what a person does
 STATES = ("discoverable", "approved", "assigned", "installed", "enabled", "connected", "authorized")
 
@@ -305,7 +310,7 @@ def held(name, target, use, scope, audience, items, hives=HIVES, targets=export_
     out += revocations_logged(name, cfg, entries, records, packs)
     if records and "revoked" in records[-1]["package"]:
         rev = records[-1]["package"]["revoked"]
-        out.append(f"its release was revoked on {rev['at']} by {rev['by']} ({rev['reason']})")
+        out.append(f"its release was revoked on {rev['at']} by {rev['by']} ({rev['reason']}); {FOR_GOOD}")
     elif need_record and not out and not records:
         out.append("a person approved it, but no release record is written yet; run package_approval.py record")
     return out
@@ -347,15 +352,28 @@ def check_audience(audience):
                          "stays with whoever assigns access")
 
 
+def revoked(name, cfg, use, scope, audience, packs=PACKS):
+    """The revocation that holds this configuration for this use, scope and audience, or
+    None. A revocation is permanent: no later approval of the same contents undoes it."""
+    records = matching(release_records(name, packs), cfg, use, scope, audience)
+    return records[-1]["package"]["revoked"] if records and "revoked" in records[-1]["package"] else None
+
+
 def request(e, name, target, use, scope, audience, owner, review, hives=HIVES, targets=export_pack.TARGETS,
-            packs=PACKS):
-    """Put the package's use in the review queue for a person to approve. Returns the item."""
+            packs=PACKS, warn=None):
+    """Put the package's use in the review queue for a person to approve. Returns the item.
+    warn, when given, is called before anything is queued if the configuration was revoked,
+    since approving it again can't release it."""
     check_audience(audience)
     path = pack_path(name, packs)
     pack = json.loads(path.read_text())
     cfg, d = content(path, target, hives, targets)
     if cfg is None:
         raise ValueError("; ".join(d["report"]["problems"]))
+    rev = revoked(name, cfg, use, scope, audience, packs)
+    if rev and warn:
+        warn(f"warning: this configuration's release was revoked on {rev['at']} by {rev['by']} "
+             f"({rev['reason']}); {FOR_GOOD}")
     unsupported, enforcement = scope_support(path, scope, hives)
     return e.package_request(pack, cfg, use, scope, audience, {
         "owner": owner, "target": target, "qualified": d["report"]["qualified"],
@@ -592,7 +610,8 @@ def main(argv=None):
                    queue=args.queue_dir, log=lambda *_: None)
     try:
         if args.command == "request":
-            item = request(e, args.pack, args.target, args.use, args.scope, args.audience, args.owner, args.review)
+            item = request(e, args.pack, args.target, args.use, args.scope, args.audience, args.owner, args.review,
+                           warn=lambda m: print(m, file=sys.stderr))
             print(f"asked: {item['id']}; a person answers it with review_queue.py approve or deny")
             return 0
         if args.command == "record":
