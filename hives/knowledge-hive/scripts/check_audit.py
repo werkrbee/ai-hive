@@ -541,7 +541,12 @@ def write_entry(f, entry):
 
 def append(path, fields):
     """Append an entry with fields (kind and the rest) to the log at path, numbered and
-    chained after its last entry, and flushed to disk. Returns the entry as written."""
+    chained after its last entry, and flushed to disk. Returns the entry as written. A
+    package, team or quality entry (ANCHORED_KINDS) is refused: written here it wouldn't
+    move the approval anchor, and the log would fail its check from then on, holding every
+    use until a person looked. append_anchored writes those."""
+    if fields.get("kind") in ANCHORED_KINDS:
+        raise AuditError(f"a {fields.get('kind')} entry moves the approval anchor; write it with append_anchored")
     path = Path(path)
     path.parent.mkdir(parents=True, exist_ok=True)
     with open(path, "a+b") as f, locked(f):

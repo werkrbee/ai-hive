@@ -136,10 +136,9 @@ class Tampering(Log):
         return the log's lines before them."""
         before = self.lines()
         cfg, item = "sha256:" + "1" * 64, "sha256:" + "2" * 64
-        audit.append(self.log, {"kind": "package.requested", "package": cfg, "item": item})
-        last = audit.append(self.log, {"kind": "package.answered", "package": cfg, "item": item,
-                                       "decision": "denied", "by": "usr_7f3a", "via": "cli"})
-        audit.package_anchor(self.log).write_text(json.dumps({"seq": last["seq"], "hash": last["hash"]}))
+        audit.append_anchored(self.log, {"kind": "package.requested", "package": cfg, "item": item})
+        audit.append_anchored(self.log, {"kind": "package.answered", "package": cfg, "item": item,
+                                         "decision": "denied", "by": "usr_7f3a", "via": "cli"})
         return before
 
     def test_the_package_anchor_sits_beside_the_log(self):
@@ -216,6 +215,17 @@ class Tampering(Log):
         with self.assertRaisesRegex(audit.AuditError, "isn't one the approval anchor covers"):
             audit.append_anchored(self.log, {"kind": "run.started", "runId": "run_1"})
         self.assertIs(audit.append_package, audit.append_anchored)  # its former name still works
+
+    def test_append_refuses_the_kinds_the_anchor_covers(self):
+        """#522: written with append, such an entry wouldn't move the anchor, and the log
+        would fail its check from then on."""
+        before = self.log.read_bytes()
+        for kind in sorted(audit.ANCHORED_KINDS):
+            with self.subTest(kind=kind):
+                with self.assertRaisesRegex(audit.AuditError, "moves the approval anchor; write it with append_anchored"):
+                    audit.append(self.log, {"kind": kind, "package": "sha256:" + "1" * 64, "item": "sha256:" + "2" * 64})
+        self.assertEqual(self.log.read_bytes(), before)
+        self.assertFalse(audit.anchor_path(self.log).exists())
 
     def test_append_package_moves_the_anchor_to_the_entry(self):
         cfg, item = "sha256:" + "1" * 64, "sha256:" + "2" * 64

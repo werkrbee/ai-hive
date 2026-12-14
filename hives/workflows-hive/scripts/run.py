@@ -1733,9 +1733,8 @@ class Engine:
             self.append_audit({"kind": "drift.answered", "agent": item["agent"], "item": item["id"],
                                "decision": decision, "by": by, "via": via})
         else:
-            write = self.append_anchored if kind in ("package", "team", "quality") else self.append_audit
-            write({"kind": f"{kind}.answered", kind: item["source"]["config"], "item": item["id"],
-                   "decision": decision, "by": by, "via": via})
+            self.append_anchored({"kind": f"{kind}.answered", kind: item["source"]["config"], "item": item["id"],
+                                  "decision": decision, "by": by, "via": via})
         self.close_item(item["id"], "answered", answer)
         what = item["source"]["finding"] if kind == "drift" else f"{kind} {item['source'][kind]}"
         self.log(f"{'approve' if decision == 'approved' else 'deny'} {what} {item['id']}")

@@ -437,7 +437,10 @@ entries through `append_anchored` there (formerly `append_package`), which also 
 log and moves the approval anchor (see
 Anchors). Each takes an exclusive lock, numbers and chains the entry, and flushes it to
 disk before returning. The writer refuses
-an entry that doesn't fit the format, and a log whose last line is incomplete.
+an entry that doesn't fit the format, and a log whose last line is incomplete. `append`
+refuses package, team and quality entries, which would otherwise land without moving the
+anchor and leave the log failing its check, so a writer that picks the wrong one fails as
+it writes.
 
 **What it can't stop.** On one machine, an agent that can write the directory holding the
 log can rewrite all of it and recompute every hash, and its anchors with it.
