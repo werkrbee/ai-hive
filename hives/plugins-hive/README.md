@@ -268,22 +268,23 @@ python3 scripts/install.py web-discovery --scope project --dir /path/to/project 
 ```
 
 The audit log is the record and the queue is a copy. The log's chain catches an entry
-edited, removed or reordered in the middle of the log. The package anchor beside it
-(`audit.packages.json` for `audit.jsonl`) keeps the seq and hash of the last package
-entry, so a log cut short before a later denial, answer or revocation holds every use, and
+edited, removed or reordered in the middle of the log. The approval anchor beside it
+(`audit.packages.json` for `audit.jsonl`) keeps the seq and hash of the last package, team
+or quality entry, so a log cut short before a later denial, answer or revocation holds every use, and
 `package_approval.py --audit PATH check` reports it. A removed anchor, or one moved back
-behind a package entry, holds every use too, and nothing about packages is written to the
-log until a person has looked at it. The anchor stops someone who cuts the log without
-touching the file beside it, and no more: cutting the log and copying an earlier package
+behind such an entry, holds every use too, and nothing about packages, teams or quality is
+written to the log until a person has looked at it. The anchor stops someone who cuts the log without
+touching the file beside it, and no more: cutting the log and copying an earlier approval
 entry's seq and hash into the anchor isn't caught, since both are in the log, and neither
 are entries appended to it, since the chain has no key. Cutting or appending takes write
 access to the log, and forging the anchor write access to the file beside it, so keep the
-folder holding both where only the people who answer can write it. Team and
-quality approvals rely on the same log, and have no anchor of their own yet.
+folder holding both where only the people who answer can write it. Team and quality
+approvals rely on the same log and the same anchor.
 
 An audit log written before the anchor existed holds package entries with no anchor beside
-it, so after upgrading, every package's use is held and no package request, answer or
-revocation is written until a person checks the log and puts an anchor in place. So does a
+it, and one written before the anchor covered teams and quality can hold team or quality
+entries past it, so after upgrading, every use is held and no package, team or quality
+entry is written until a person checks the log and puts an anchor in place. So does a
 failure between writing the anchor and its entry. "When the audit log fails its check",
 below, says how to recover.
 
@@ -332,14 +333,15 @@ way back through review.
 
 **When the audit log fails its check.** While knowledge-hive's `check_audit.py` finds a
 problem in the audit log, `status` and `install.py` hold every package's use, and the
-engine writes no package request, answer or revocation. Only a person repairs or archives
-the log or its package anchor, never an agent: the Charter forbids an agent to edit,
+engine writes no package, team or quality request, answer or revocation. Team and quality
+uses are held the same way. Only a person repairs or archives the log or its approval
+anchor, never an agent: the Charter forbids an agent to edit,
 truncate or rewrite the log, and an agent that repaired either could as easily hide what
 it changed.
 
 First stop everything that writes the log: runs, the MCP and A2A servers, and scheduled
-jobs. Do it as soon as a package write fails, before any repair or archive. Other entries
-don't check the package anchor, so each one written after a failed package write changes
+jobs. Do it as soon as an approval write fails, before any repair or archive. Other entries
+don't check the approval anchor, so each one written after a failed approval write changes
 what the check reports, and one written while the log is being moved can land in the
 wrong file. Then run the check to find the problem:
 
@@ -351,37 +353,43 @@ Keep a copy of the log and its anchor before changing either. Then it depends on
 check says:
 - **The last line is incomplete** (the log `must end with a newline`), after a crash or a
   full disk in the middle of a write. That entry was never finished, so remove the line.
-  If it was a package entry, its anchor was already written, and the check then reports
-  the next case.
-- **The anchor is past the last package entry after a failed write.** The anchor is
-  written before its entry, so a package request, answer or revocation that fails with a
-  write error leaves the anchor one past the log. The check says the log `ends at entry N,
-  before its last package entry N+1`, or, once something else has written entry N+1, that
-  `entry N+1 isn't the one the package anchor recorded`. A filesystem that refuses to flush
-  a folder does this on every package write: some network, FUSE and SMB mounts do, so keep
-  the audit log on a local disk. Point the anchor at the last package entry the log holds
+  If it was a package, team or quality entry, its anchor was already written, and the check
+  then reports the next case.
+- **The anchor is past the last approval entry after a failed write.** The anchor is
+  written before its entry, so a package, team or quality request, answer or revocation
+  that fails with a write error leaves the anchor one past the log. The check says the log
+  `ends at entry N, before its last approval entry N+1`, or, once something else has written
+  entry N+1, that `entry N+1 isn't the one the approval anchor recorded`. A filesystem that
+  refuses to flush a folder does this on every approval write: some network, FUSE and SMB mounts do, so keep
+  the audit log on a local disk. Point the anchor at the last approval entry the log holds
   once you're sure a failed write is what happened. A command reported the error, the
   chain is otherwise whole, and the queue agrees: after a failed request there's no queue
   item for it, after a failed answer the item is still open, and after a failed revocation
   its record is in `results.jsonl` with no audit entry. An item that shows an answer the
-  log doesn't hold, or an item for a package whose `package.requested` entry isn't in the
-  log at all, means the end of the log was cut, which is the last case. Look for the
-  second by comparing the queue's package items with the log yourself, since `status`
-  doesn't flag it once another entry follows.
-- **There's no package anchor** though the log holds package entries, after upgrading from
-  before the anchor existed. Once you're sure nobody has cut the log, point the anchor at
-  its last package entry.
+  log doesn't hold, or a package, team or quality item whose `package.requested`,
+  `team.requested` or `quality.requested` entry isn't in the log at all, means the end of
+  the log was cut, which is the last case. Look for the second by comparing the queue's
+  package, team and quality items with the log yourself, since `status` doesn't flag it
+  once another entry follows.
+- **There's no approval anchor** though the log holds package, team or quality entries,
+  after upgrading from before the anchor existed, or **the anchor is behind a later team or
+  quality entry** (`a writer that doesn't keep it wrote that entry`), after upgrading from
+  before it covered them. The second gives the same message as an anchor moved back, so
+  first look at every package, team or quality entry after the anchor's seq: repoint only
+  if each is a `team.` or `quality.` entry written before the upgrade. A `package.` entry
+  there means the anchor really was moved back, which is the last case. Once you're sure
+  nobody has cut the log, point the anchor at its last approval entry.
 - **Anything else**: an entry edited, removed, inserted or reordered, an anchor moved back,
   or a log cut short by more than a failed write explains. That is damage or tampering that
   can't be put right in place, so archive the log.
 
-To point the anchor at the last package entry, this writes that entry's seq and hash to
-the anchor beside the log. If the log holds no package entry, it leaves the anchor alone
+To point the anchor at the last approval entry, this writes that entry's seq and hash to
+the anchor beside the log. If the log holds no package, team or quality entry, it leaves the anchor alone
 and an empty `audit.packages.json.new` behind, to delete:
 
 ```bash
 cd ~/.local/state/workflows-hive
-grep '"kind": "package\.' audit.jsonl | tail -1 \
+grep -E '"kind": "(package|team|quality)\.' audit.jsonl | tail -1 \
   | python3 -c 'import json, sys; e = json.load(sys.stdin); print(json.dumps({"seq": e["seq"], "hash": e["hash"]}))' \
   > audit.packages.json.new && mv audit.packages.json.new audit.packages.json
 ```
@@ -394,8 +402,8 @@ release again to clear that: it writes a second record.
 To archive the log, move it and its anchor together into a dated folder, keeping their
 names, since the check finds the anchor from the log's name. Keep them as the record of
 what happened; the engine starts a new log at its next entry. The anchor goes too, since a
-new log would never reach it. A new log is a new chain, so every package approval has to be
-asked for again through the same queue, and every answer given again: an answer in the
+new log would never reach it. A new log is a new chain, so every package, team and quality
+approval has to be asked for again through the same queue, and every answer given again: an answer in the
 archived log no longer backs a queue item. Release records stay in `results.jsonl`, and a
 revoked release stays revoked, since its record says so. From then on that rests on the
 record and its git history alone, since the archived `package.revoked` entries are out of
