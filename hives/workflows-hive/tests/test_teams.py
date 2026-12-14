@@ -99,6 +99,16 @@ class TeamBase(unittest.TestCase):
     def lead(self, tenant="tenant-a", use=USE):
         return self.e.open("job", team=TEAM, use=use, tenant=tenant)
 
+    def archive(self):
+        """Archive the audit log as a person does: the log and its approval anchor move
+        together (plugins-hive's README, "When the audit log fails its check")."""
+        folder = self.e.audit_path.with_name("archived")
+        folder.mkdir()
+        self.e.audit_path.rename(folder / self.e.audit_path.name)
+        anchor = engine.check_audit.anchor_path(self.e.audit_path)
+        if anchor.exists():
+            anchor.rename(folder / anchor.name)
+
 
 class Gate(TeamBase):
     def test_a_team_job_starts_only_once_a_person_approves_its_use_on_checked_evidence(self):
@@ -205,12 +215,11 @@ class Gate(TeamBase):
                                     "configuration, but it's missing from the queue"):
             self.lead()
 
-    @unittest.expectedFailure
     def test_a_planted_chain_after_a_cut_log_holds_the_job(self):
         """#496's planted chain: B's entries cut off the log's end, then copies of B planted a
         second apart back past the log's start, so current() drops B and A's approval, which
-        the log does back, decides. Backing answers can't catch it; the log's anchor not
-        covering team entries is the gap (#519). Expected to fail until then."""
+        the log does back, would decide. Backing answers can't catch it; the approval anchor,
+        which records B's answer, does (#519)."""
         self.evidence()
         at = datetime.now(timezone.utc).replace(microsecond=0) + timedelta(seconds=2)
         self.e.clock = lambda: at
@@ -225,7 +234,7 @@ class Gate(TeamBase):
         lines = self.e.audit_path.read_text().splitlines(keepends=True)
         cut = next(n for n, line in enumerate(lines) if json.loads(line).get("item") == b["id"])
         self.e.audit_path.write_text("".join(lines[:cut]))
-        with self.assertRaisesRegex(engine.EngineError, "isn't in the audit log"):
+        with self.assertRaisesRegex(engine.EngineError, "the log was cut short"):
             self.lead()  # the cut alone is held
         start = json.loads(lines[0])["at"]
         created = datetime.strptime(b["createdAt"], "%Y-%m-%dT%H:%M:%SZ")
@@ -240,8 +249,17 @@ class Gate(TeamBase):
     def test_a_log_cut_before_a_later_denial_holds_the_job(self):
         b, lines, at = self.denied_later()
         self.e.audit_path.write_text("".join(lines[:at]))  # as an older backup restored would
-        with self.assertRaisesRegex(engine.EngineError, f"request {b['id']} isn't in the audit log"):
-            self.lead()
+        with self.assertRaisesRegex(engine.EngineError, "the log was cut short"):
+            self.lead()  # the approval anchor still records B's answer
+
+    def test_nothing_about_a_team_is_written_while_the_log_is_cut_short(self):
+        b, lines, at = self.denied_later()
+        self.e.audit_path.write_text("".join(lines[:at]))
+        anchor = engine.check_audit.anchor_path(self.e.audit_path).read_text()
+        with self.assertRaisesRegex(engine.EngineError, "the log was cut short; nothing about packages, teams or "
+                                    "quality is written"):
+            self.ask()  # a new request would chain onto the cut and move the anchor past it
+        self.assertEqual(engine.check_audit.anchor_path(self.e.audit_path).read_text(), anchor)
 
     def test_a_log_edited_before_a_later_denial_holds_the_job(self):
         b, lines, at = self.denied_later()
@@ -263,7 +281,7 @@ class Gate(TeamBase):
         self.approved()
         self.lead()
         self.e.clock = real
-        self.e.audit_path.rename(self.e.audit_path.with_name("archived.jsonl"))  # as a person archiving it does
+        self.archive()  # as a person archiving it does
         with self.assertRaisesRegex(engine.EngineError, "there's no readable audit log"):
             self.lead()
         asked = self.ask()
@@ -277,7 +295,7 @@ class Gate(TeamBase):
         self.e.clock = lambda: datetime(2026, 1, 5, tzinfo=timezone.utc)
         self.approved()
         self.e.clock = real
-        self.e.audit_path.rename(self.e.audit_path.with_name("archived.jsonl"))
+        self.archive()
         self.ask(tenant="tenant-b")  # an unrelated request starts the new log
         with self.assertRaisesRegex(engine.EngineError, "no person has approved"):
             self.lead()  # the approval in the archived log no longer counts
@@ -292,7 +310,7 @@ class Gate(TeamBase):
         copies = [self.ask() for _ in range(3)]
         self.assertEqual(len({c["createdAt"] for c in copies}), 3)
         self.e.clock = real
-        self.e.audit_path.rename(self.e.audit_path.with_name("archived.jsonl"))
+        self.archive()
         asked = self.ask()
         self.e.answer_item(asked["id"], "approved", by="ci")
         self.assertEqual(self.lead()["team"]["tenant"], "tenant-a")

@@ -6,8 +6,8 @@ entry without its hash, as canonical JSON, and each entry's prev is the hash bef
 so an entry that was edited, removed, inserted or moved breaks the chain where it was
 changed. This reports the first place the chain breaks, and every entry whose fields
 don't fit the format. Given the run records (--runs), it also catches a log that ends
-before a run's last entry, which a chain alone can't show, and the package anchor beside
-the log catches one that ends before its last package entry.
+before a run's last entry, which a chain alone can't show, and the approval anchor beside
+the log catches one that ends before its last package, team or quality entry.
 
 The workflows-hive engine writes the log through append(), so the writer and this checker
 share one definition of the format.
@@ -255,7 +255,7 @@ def check_runs(chain, runs, name="audit.jsonl"):
 def chained_entries(path):
     """(entries, problems) for the log at path: its entries in the unbroken part of the
     hash chain, oldest first, and the problems check_text finds in it, or, when it has
-    none, those its package anchor shows (check_packages). (None, []) when there is no
+    none, those its approval anchor shows (check_anchor). (None, []) when there is no
     readable log. An entry past the first break doesn't count, and a log with problems
     can't be trusted for what it no longer holds: an entry cut off its end, or past an
     edit, reads as never written."""
@@ -265,7 +265,7 @@ def chained_entries(path):
     except (OSError, UnicodeDecodeError):
         return None, []
     problems, chain = check_text(text, path.name)
-    problems = problems or check_packages(text, chain, path, path.name)
+    problems = problems or check_anchor(text, chain, path, path.name)
     entries = []
     for line in text.splitlines():
         try:
@@ -413,41 +413,51 @@ def unordered(items, entries, problems, kind, config, path):
 
 
 PACKAGE_KINDS = ("package.requested", "package.answered", "package.revoked")
+# The entries that ask a person for an approval, answer one or take one back: none has a run
+# to anchor it, so the approval anchor beside the log does. Packages were the first, and
+# the anchor's file keeps their name.
+ANCHORED_KINDS = PACKAGE_KINDS + ("team.requested", "team.answered", "quality.requested", "quality.answered")
 
 
-def package_anchor(log):
-    """Where the package anchor for the log at log lives: beside it, as <stem>.packages.json.
-    It keeps the seq and hash of the last package entry written."""
+def anchor_path(log):
+    """Where the approval anchor for the log at log lives: beside it, as <stem>.packages.json.
+    It keeps the seq and hash of the last package, team or quality entry written."""
     log = Path(log)
     return log.with_name(f"{log.stem}.packages.json")
 
 
-def check_packages(text, chain, log, name="audit.jsonl"):
-    """Problems with the log's end, from its package anchor. A log that holds package
-    entries with no anchor beside it fails too, as that is what a removed anchor looks like,
-    and so does an anchor behind a package entry in the chain, as one moved back looks."""
-    path = package_anchor(log)
-    packaged = [e["seq"] for _, e in lines(text, name, lambda m: None)
-                if isinstance(e, dict) and e.get("kind") in PACKAGE_KINDS and chain.get(e.get("seq")) == e.get("hash")]
+def check_anchor(text, chain, log, name="audit.jsonl"):
+    """Problems with the log's end, from its approval anchor. A log that holds package, team
+    or quality entries with no anchor beside it fails too, as that is what a removed anchor
+    looks like, and so does an anchor behind such an entry in the chain, as one moved back
+    looks, or one a writer that doesn't keep the anchor left, an engine from before it
+    included."""
+    path = anchor_path(log)
+    anchored = [e["seq"] for _, e in lines(text, name, lambda m: None)
+                if isinstance(e, dict) and e.get("kind") in ANCHORED_KINDS and chain.get(e.get("seq")) == e.get("hash")]
     try:
         anchor = json.loads(path.read_text(encoding="utf-8"))
     except FileNotFoundError:
-        if packaged:
-            return [f"{path.name}: missing, though {name} holds package entries; the package anchor was removed"]
+        if anchored:
+            return [f"{path.name}: missing, though {name} holds package, team or quality entries; the approval "
+                    "anchor was removed"]
         return []
     except (OSError, UnicodeDecodeError, ValueError):
-        return [f"{path.name}: not a readable package anchor"]
-    problem = reached(anchor, chain, "its last package entry", "the package anchor", path.name, name)
+        return [f"{path.name}: not a readable approval anchor"]
+    problem = reached(anchor, chain, "its last approval entry", "the approval anchor", path.name, name)
     if problem:
         return [problem]
-    if packaged and max(packaged) > anchor["seq"]:
-        return [f"{path.name}: records entry {anchor['seq']}, but entry {max(packaged)} is a later package entry; "
-                "the package anchor was moved back, or a writer that doesn't keep it wrote that entry"]
+    if anchored and max(anchored) > anchor["seq"]:
+        return [f"{path.name}: records entry {anchor['seq']}, but entry {max(anchored)} is a later package, team or "
+                "quality entry; the approval anchor was moved back, or a writer that doesn't keep it wrote that entry"]
     return []
 
 
+package_anchor, check_packages = anchor_path, check_anchor  # their names before the anchor covered teams
+
+
 def check(path, runs=None):
-    """All problems in the audit log at path, and its end against its package anchor and
+    """All problems in the audit log at path, and its end against its approval anchor and
     the run records in runs."""
     path = Path(path)
     try:
@@ -456,7 +466,7 @@ def check(path, runs=None):
         return [f"{path.name}: can't be read ({e})"]
     errors, chain = check_text(text, path.name)
     if not errors:
-        errors += check_packages(text, chain, path, path.name)
+        errors += check_anchor(text, chain, path, path.name)
     if runs is not None and not errors:
         errors += check_runs(chain, runs, path.name)
     return errors
@@ -534,15 +544,17 @@ def append(path, fields):
     return entry
 
 
-def append_package(path, fields):
-    """Append a package entry to the log at path and move its package anchor to it, all
-    under the log's lock, so no other writer comes between. Refused while the log fails its
-    check, its package anchor included: a new entry would chain onto a cut and move the
-    anchor past it, hiding what was cut off. The anchor is written and flushed to disk,
-    its folder included, before the entry, so a failure between the two writes leaves an
-    anchor past the log, which holds use until a person looks, and never an entry no anchor
-    covers. Windows can't flush a folder, so there a power loss in that moment can still
-    lose the anchor's rename. Returns the entry as written."""
+def append_anchored(path, fields):
+    """Append a package, team or quality entry (ANCHORED_KINDS) to the log at path and move
+    its approval anchor to it, all under the log's lock, so no other writer comes between.
+    Refused while the log fails its check, its approval anchor included: a new entry would
+    chain onto a cut and move the anchor past it, hiding what was cut off. The anchor is
+    written and flushed to disk, its folder included, before the entry, so a failure between
+    the two writes leaves an anchor past the log, which holds use until a person looks, and
+    never an entry no anchor covers. Windows can't flush a folder, so there a power loss in
+    that moment can still lose the anchor's rename. Returns the entry as written."""
+    if fields.get("kind") not in ANCHORED_KINDS:
+        raise AuditError(f"a {fields.get('kind')} entry isn't one the approval anchor covers; write it with append")
     path = Path(path)
     path.parent.mkdir(parents=True, exist_ok=True)
     with open(path, "a+b") as f, locked(f):
@@ -552,13 +564,13 @@ def append_package(path, fields):
         except UnicodeDecodeError:
             raise AuditError("it isn't UTF-8 text; check it with check_audit.py before writing more") from None
         problems, chain = check_text(text, path.name)
-        problems = problems or check_packages(text, chain, path, path.name)
+        problems = problems or check_anchor(text, chain, path, path.name)
         if problems:
-            raise AuditError(f"{problems[0]}; nothing about packages is written until a person looks at it "
-                             "with check_audit.py, as plugins-hive's README says under \"When the audit log "
-                             "fails its check\"")
+            raise AuditError(f"{problems[0]}; nothing about packages, teams or quality is written until a person "
+                             "looks at it with check_audit.py, as plugins-hive's README says under \"When the "
+                             "audit log fails its check\"")
         entry = next_entry(f, fields)
-        anchor = package_anchor(path)
+        anchor = anchor_path(path)
         tmp = anchor.with_name(anchor.name + ".tmp")
         tmp.write_text(json.dumps({"seq": entry["seq"], "hash": entry["hash"]}))
         with open(tmp, "rb+") as t:
@@ -574,6 +586,9 @@ def append_package(path, fields):
     return entry
 
 
+append_package = append_anchored  # its name before the anchor covered teams
+
+
 def main():
     ap = argparse.ArgumentParser(description="Check an audit log's chain and format.")
     ap.add_argument("log", help="The audit.jsonl to check")
@@ -584,7 +599,7 @@ def main():
     for e in errors:
         print(f"FAIL  {e}")
     if not errors:
-        print(f"OK  {args.log}: the chain is whole, no package entry is missing"
+        print(f"OK  {args.log}: the chain is whole, no package, team or quality entry is missing"
               + (", and no run's last entry is missing" if args.runs else ""))
     return 1 if errors else 0
 

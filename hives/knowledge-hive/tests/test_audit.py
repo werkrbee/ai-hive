@@ -153,7 +153,7 @@ class Tampering(Log):
         self.rewrite(self.package())
         self.assertEqual(audit.check_text(self.log.read_text())[0], [])  # the chain alone can't show it
         self.assertEqual(audit.check(self.log),
-                         ["audit.jsonl: ends at entry 5, before its last package entry 7; the log was cut short"])
+                         ["audit.jsonl: ends at entry 5, before its last approval entry 7; the log was cut short"])
 
     def test_a_log_rewritten_whole_is_caught_by_the_package_anchor(self):
         self.package()
@@ -161,13 +161,13 @@ class Tampering(Log):
         for _ in range(7):
             audit.append(self.log, {"kind": "run.started", "runId": "run_3"})
         self.assertEqual(audit.check(self.log),
-                         ["audit.jsonl: entry 7 isn't the one the package anchor recorded; the log was rewritten"])
+                         ["audit.jsonl: entry 7 isn't the one the approval anchor recorded; the log was rewritten"])
 
     def test_a_removed_package_anchor_is_caught(self):
         self.package()
         audit.package_anchor(self.log).unlink()
-        self.assertEqual(audit.check(self.log), ["audit.packages.json: missing, though audit.jsonl holds package "
-                                                 "entries; the package anchor was removed"])
+        self.assertEqual(audit.check(self.log), ["audit.packages.json: missing, though audit.jsonl holds package, "
+                                                 "team or quality entries; the approval anchor was removed"])
 
     def test_a_log_without_package_entries_needs_no_package_anchor(self):
         self.assertEqual(audit.check(self.log), [])
@@ -175,7 +175,7 @@ class Tampering(Log):
     def test_an_unreadable_package_anchor_is_caught(self):
         self.package()
         audit.package_anchor(self.log).write_text("{not json")
-        self.assertEqual(audit.check(self.log), ["audit.packages.json: not a readable package anchor"])
+        self.assertEqual(audit.check(self.log), ["audit.packages.json: not a readable approval anchor"])
         audit.package_anchor(self.log).write_text(json.dumps({"seq": "7"}))
         self.assertEqual(audit.check(self.log), ["audit.packages.json: audit must be {seq, hash}"])
 
@@ -184,8 +184,38 @@ class Tampering(Log):
         first = json.loads(self.lines()[len(before)])
         audit.package_anchor(self.log).write_text(json.dumps({"seq": first["seq"], "hash": first["hash"]}))
         self.assertEqual(audit.check(self.log), ["audit.packages.json: records entry 6, but entry 7 is a later "
-                                                 "package entry; the package anchor was moved back, or a writer that "
-                                                 "doesn't keep it wrote that entry"])
+                                                 "package, team or quality entry; the approval anchor was moved back, "
+                                                 "or a writer that doesn't keep it wrote that entry"])
+
+    def test_team_and_quality_entries_are_anchored_like_package_entries(self):
+        """#519: a log cut after a team or quality entry, one with such entries and no anchor,
+        and an anchor behind one, all fail, as they do for package entries."""
+        for kind in ("team", "quality"):
+            with self.subTest(kind=kind):
+                self.log.unlink()
+                audit.anchor_path(self.log).unlink(missing_ok=True)
+                cfg, item = "sha256:" + "1" * 64, "sha256:" + "2" * 64
+                audit.append(self.log, {"kind": "run.started", "runId": "run_1"})
+                audit.append_anchored(self.log, {"kind": f"{kind}.requested", kind: cfg, "item": item})
+                audit.append_anchored(self.log, {"kind": f"{kind}.answered", kind: cfg, "item": item,
+                                                 "decision": "denied", "by": "usr_7f3a", "via": "cli"})
+                self.assertEqual(audit.check(self.log), [])
+                whole = self.lines()
+                self.rewrite(whole[:-1])
+                self.assertEqual(audit.check(self.log),
+                                 ["audit.jsonl: ends at entry 2, before its last approval entry 3; the log was cut short"])
+                self.rewrite(whole)
+                audit.anchor_path(self.log).unlink()  # as a log from before the anchor covered teams has none
+                self.assertTrue(audit.check(self.log)[0].endswith("the approval anchor was removed"))
+                first = json.loads(whole[1])
+                audit.anchor_path(self.log).write_text(json.dumps({"seq": first["seq"], "hash": first["hash"]}))
+                self.assertIn("the approval anchor was moved back, or a writer that doesn't keep it wrote that entry",
+                              audit.check(self.log)[0])
+
+    def test_append_anchored_writes_only_the_kinds_the_anchor_covers(self):
+        with self.assertRaisesRegex(audit.AuditError, "isn't one the approval anchor covers"):
+            audit.append_anchored(self.log, {"kind": "run.started", "runId": "run_1"})
+        self.assertIs(audit.append_package, audit.append_anchored)  # its former name still works
 
     def test_append_package_moves_the_anchor_to_the_entry(self):
         cfg, item = "sha256:" + "1" * 64, "sha256:" + "2" * 64
@@ -214,12 +244,12 @@ class Tampering(Log):
         whole = self.log.read_text()
         self.rewrite(before + self.lines()[len(before):-1])  # cut the package answer off the end
         cut = self.log.read_text()
-        with self.assertRaisesRegex(audit.AuditError, "the log was cut short; nothing about packages is written"):
+        with self.assertRaisesRegex(audit.AuditError, "the log was cut short; nothing about packages, teams or quality is written"):
             audit.append_package(self.log, {"kind": "package.requested", "package": cfg, "item": item})
         self.assertEqual(self.log.read_text(), cut)
         self.log.write_text(whole)
         audit.package_anchor(self.log).unlink()
-        with self.assertRaisesRegex(audit.AuditError, "the package anchor was removed"):
+        with self.assertRaisesRegex(audit.AuditError, "the approval anchor was removed"):
             audit.append_package(self.log, {"kind": "package.requested", "package": cfg, "item": item})
         self.assertEqual(self.log.read_text(), whole)
         self.assertFalse(audit.package_anchor(self.log).exists())
@@ -238,7 +268,7 @@ class Tampering(Log):
         finally:
             audit.write_entry = real
         self.assertEqual(audit.check(self.log),
-                         ["audit.jsonl: ends at entry 5, before its last package entry 6; the log was cut short"])
+                         ["audit.jsonl: ends at entry 5, before its last approval entry 6; the log was cut short"])
 
     def test_only_the_first_break_is_reported(self):
         lines = self.lines()
@@ -370,7 +400,8 @@ class RequestOrder(Log):
                 "present": {"review": present}, "createdAt": created}
 
     def ask(self, item, config=None):
-        return audit.append(self.log, {"kind": "team.requested", "team": config or self.CFG, "item": item["id"]})
+        return audit.append_anchored(self.log, {"kind": "team.requested", "team": config or self.CFG,
+                                                "item": item["id"]})
 
     def order(self, items):
         entries, _ = audit.chained_entries(self.log)
@@ -429,6 +460,10 @@ class RequestOrder(Log):
         self.ask(a)
         self.ask(b)
         self.rewrite(self.lines()[:-1])  # the chain is whole, but B's entry is gone
+        self.assertEqual(audit.chained_entries(self.log)[1],
+                         ["audit.jsonl: ends at entry 6, before its last approval entry 7; the log was cut short"])
+        last = json.loads(self.lines()[-1])  # with the approval anchor moved back too, the request still holds
+        audit.anchor_path(self.log).write_text(json.dumps({"seq": last["seq"], "hash": last["hash"]}))
         self.assertEqual(audit.chained_entries(self.log)[1], [])
         self.assertEqual(self.unordered([a, b]),
                          [f"request {b['id']} isn't in the audit log, so which request is the latest can't be told"])

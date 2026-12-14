@@ -146,7 +146,7 @@ class Approval(unittest.TestCase):
     def test_a_failure_after_the_record_leaves_use_held_and_check_reports_it(self):
         released = self.ship()
         full = OSError(28, "No space left on device")
-        with mock.patch.object(self.run.check_audit, "append_package", side_effect=full):
+        with mock.patch.object(self.run.check_audit, "append_anchored", side_effect=full):
             with self.assertRaisesRegex(ValueError, "is recorded and new use is held, but its audit entry"):
                 pa.revoke(self.e, "web-discovery", released["id"], "retired", REVIEWER, packs=self.packs)
         self.assertTrue(any("was revoked" in h for h in self.held()))
@@ -648,7 +648,7 @@ class Approval(unittest.TestCase):
         self.assertNotEqual(denied["id"], approved["package"]["item"])
         self.cut(before)
         self.e.item_path(denied["id"]).unlink()
-        with mock.patch.object(ck.check_audit, "check_packages", return_value=[]):
+        with mock.patch.object(ck.check_audit, "check_anchor", return_value=[]):
             self.assertEqual(self.held(), [])  # without the anchor, the earlier approval lets the use through
         held = self.held()
         self.assertCutShort(held)
@@ -680,7 +680,7 @@ class Approval(unittest.TestCase):
         ck.check_audit.package_anchor(self.e.audit_path).write_text(
             json.dumps({"seq": first["seq"], "hash": first["hash"]}))
         held = self.held()
-        self.assertTrue(any("the package anchor was moved back" in h for h in held), held)
+        self.assertTrue(any("the approval anchor was moved back" in h for h in held), held)
 
     def test_a_failure_between_the_anchor_and_a_revocation_holds_the_use(self):
         released = self.ship()
@@ -702,9 +702,9 @@ class Approval(unittest.TestCase):
         self.ship()
         ck.check_audit.package_anchor(self.e.audit_path).unlink()
         held = self.held()
-        self.assertTrue(any("the package anchor was removed" in h for h in held), held)
+        self.assertTrue(any("the approval anchor was removed" in h for h in held), held)
         errs, _ = pa.check(self.packs, self.e.audit_path)
-        self.assertTrue(any("the package anchor was removed" in e for e in errs), errs)
+        self.assertTrue(any("the approval anchor was removed" in e for e in errs), errs)
 
     def test_nothing_about_packages_is_written_to_a_log_cut_short(self):
         self.ship()
@@ -713,7 +713,7 @@ class Approval(unittest.TestCase):
         self.cut(before)
         self.e.item_path(denied["id"]).unlink()
         anchor = ck.check_audit.package_anchor(self.e.audit_path).read_text()
-        with self.assertRaisesRegex(self.run.EngineError, "the log was cut short; nothing about packages"):
+        with self.assertRaisesRegex(self.run.EngineError, "the log was cut short; nothing about packages, teams or quality"):
             self.request()  # a new entry would chain onto the cut and move the anchor past it
         self.assertEqual(self.log_lines(), before)
         self.assertEqual(ck.check_audit.package_anchor(self.e.audit_path).read_text(), anchor)
@@ -768,8 +768,9 @@ class Approval(unittest.TestCase):
         self.assertIn("not decided here", rows["connected"])
 
 
-ENGINE_WRITES = {"append_audit": ("entry", 0), "append_package": ("entry", 0)}  # the engine's
-MODULE_WRITES = {"append": ("fields", 1), "append_package": ("fields", 1)}  # check_audit's own
+ENGINE_WRITES = {"append_audit": ("entry", 0), "append_anchored": ("entry", 0)}  # the engine's
+MODULE_WRITES = {"append": ("fields", 1), "append_anchored": ("fields", 1),
+                 "append_package": ("fields", 1)}  # check_audit's own, append_package its former name
 AUDIT_WRITERS = {  # each script that writes the audit log, and kinds the scan must find there
     "workflows-hive/scripts/run.py": {"package.requested", "package.answered", "package.revoked",
                                       "run.completed", "run.failed", "team.answered", "drift.answered"},
@@ -786,8 +787,8 @@ class Unreadable(Exception):
 class KindScan:
     """The audit entry kinds a set of Python files write, read from their source.
 
-    A write is a call to the engine's append_audit or append_package, or to a name bound to
-    either, or to check_audit's append or append_package under any name check_audit or they
+    A write is a call to the engine's append_audit or append_anchored, or to a name bound to
+    either, or to check_audit's append or append_anchored (append_package) under any name check_audit or they
     are bound to. Its entry is a dict, given by position or keyword, or a name bound to one.
     Its kind is a string, a conditional or f-string made of them, a name checked against
     tuples of strings, or a parameter. A parameter is read from every call of its function
@@ -1026,7 +1027,7 @@ class AuditKinds(unittest.TestCase):
             "check_audit's fields by keyword": ("check_audit.append(p, fields={'kind': 'k.f'})",
                                                 {("k.f", "w")}),
             "a write at module level": ("check_audit.append(p, {'kind': 'k.mod'})", {("k.mod", "w")}),
-            "an async function": ("async def go(e):\n    e.append_package({'kind': 'k.async'})",
+            "an async function": ("async def go(e):\n    e.append_anchored({'kind': 'k.async'})",
                                   {("k.async", "w")}),
             "an aliased import": ("import check_audit as ca\nca.append(p, {'kind': 'k.as'})",
                                   {("k.as", "w")}),

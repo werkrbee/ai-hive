@@ -354,6 +354,16 @@ class Approval(Base):
         return qm.approval(self.q, self.config(), use, self.e.items(None) if items is None else items,
                            qdir=self.qdir, passports_dir=self.passports, audit=self.e.audit_path)
 
+    def archive(self):
+        """Archive the audit log as a person does: the log and its approval anchor move
+        together (plugins-hive's README, "When the audit log fails its check")."""
+        folder = self.e.audit_path.with_name("archived")
+        folder.mkdir()
+        self.e.audit_path.rename(folder / self.e.audit_path.name)
+        anchor = audit.anchor_path(self.e.audit_path)
+        if anchor.exists():
+            anchor.rename(folder / anchor.name)
+
     def accept(self, by=OWNER, decision="approved"):
         item = self.e.quality_request(self.q, self.config(), USE, {"evidence": []})
         self.e.answer_item(item["id"], decision, by=by, reason=None if decision == "approved" else "not yet")
@@ -428,12 +438,11 @@ class Approval(Base):
         self.assertTrue(any(f"the audit log names queue item {b['id']} for this configuration, but it's missing "
                             "from the queue" in h for h in held), held)
 
-    @unittest.expectedFailure
     def test_a_planted_chain_after_a_cut_log_holds_the_use(self):
         """#496's planted chain: B's entries cut off the log's end, then copies of B planted a
         second apart back past the log's start, so current() drops B and A's acceptance, which
-        the log does back, decides. Backing answers can't catch it; the log's anchor not
-        covering quality entries is the gap (#519). Expected to fail until then."""
+        the log does back, would decide. Backing answers can't catch it; the approval anchor,
+        which records B's answer, does (#519)."""
         self.record(self.judge().evaluate({t["id"]: good(t) for t in self.heldout}))
         at = engine.datetime.now(engine.timezone.utc).replace(microsecond=0) + engine.timedelta(seconds=2)
         self.e.clock = lambda: at
@@ -445,7 +454,7 @@ class Approval(Base):
         lines = self.e.audit_path.read_text().splitlines(keepends=True)
         cut = next(n for n, line in enumerate(lines) if json.loads(line).get("item") == b["id"])
         self.e.audit_path.write_text("".join(lines[:cut]))
-        self.assertTrue(any("isn't in the audit log" in h for h in self.held()))  # the cut alone is held
+        self.assertTrue(any("the log was cut short" in h for h in self.held()))  # the cut alone is held
         start = json.loads(lines[0])["at"]
         created = engine.datetime.strptime(b["createdAt"], "%Y-%m-%dT%H:%M:%SZ")
         while created.strftime("%Y-%m-%dT%H:%M:%SZ") >= start:
@@ -460,7 +469,7 @@ class Approval(Base):
         b, lines, at = self.denied_later()
         self.e.audit_path.write_text("".join(lines[:at]))
         held = self.held()
-        self.assertTrue(any(f"request {b['id']} isn't in the audit log" in h for h in held), held)
+        self.assertTrue(any("the log was cut short" in h for h in held), held)  # the anchor records B's answer
 
     def test_a_log_edited_before_a_later_denial_holds_the_use(self):
         b, lines, at = self.denied_later()
@@ -481,7 +490,7 @@ class Approval(Base):
         self.e.clock = lambda: engine.datetime(2026, 1, 5, tzinfo=engine.timezone.utc)
         self.denied_later()
         self.e.clock = real
-        self.e.audit_path.rename(self.e.audit_path.with_name("archived.jsonl"))  # as a person archiving it does
+        self.archive()  # as a person archiving it does
         self.assertTrue(any("there's no readable audit log" in h for h in self.held()))
         self.accept()
         self.assertEqual(self.held(), [])

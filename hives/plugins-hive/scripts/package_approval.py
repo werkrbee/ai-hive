@@ -41,7 +41,7 @@ Usage:
   python3 scripts/package_approval.py revoke PACK --release ID --reason TEXT [--by ID]
   python3 scripts/package_approval.py [--audit PATH] check     every pack's release records, in CI;
                                                                with --audit, against the audit log and
-                                                               its package anchor too
+                                                               its approval anchor too
 """
 import argparse
 import hashlib
@@ -178,7 +178,7 @@ def chained(audit):
     and the problems check_audit.py finds in the log: (entries, None, problems), or
     (None, why, []) when there is no readable log. An entry past the first break doesn't
     count, and a log with problems holds every use (see held). A log that no longer reaches
-    its package anchor, the last package entry written, is one: entries cut off its end
+    its approval anchor, the last package, team or quality entry written, is one: entries cut off its end
     could hold a later denial or revocation."""
     entries, problems = ck.check_audit.chained_entries(audit)
     if entries is None:
@@ -545,7 +545,7 @@ def check_revocations(audit, packs=PACKS):
 
 def check(packs=PACKS, audit=None):
     """Every pack's release records against knowledge-hive's results format and, given an
-    audit log, the log against check_audit.py, its package anchor included, and every
+    audit log, the log against check_audit.py, its approval anchor included, and every
     revocation against its package.revoked entry: (errors, files)."""
     errs, files = [], sorted(Path(packs).glob("*/results.jsonl"))
     for path in files:
