@@ -109,9 +109,11 @@ folders under your home directory, for you alone. **organization** is always ref
 no harness in `harnesses.json` records an organization-managed location, and naming a folder
 or copying files doesn't make an install organization-managed.
 
-Without `--scope`, the installer does what it always did: skills go to your personal folders
-and everything else to `--dir`. The plan says so, and that company skills installed this way
-reach every project you open.
+`--scope` is required. Without it the installer refuses and writes nothing. Its earlier
+default put skills in your personal folders and rules, MCP servers and agents in `--dir`,
+which wrote into a project without the approval a project install asks for, so leaving out
+`--scope` got around the check (#478). Pass `--scope personal` for your own folders, or
+`--scope project` with the approval it needs.
 
 Before anything is written, the installer prints the plan (`install_plan.py`). It shows the
 scope and who it reaches, every component with the digest of what would be copied, including
@@ -288,9 +290,9 @@ entry is written until a person checks the log and puts an anchor in place. So d
 failure between writing the anchor and its entry. "When the audit log fails its check",
 below, says how to recover.
 
-That check is the install path only. It doesn't stop someone who copies the files by
-hand, an install with no `--scope` (which still puts rules, MCP servers and agents in the
-project, as before), or another tool that writes the same folders, and it doesn't touch
+That check is the install path only, and every install into a project takes it, since
+`install.py` needs a `--scope`. It doesn't stop someone who copies the files by hand, or
+another tool that writes the same folders, and it doesn't touch
 anything already installed. Revoking or changing a package holds the next install, not the
 copies already in a project.
 

@@ -16,9 +16,10 @@ Then it builds the installation plan (install_plan.py) and prints it: the scope,
 reaches, every component and dependency with its digest, each destination and what writing
 there would do. A scope a harness can't honor, or a write that would overwrite something
 this pack didn't install, refuses the whole install before anything is written; --replace
-accepts the overwrites. --scope personal or project chooses where everything goes. Without
-it, skills go to personal folders and everything else to --dir, as before. After an install
-it records what landed where, with digests; --verify compares the install with that record.
+accepts the overwrites. --scope personal or project chooses where everything goes, and is
+required: the earlier default, which put skills in personal folders and the rest in --dir,
+wrote into a project without asking for an approval, so it's gone. After an install it
+records what landed where, with digests; --verify compares the install with that record.
 
 A shared scope (project, and organization once a harness records one) installs only a
 package a person approved for that use and audience: install.py asks package_approval.py the
@@ -31,8 +32,7 @@ Usage:
     --target codex --use "Outcome discovery in the web team's project" --audience proj_web
   python3 scripts/install.py werkrbee-core --scope personal --dry-run
   python3 scripts/install.py werkrbee-core --scope project --dir /path/to/project --verify
-  python3 scripts/install.py werkrbee-core --dir /path/to/project
-  python3 scripts/install.py werkrbee-core --hives-dir ~/src/ai-hive/hives
+  python3 scripts/install.py werkrbee-core --scope personal --hives-dir ~/src/ai-hive/hives
 """
 import argparse
 import json
@@ -68,9 +68,9 @@ def run(cmd, dry):
 def main(argv=None):
     ap = argparse.ArgumentParser(description="Install a plugins-hive pack across the hives it names.")
     ap.add_argument("pack", nargs="?", default="werkrbee-core", help="Pack name under packs/ (default: werkrbee-core)")
-    ap.add_argument("--dir", default=".", help="The project: where project scope installs, and rules/mcp/agents/knowledge/workflows without --scope (default: current)")
+    ap.add_argument("--dir", default=".", help="The project --scope project installs into (default: current)")
     ap.add_argument("--scope", choices=install_plan.SCOPES,
-                    help="personal, project or organization (always unsupported). Without it: skills personal, the rest in --dir, as before")
+                    help="personal (your own folders) or project (--dir, once approved); organization is always unsupported. Required")
     ap.add_argument("--replace", action="store_true", help="Overwrite the conflicts the plan lists")
     ap.add_argument("--verify", action="store_true", help="Compare what is installed with the record of the last install, and change nothing")
     ap.add_argument("--hives-dir", default="", help="Directory containing the *-hive dirs, e.g. ai-hive's hives/ (default: ./hives or sibling dirs)")
@@ -83,6 +83,9 @@ def main(argv=None):
     approval.add_argument("--queue-dir", help="The review queue (default: queue/ beside --state-dir)")
     approval.add_argument("--audit", metavar="PATH", help="The audit log (default: audit.jsonl beside --state-dir)")
     args = ap.parse_args(argv)
+    if args.scope is None:
+        ap.error("pass --scope personal to install into your own folders, or --scope project to install into "
+                 "--dir, which needs an approval named by --target, --use and --audience. Nothing was installed")
     shared = args.scope in SHARED and not args.verify
 
     manifest_path = REPO_ROOT / "packs" / args.pack / "pack.json"
@@ -148,7 +151,7 @@ def main(argv=None):
     for h in harnesses:
         hflags += ["--harness", h]
     # Where each hive's installer writes: its user-level place, or the project.
-    personal = {k: install_plan.kind_scope(args.scope, k) == "personal" for k in ("skills", "rules", "mcp")}
+    personal = {k: args.scope == "personal" for k in ("skills", "rules", "mcp")}
 
     print(f"Installing pack '{pack['name']}' v{pack.get('version','?')}")
     print(f"  harnesses: {', '.join(harnesses)}")

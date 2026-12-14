@@ -23,6 +23,7 @@ HIVES = HIVE.parent
 spec = importlib.util.spec_from_file_location("plugins_install", HIVE / "scripts" / "install.py")
 pi = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(pi)
+import package_approval as pa  # noqa: E402  (install.py put its scripts on the path)
 
 TEMPLATE = HIVES / "knowledge-hive" / "templates" / "knowledge"
 WORKFLOWS = HIVES / "workflows-hive" / "workflows"
@@ -41,7 +42,9 @@ class PackInstall(unittest.TestCase):
         self.product.mkdir()
 
     def install(self, pack, *extra):
-        """Install a pack with only the given fields, as packs/demo/pack.json."""
+        """Install a pack with only the given fields, as packs/demo/pack.json, at project scope,
+        where knowledge and plans go. The approval check is passed over here;
+        test_install_scope's Gate tests it."""
         (self.tmp / "packs" / "demo").mkdir(parents=True, exist_ok=True)
         base = {"name": "demo", "description": "A test pack.", "version": "1.0.0", "harnesses": []}
         (self.tmp / "packs" / "demo" / "pack.json").write_text(json.dumps(dict(base, **pack)))
@@ -55,9 +58,11 @@ class PackInstall(unittest.TestCase):
                 raise subprocess.CalledProcessError(done.returncode, cmd)
 
         with mock.patch.object(pi, "REPO_ROOT", self.tmp), mock.patch.object(pi.subprocess, "run", run), \
+                mock.patch.object(pa, "install_holds", return_value=[]), \
                 contextlib.redirect_stdout(io.StringIO()) as out, contextlib.redirect_stderr(io.StringIO()) as err:
             try:
-                pi.main(["demo", "--dir", str(self.product), "--hives-dir", str(HIVES), *extra])
+                pi.main(["demo", "--scope", "project", "--dir", str(self.product), "--hives-dir", str(HIVES),
+                         "--target", "codex", "--use", "Starting the product", "--audience", "proj_t", *extra])
                 code = 0
             except SystemExit as e:
                 code = e.code

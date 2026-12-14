@@ -44,16 +44,21 @@ fetched from `main` at install time. The usual start is the `werkrbee-core` pack
 fans out to each hive's installer:
 
 ```bash
-python3 ai-hive/hives/plugins-hive/scripts/install.py werkrbee-core --dry-run --dir .
-python3 ai-hive/hives/plugins-hive/scripts/install.py werkrbee-core --dir .
+python3 ai-hive/hives/plugins-hive/scripts/install.py werkrbee-core --scope project --dir . \
+  --target codex --use "Reviewing the product's changes" --audience proj_product --dry-run
+python3 ai-hive/hives/plugins-hive/scripts/install.py werkrbee-core --scope project --dir . \
+  --target codex --use "Reviewing the product's changes" --audience proj_product
 ```
 
-That installs Barry and Patricia as skills, globally for your user, and installs the
-Queen Bee's Charter, the core MCP servers and the review agents (including Patricia's
-`charter-review`) into the product. Each hive's own installer takes a subset when the
+That installs Barry and Patricia as skills, the Queen Bee's Charter, the core MCP servers
+and the review agents (including Patricia's `charter-review`) into the product, for whoever
+works in it. A project install writes only a package a person approved for that use and
+audience, so ask for the approval first, as plugins-hive's README says under "Approving a
+package: the owner's guide"; until then the installer prints what holds it back and writes
+nothing. Each hive's own installer takes a subset when the
 pack is more than you want; their READMEs list the options. A brand-new product can start
-from projects-hive's `werkrbee-initiative` scaffold, which creates the project and installs
-the pack in one step.
+from projects-hive's `werkrbee-initiative` scaffold, which creates the project and, given
+the approval, installs the pack in the same step.
 
 Each harness reads the installs from its own paths. To pick the ones your team works
 in, read [`harness-guides.md`](harness-guides.md): for each of the twenty the House

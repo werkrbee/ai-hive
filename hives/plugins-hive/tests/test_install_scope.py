@@ -116,13 +116,19 @@ class Scope(Fixture):
         self.assertEqual(files(self.proj), {})
         self.assertTrue((self.home / ".ai-hive/packs/demo.json").is_file())
 
-    def test_no_scope_keeps_the_earlier_behavior_and_says_so(self):
-        code, out = self.install(skills=["patricia"], rules=["queen-charter"])
-        self.assertEqual(code, 0, out)
-        self.assertTrue((self.home / ".claude/skills/patricia/SKILL.md").is_file())
-        self.assertTrue((self.proj / "CLAUDE.md").is_file())
-        self.assertIn("no scope given, so the compatibility default", out)
-        self.assertIn("pass --scope project to keep them in the project", out)
+    def test_no_scope_is_refused_and_writes_nothing(self):
+        """#478: the earlier default put rules, MCP servers and agents into the project without
+        asking for an approval, so leaving out --scope got around the check."""
+        code, out = self.install(skills=["patricia"], rules=["queen-charter"], agents=["explore"])
+        self.assertEqual(code, 2, out)
+        self.assertIn("pass --scope personal to install into your own folders, or --scope project", out)
+        self.assertIn("Nothing was installed", out)
+        self.assertEqual(files(self.proj), {})
+        self.assertEqual(self.home_files(), {})
+
+    def test_a_plan_needs_a_scope(self):
+        with self.assertRaisesRegex(ValueError, "scope must be one of personal, project, organization"):
+            self.plan(None, skills=["patricia"])
 
     # Unsupported scopes: refused, nothing written, no fallback.
 

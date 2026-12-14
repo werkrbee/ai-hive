@@ -15,8 +15,8 @@ Scopes:
                 location, so it is always unsupported. Naming a folder or copying files
                 doesn't make an install organization-managed.
 
-With no scope, install.py keeps its earlier behavior as an explicit compatibility
-default: skills go to personal folders, everything else to the project.
+There is no default scope. install.py's earlier one put skills in personal folders and
+everything else in the project, without the approval a project install needs (#478).
 
 Building a plan or a preview writes nothing; installing is a separate step. After an
 install, install.py records what it put where, with digests, in .ai-hive/packs/<pack>.json
@@ -106,12 +106,6 @@ def closure(pack):
                 out["skills"].append(dep)
                 needed[dep] = s
     return out, needed
-
-
-def kind_scope(scope, kind):
-    if scope is None:
-        return "personal" if kind == "skills" else "project"
-    return scope
 
 
 def destination(kind, name, harness, scope, reg):
@@ -206,6 +200,8 @@ def record_path(scope, root, home):
 
 def plan(pack_path, scope, root, hives, home, registry=None):
     """The installation plan for the pack at pack_path. Writes nothing."""
+    if scope not in SCOPES:
+        raise ValueError(f"scope must be one of {', '.join(SCOPES)}, not {scope!r}")
     pack = json.loads(Path(pack_path).read_text())
     hives, home, root = Path(hives), Path(home), Path(root)
     reg = json.loads(Path(registry or hives.parent / "harnesses.json").read_text())
@@ -234,8 +230,7 @@ def plan(pack_path, scope, root, hives, home, registry=None):
                                     "needed_by": needed.get(name)})
             per_harness = pack["harnesses"] if kind in ("skills", "rules", "mcp", "agents") else [None]
             for h in per_harness:
-                ks = kind_scope(scope, kind)
-                template, how = destination(kind, name, h, ks, reg)
+                template, how = destination(kind, name, h, scope, reg)
                 who = f"{SINGULAR[kind]} {name}" + (f" for {h}" if h else "")
                 if template is None:
                     p["unsupported"].append(f"{who}: {how}")
@@ -249,9 +244,9 @@ def plan(pack_path, scope, root, hives, home, registry=None):
                                          "action": "manual", "why": f"mcp-hive prints it for you to add to {template}"})
                     p["setup"].append(f"Add the printed {h} MCP snippet to {template}.")
                     continue
-                dest = place(template, ks, root, home)
-                if dest is None or (ks == "project" and not inside(dest, root)):
-                    where = "the selected project" if ks == "project" else "your home directory"
+                dest = place(template, scope, root, home)
+                if dest is None or (scope == "project" and not inside(dest, root)):
+                    where = "the selected project" if scope == "project" else "your home directory"
                     p["unsupported"].append(f"{who}: {template} leads outside {where}")
                     continue
                 key = str(dest)
@@ -266,10 +261,10 @@ def plan(pack_path, scope, root, hives, home, registry=None):
                         e["action"], e["why"] = "conflict", f"{SINGULAR[kind]} {name} writes the same file"
                     continue
                 act, why = action(kind, src, dest, recorded)
-                if ks == "personal" and os.path.realpath(dest) != str(dest) and act != "conflict":
+                if scope == "personal" and os.path.realpath(dest) != str(dest) and act != "conflict":
                     why = (why + "; " if why else "") + f"through a link, it lands at {os.path.realpath(dest)}"
                 e = {"kind": kind, "name": name, "harnesses": [h] if h else [], "dest": key,
-                     "scope": ks, "action": act, "why": why}
+                     "scope": scope, "action": act, "why": why}
                 by_dest[key] = e
                 p["entries"].append(e)
     return p
@@ -294,10 +289,6 @@ def audience(p):
         return ("an organization, which this install can't reach.",
                 "Organization-managed installs need a harness that records a managed location and a "
                 "control that enforces it. Neither is recorded.")
-    return (f"skills: you, in every project you open with these harnesses; everything else: whoever "
-            f"works in {root}.",
-            "None from this install beyond file permissions. Company or private skills installed this "
-            "way reach your personal folders; pass --scope project to keep them in the project.")
 
 
 def shown(p, dest):
@@ -315,15 +306,13 @@ def preview(p):
     """The plan in plain language, for an owner to review before anyone installs it."""
     names = {"personal": "personal scope", "project": "project scope",
              "organization": "organization-managed scope"}
-    scope = names.get(p["scope"], "no scope given, so the compatibility default")
+    scope = names[p["scope"]]
     who, enforced = audience(p)
     out = [f"Pack {p['pack']} {p['version']}, {scope}", "", f"Who it reaches: {who}"]
     if p["scope"] == "project":
         out.append(f"Where it goes: {p['root']}")
     elif p["scope"] == "personal":
         out.append(f"Where it goes: {p['home']}")
-    elif p["scope"] is None:
-        out.append(f"Where it goes: skills to {p['home']}, as before --scope existed; everything else to {p['root']}")
     if p["components"]:
         out += ["", "What it brings, with the digest of what would be copied (the pack's version is a "
                 "label, not proof of contents):"]

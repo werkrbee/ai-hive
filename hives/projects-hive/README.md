@@ -74,8 +74,12 @@ you really mean to.
 
 1. Copies the scaffold's `template/` into the new project, substituting
    `{{PROJECT_NAME}}`, `{{PROJECT_SLUG}}`, and `{{DESCRIPTION}}`.
-2. Calls `plugins-hive` to install the pack — which installs **skills** globally
-   and **rules + tools + agents** into the new project, for each harness.
+2. Calls `plugins-hive` to install the pack at project scope: **skills, rules, tools and
+   agents** go into the new project, for each harness, and nothing into your home folder.
+   A project install writes only a package a person approved for that use and audience, so
+   pass the approval with `--target`, `--use` and `--audience`. Without them the project is
+   created without its pack, and `init.py` prints the install command to run once a person
+   has approved it (plugins-hive's README, "Approving a package: the owner's guide").
 
 The result: a project with `AGENTS.md`/`CLAUDE.md` (the charter), MCP configs, the
 review agents, a `knowledge/` directory to keep its state, and Barry + Patricia

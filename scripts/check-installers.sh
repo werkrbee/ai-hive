@@ -264,8 +264,15 @@ else
   flunk "mcp-hive install.py prints Goose's extension with an environment reference"
   printf '%s\n' "$out" | sed 's/^/      /'
 fi
-run "plugins-hive install.py --dry-run" \
-  python3 hives/plugins-hive/scripts/install.py --dir "$proj" --hives-dir hives --dry-run
+# An install with no --scope is refused before anything is planned or written (#478).
+out=$(python3 hives/plugins-hive/scripts/install.py --dir "$proj" --hives-dir hives --dry-run 2>&1); code=$?
+if [ "$code" -eq 2 ] && printf '%s\n' "$out" | grep -q 'pass --scope personal' \
+  && printf '%s\n' "$out" | grep -q 'Nothing was installed'; then
+  pass "plugins-hive install.py refuses an install with no --scope"
+else
+  flunk "plugins-hive install.py refuses an install with no --scope"
+  printf '%s\n' "$out" | sed 's/^/      /'
+fi
 # A project-scope install writes only an approved package: with an empty review queue the
 # approval check holds it, says why, and nothing is written.
 out=$(python3 hives/plugins-hive/scripts/install.py --scope project --dir "$proj" --hives-dir hives --dry-run \
@@ -277,8 +284,16 @@ else
   flunk "plugins-hive install.py --scope project holds an unapproved package"
   printf '%s\n' "$out" | sed 's/^/      /'
 fi
-run "projects-hive init.py --dry-run" \
-  python3 hives/projects-hive/scripts/init.py --name ci-smoke --dir "$sandbox/new" --hives-dir hives --dry-run
+# Without an approval, init.py creates the project without its pack and prints the
+# project-scope install to run once a person approves it.
+out=$(python3 hives/projects-hive/scripts/init.py --name ci-smoke --dir "$sandbox/new" --hives-dir hives --dry-run 2>&1); code=$?
+if [ "$code" -eq 0 ] && printf '%s\n' "$out" | grep -q "werkrbee-core wasn't installed" \
+  && printf '%s\n' "$out" | grep -q -- '--scope project'; then
+  pass "projects-hive init.py --dry-run leaves an unapproved pack uninstalled"
+else
+  flunk "projects-hive init.py --dry-run leaves an unapproved pack uninstalled"
+  printf '%s\n' "$out" | sed 's/^/      /'
+fi
 # knowledge-hive and workflows-hive: a real install into the sandbox project, then a second
 # that must overwrite nothing.
 run "knowledge-hive install.py --dry-run" \
