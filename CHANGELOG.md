@@ -1,5 +1,33 @@
 # Changelog
 
+## [0.33.0](https://github.com/werkrbee/ai-hive/compare/v0.32.0...v0.33.0) (2026-12-14)
+
+
+### Features
+
+* **agents-hive,knowledge-hive:** back team and quality answers with the audit log ([#518](https://github.com/werkrbee/ai-hive/issues/518)) ([8ae6675](https://github.com/werkrbee/ai-hive/commit/8ae6675614c9f045281ab391f66a46a1b341b657))
+* **knowledge-hive,workflows-hive:** anchor team and quality audit entries ([#521](https://github.com/werkrbee/ai-hive/issues/521)) ([252d339](https://github.com/werkrbee/ai-hive/commit/252d33977041ddf021289b099cb1d5e9bf10fcfd))
+
+
+### Bug fixes
+
+* **plugins-hive:** say a revoked configuration stays revoked, and warn before asking again ([#516](https://github.com/werkrbee/ai-hive/issues/516)) ([18d90cd](https://github.com/werkrbee/ai-hive/commit/18d90cd89607c142fe2a71626149793ce3ee0a78)), closes [#472](https://github.com/werkrbee/ai-hive/issues/472)
+
+
+### Refactoring
+
+* **knowledge-hive,workflows-hive:** refuse approval entries in the plain audit append ([#524](https://github.com/werkrbee/ai-hive/issues/524)) ([b226874](https://github.com/werkrbee/ai-hive/commit/b2268743e2a142b2230b33e06689bfa44090fc0a)), closes [#522](https://github.com/werkrbee/ai-hive/issues/522)
+
+
+### Documentation
+
+* **plugins-hive,agents-hive,knowledge-hive:** document recovering from an edited or missing queue item ([#523](https://github.com/werkrbee/ai-hive/issues/523)) ([deb02af](https://github.com/werkrbee/ai-hive/commit/deb02afdb6bcb882f7e39670cbf790714d3fc2b1))
+
+
+### CI
+
+* run release-please-action v5.0.2 on Node.js 24, pinned by SHA ([#512](https://github.com/werkrbee/ai-hive/issues/512)) ([d6cdca1](https://github.com/werkrbee/ai-hive/commit/d6cdca1658433ff497caa6a6760bcfc0d79e675b)), closes [#511](https://github.com/werkrbee/ai-hive/issues/511)
+
 ## [0.32.0](https://github.com/werkrbee/ai-hive/compare/v0.31.0...v0.32.0) (2026-12-12)
 
 
