@@ -308,6 +308,10 @@ def intact(item):
     return item.get("id") == digest({k: item.get(k) for k in ("kind", "source", "present", "createdAt")})
 
 
+RECOVER = ("asking again doesn't clear this: have a person restore the item from a copy, or archive the log{} "
+           "and ask again (plugins-hive's README, \"When the queue no longer matches the log\")")
+
+
 def tampered(items, entries, kind, config, mine):
     """What says the queue no longer matches what the log wrote, for the requests of kind
     for configuration config: an item edited since it was written (one mine(item) says
@@ -316,18 +320,20 @@ def tampered(items, entries, kind, config, mine):
     can write the folder can change, and an edit to an approved item's source, or a later
     denial deleted, would otherwise let an earlier answer decide for a use nobody approved.
     The log's entries name the configuration, not the tenant or use, so an item missing for
-    any use of config holds every use of it."""
+    any use of config holds every use of it. Asking again clears neither, since the log goes
+    on naming the item: RECOVER says what a person does, and an edited item moves out with
+    the archived log, since it holds against any log."""
     out = []
     ids = {i.get("id") for i in items}
     named = requested(entries, kind, config)
     for i in items:  # whatever its stored kind: an edited kind would otherwise hide it
         if (mine(i) or i.get("id") in named) and not intact(i):
             out.append(f"queue item {i.get('id')} was edited after it was written: its contents no longer "
-                       "give its ID")
+                       f"give its ID; {RECOVER.format(', moving this item with it,')}")
     for item_id in named:
         if item_id not in ids:
             out.append(f"the audit log names queue item {item_id} for this configuration, but it's missing "
-                       "from the queue, so its answer can't be read")
+                       f"from the queue, so its answer can't be read; {RECOVER.format('')}")
     return out
 
 
