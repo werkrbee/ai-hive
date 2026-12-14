@@ -18,6 +18,7 @@ Usage:
 import argparse
 import json
 import re
+import shlex
 import subprocess
 import sys
 from pathlib import Path
@@ -118,7 +119,7 @@ def main():
         print(f"\n{sc['pack']} wasn't installed: a project install writes only a package a person approved for "
               "that use and audience. Once a person has approved it (plugins-hive's README, \"Approving a package\"), "
               "install it with:")
-        print("  " + " ".join(cmd + ["--target", "<target>", "--use", "<use>", "--audience", "<audience>"]))
+        print("  " + shlex.join(cmd + ["--target", "TARGET", "--use", "USE", "--audience", "AUDIENCE"]))
         print(f"\nInitiative '{args.name}' {'would be ' if args.dry_run else ''}created at {target}, without its pack")
         return
     cmd += ["--target", args.target, "--use", args.use, "--audience", args.audience]
@@ -128,16 +129,17 @@ def main():
     if not (plugins / "scripts/install.py").is_file():
         msg = f"plugins-hive not found at {plugins}"
         if args.dry_run:
-            print(f"\n[dry-run] would run: {' '.join(cmd)}  ({msg})")
+            print(f"\n[dry-run] would run: {shlex.join(cmd)}  ({msg})")
         else:
             print(f"WARNING: {msg}; scaffold created but pack not installed.", file=sys.stderr)
             print("Clone ai-hive and run this from its hives/projects-hive, or pass --hives-dir.", file=sys.stderr)
             sys.exit(2)
     else:
-        print("\n$ " + " ".join(cmd))
+        print("\n$ " + shlex.join(cmd))
         code = subprocess.run(cmd).returncode
         if code:  # install.py has said why: held, refused or a conflict
-            print(f"\nInitiative '{args.name}' created at {target}, but its pack wasn't installed.", file=sys.stderr)
+            made = "wouldn't be installed" if args.dry_run else f"wasn't installed; the project is at {target}"
+            print(f"\nInitiative '{args.name}': its pack {made}.", file=sys.stderr)
             sys.exit(code)
 
     print(f"\nInitiative '{args.name}' ready at {target}")

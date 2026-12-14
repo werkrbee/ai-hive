@@ -264,14 +264,17 @@ else
   flunk "mcp-hive install.py prints Goose's extension with an environment reference"
   printf '%s\n' "$out" | sed 's/^/      /'
 fi
-# An install with no --scope is refused before anything is planned or written (#478).
+# With no --scope, what a pack puts into the project takes the same approval check as
+# --scope project (#478): without an approval named it's refused, with one it's held.
 out=$(python3 hives/plugins-hive/scripts/install.py --dir "$proj" --hives-dir hives --dry-run 2>&1); code=$?
-if [ "$code" -eq 2 ] && printf '%s\n' "$out" | grep -q 'pass --scope personal' \
-  && printf '%s\n' "$out" | grep -q 'Nothing was installed'; then
-  pass "plugins-hive install.py refuses an install with no --scope"
+out2=$(python3 hives/plugins-hive/scripts/install.py --dir "$proj" --hives-dir hives --dry-run \
+  --target codex --use "CI smoke" --audience proj_ci --state-dir "$sandbox/approval/runs" 2>&1); code2=$?
+if [ "$code" -eq 1 ] && printf '%s\n' "$out" | grep -q '^Refused: with no --scope' \
+  && [ "$code2" -eq 1 ] && printf '%s\n' "$out2" | grep -q '^Held: werkrbee-core isn.t approved .* for project proj_ci'; then
+  pass "plugins-hive install.py holds a no-scope install into a project like project scope"
 else
-  flunk "plugins-hive install.py refuses an install with no --scope"
-  printf '%s\n' "$out" | sed 's/^/      /'
+  flunk "plugins-hive install.py holds a no-scope install into a project like project scope"
+  printf '%s\n' "$out" "$out2" | sed 's/^/      /'
 fi
 # A project-scope install writes only an approved package: with an empty review queue the
 # approval check holds it, says why, and nothing is written.

@@ -58,11 +58,13 @@ cd ai-hive/hives/projects-hive
 # Preview
 python3 scripts/init.py --name "Payments Revamp" --dry-run
 
-# Create the initiative (default: ~/Projects/payments-revamp)
+# Create the initiative (default: ~/Projects/payments-revamp), without its pack until a
+# person approves it
 python3 scripts/init.py --name "Payments Revamp"
 
-# Somewhere specific, from a chosen scaffold
-python3 scripts/init.py werkrbee-initiative --name "Q3 Migration" --dir ~/Projects/q3
+# Somewhere specific, from a chosen scaffold, installing the pack an approval names
+python3 scripts/init.py werkrbee-initiative --name "Q3 Migration" --dir ~/Projects/q3 \
+  --target codex --use "Q3 migration work" --audience proj_q3
 ```
 
 **Guardrail.** Initiatives default to `~/Projects/<slug>` — never the current
@@ -81,9 +83,12 @@ you really mean to.
    created without its pack, and `init.py` prints the install command to run once a person
    has approved it (plugins-hive's README, "Approving a package: the owner's guide").
 
-The result: a project with `AGENTS.md`/`CLAUDE.md` (the charter), MCP configs, the
-review agents, a `knowledge/` directory to keep its state, and Barry + Patricia
-available — ready to open in any harness.
+Once the pack is installed, the result is a project with `AGENTS.md`/`CLAUDE.md` (the
+charter), MCP configs, the review agents, a `knowledge/` directory to keep its state, and
+Barry + Patricia available, ready to open in any harness. Today no approval can release
+`werkrbee-core`, the scaffold's pack: it doesn't qualify for either export target yet
+(#462, #463). So `init.py` creates the project from the template, and the pack's parts are
+installed with each hive's own installer for now.
 
 ## Getting the hives
 
