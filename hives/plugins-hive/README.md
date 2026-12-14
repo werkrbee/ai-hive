@@ -433,8 +433,9 @@ the item. Each item is a JSON file in `queue/` beside the engine's state directo
 could restore the queue could as easily change it.
 
 - **Restore the item from a copy**, such as a backup of the queue folder, written back
-  unchanged under its own name. Its ID then matches its contents again, and an answer it
-  holds is backed by the log's answer entry, so the use is decided as before.
+  unchanged under its own name. Its ID then matches its contents again. A copy taken after
+  the item was answered brings the answer back, backed by the log's answer entry, so the
+  use is decided as before; one taken before comes back open, for a person to answer.
 - **With no copy, archive the log** as above, and move each edited item into the archive's
   folder with it. A new log names no earlier item, so a missing one no longer holds, but
   an edited item still does against any log, since its contents don't give its ID. Then ask

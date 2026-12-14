@@ -560,6 +560,10 @@ class Tampered(unittest.TestCase):
         self.assertEqual(len(missing), 1)
         self.assertIn(f"names queue item {b['id']}", missing[0])
         self.assertIn("When the queue no longer matches the log", missing[0])
+        self.assertIn("have a person restore", missing[0])
+        self.assertNotIn("moving this item", missing[0])
+        self.assertIn("archive the log, moving this item with it, and ask again",
+                      self.check([moved], self.named(a))[0])
 
     def test_asking_again_holds_but_a_copy_or_an_archive_clears_it(self):
         """The recovery plugins-hive's README gives (#520)."""
