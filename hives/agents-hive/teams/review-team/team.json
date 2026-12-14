@@ -1,12 +1,12 @@
 {
   "$schema": "../../schema/team.schema.json",
   "team": "review-team",
-  "version": 2,
+  "version": 3,
   "owner": "@werkrbee",
   "lead": "barry",
   "members": [
-    { "passport": "barry", "version": 8, "sha256": "42f776769e963006419d82b6fd61431aacc6c84e820c9075a7c7ed1b3e1e7b24", "route": { "harness": "claude-code" } },
-    { "passport": "patricia", "version": 10, "sha256": "cb211ddfcdb14cb7d51c97b84a117c7762bdc4a63f109b763e4d032434a2c71c", "route": { "harness": "claude-code" } },
+    { "passport": "barry", "version": 9, "sha256": "81a8579d4310ef01a3675fb016cf0bfc713588aeef19353bc34fbd16f5533a1f", "route": { "harness": "claude-code" } },
+    { "passport": "patricia", "version": 11, "sha256": "adc753bf531363a0a593646d6f768bf72cfbdd8acae146e29a8cc4631c72b7cf", "route": { "harness": "claude-code" } },
     { "passport": "explore", "version": 1, "sha256": "9cfb69f6d49d356859ea140efed42cef231d27c26c33e0f5490bfc581fd53ac2", "route": { "harness": "claude-code" } },
     { "passport": "code-review", "version": 1, "sha256": "418ea00967dd88c07d013e10b7ac5f085ca08e7ea97927be3c8bc95c7bd8e6de", "route": { "harness": "claude-code" } }
   ],

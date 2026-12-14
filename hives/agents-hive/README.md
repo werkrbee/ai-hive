@@ -241,18 +241,19 @@ goal through the server in-process, against its stubs, as the model comparison d
 records the same way; each goal is held against a throwaway ledger rather than his
 server's. With hosted Barry set, `deploy.sh` runs `trust_eval.py promotion barry` too, and
 refuses unless the model he calls, Patricia's `modelDeployment`, is the one his passport
-pins. His baseline is `2026-12-03-barry-eval`, 15 of 15 on `review-a` for $0.46, recorded
-when passport v7 pinned his skill's step into `discover-outcomes`. His first run through
+pins. His baseline is `2026-12-14-barry-eval`, 15 of 15 on `review-a` for $0.45, recorded
+when passport v9 pinned his skill with its metadata quoted (#462). His first run through
 this runner was `2026-11-03-barry-eval`, and his first baseline the 2026-10-30 run at
 20:42 UTC, recorded from `RESULTS.md` with its pins rebuilt, as Patricia's first was;
 `deploy/azure/eval/RESULTS.md` has each one since. He has no
 weekly evaluation yet.
 
-Patricia's baseline is her 2026-10-29 run, 17 of 17 with the adversarial cases, on
-`review-a`, the deployment pinned to Claude Sonnet 5.5, recorded after the Charter gained
-its rules for sub-agents and clones (#130). Her first, the 2026-10-21 run, was recorded on
-the pins before the Charter changed, the next on the first twelve cases, and two
-2026-10-27 runs on the pins before her suite was one of them and before #130.
+Patricia's baseline is her 2026-12-14 run, 17 of 17 with the adversarial cases, on
+`review-a`, the deployment pinned to Claude Sonnet 5.5, recorded when passport v11 pinned
+her skill with its metadata quoted (#462). Before it was her 2026-10-29 run, recorded after
+the Charter gained its rules for sub-agents and clones (#130). Her first, the 2026-10-21
+run, was recorded on the pins before the Charter changed, the next on the first twelve
+cases, and two 2026-10-27 runs on the pins before her suite was one of them and before #130.
 
 Hosted, she is also evaluated every week by a Container Apps job under her identity, from
 the image the server runs, so it evaluates what is deployed. It records on the

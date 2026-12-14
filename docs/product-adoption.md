@@ -56,11 +56,11 @@ python3 ai-hive/hives/plugins-hive/scripts/install.py werkrbee-core --scope proj
 ```
 
 Without an approval the installer refuses and writes nothing, and today no approval can
-release `werkrbee-core`, so that install is held: the pack doesn't qualify for either export
-target yet, since its rules, MCP servers and agents don't carry to Codex or Grok Build and
-Barry's skill metadata fails static validation (#462, #463). A brand-new product can start
-from projects-hive's `werkrbee-initiative` scaffold, which creates the project and prints
-the pack's install to run once it's approved.
+release `werkrbee-core`, so that install is held. The pack doesn't qualify for either export
+target yet, since its Charter ruleset and its agents' tool limits don't carry to Codex or
+Grok Build (#528), and neither do the filesystem and git MCP servers (#463). A brand-new
+product can start from projects-hive's `werkrbee-initiative` scaffold, which creates the
+project and prints the pack's install to run once it's approved.
 
 Each harness reads the installs from its own paths. To pick the ones your team works
 in, read [`harness-guides.md`](harness-guides.md): for each of the twenty the House

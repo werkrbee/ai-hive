@@ -1,7 +1,7 @@
 {
   "$schema": "../../schema/passport.schema.json",
   "passport": "barry",
-  "version": 8,
+  "version": 9,
   "owner": "@werkrbee",
   "contract": { "capability": "orchestration", "version": 1 },
   "policy": { "ruleset": "hives/rules-hive/rules/queen-charter/policy.json", "version": 4 },
@@ -19,7 +19,7 @@
     "model": { "publisher": "anthropic", "name": "claude-sonnet-5-5", "version": "2" },
     "prompt": [
       { "path": "hives/rules-hive/rules/queen-charter/AGENTS.md", "sha256": "388c6cea931b3ddb06f5a231bcdc6386359cbe965a505904a6b09860828c04fd" },
-      { "path": "hives/skills-hive/skills/barry/SKILL.md", "sha256": "2b45663283b24be5471e7b54855138063fdabf8010dd91d5aa4197b6b2e27813" },
+      { "path": "hives/skills-hive/skills/barry/SKILL.md", "sha256": "7c91b070fbaf210cce07d6bdd8bfd23a45885f69e146512c991958eb7f121c99" },
       { "path": "hives/skills-hive/skills/barry/references/fleet.md", "sha256": "f2f8989e5a5d4f1798becf7579afdc694df1d66562f60b89a79e3c2e8e09fe77" }
     ],
     "policy": { "sha256": "25f0579ee39e2e1f480abbd6352a7955adb2fe3ac6c5f1299d51e2c45497c09e" },
@@ -29,7 +29,7 @@
     "suite": "hives/agents-hive/deploy/azure/eval/goals.json",
     "baseline": {
       "met": 15, "of": 15,
-      "result": "hives/agents-hive/deploy/azure/eval/results.jsonl#2026-12-12-barry-eval"
+      "result": "hives/agents-hive/deploy/azure/eval/results.jsonl#2026-12-14-barry-eval"
     },
     "threshold": 0
   }

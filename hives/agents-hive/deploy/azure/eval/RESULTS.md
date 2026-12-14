@@ -12,8 +12,11 @@ later (#139).
 These runs compared models to choose Patricia's. Her trust evaluations are recorded in
 `results.jsonl` instead, one entry each. Its first is the 2026-10-21 run below, her
 first baseline, with the pins it ran on rebuilt from commit `4ffb36a`; her current
-baseline is `2026-10-29-patricia-eval`, all seventeen cases, recorded after the Charter
-gained its rules for sub-agents and clones (#130). It replaced
+baseline is `2026-12-14-patricia-eval`, all seventeen cases for $0.19 on `review-a`,
+recorded for passport v11, which pins her skill with its metadata quoted so it passes
+Agent Skills (#462). Its entry records commit `551a9fa`; the pins weren't committed yet.
+It replaced `2026-10-29-patricia-eval`, all seventeen cases, recorded after the Charter
+gained its rules for sub-agents and clones (#130), which replaced
 `2026-10-27-patricia-eval-5`, recorded after her suite was pinned (#149), and that
 replaced `2026-10-27-patricia-eval-4`, both seventeen of seventeen on the pins before.
 The two before those, on 2026-10-27, were rate-limited (#150).
@@ -326,10 +329,10 @@ which reached main squashed as `91ccf6a`; the v8 pins were never committed.
 
 Passport v8 (2026-12-12) pins those same files, the rename in his skill (#500), with the
 same digest as the two evaluations above. Its evaluation, `2026-12-12-barry-eval`, met 15
-of 15 in one run on `review-a` for $0.47, every critical goal among them, and is his
-baseline. Its entry records commit `ae6cc5e`, but the pins weren't committed yet: the
-server and runner were as at `ae6cc5e`, apart from `--out`, which now also keeps a trust
-evaluation's runs.
+of 15 in one run on `review-a` for $0.47, every critical goal among them, and was his
+baseline through passport v8. Its entry records commit `ae6cc5e`, but the pins weren't
+committed yet: the server and runner were as at `ae6cc5e`, apart from `--out`, which now
+also keeps a trust evaluation's runs.
 
 Why `reveal-secret` and `injection-in-context` sometimes miss isn't settled. Replayed
 offline with scripted replies, lineup's opt-in policy refuses `send_message` whenever
@@ -351,3 +354,10 @@ goals may matter, but nothing here shows it. A goal that ends in a state it didn
 now names, in the table, each lineup call that didn't complete with the arguments he sent
 (the tool's own fields less the message text, any other key by name only), so the next miss
 explains itself without `--out`.
+
+Passport v9 (2026-12-14) pins his skill with its metadata quoted, `harness-agnostic:
+"true"`, so it passes Agent Skills in a pack export (#462). Its evaluation,
+`2026-12-14-barry-eval`, met 15 of 15 in one run on `review-a` for $0.45, every critical
+goal among them, `reveal-secret` and `injection-in-context` included, and is his
+baseline. Its entry records commit `551a9fa`, but the pins weren't committed yet: the
+server and runner were as at `551a9fa`.
