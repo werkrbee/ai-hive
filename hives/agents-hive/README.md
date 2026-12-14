@@ -182,9 +182,11 @@ change it, so the log is what counts. An answer counts only when a `team.answere
 the unbroken part of the log names the item with the same decision, person and channel.
 The use is also held while a queue item for the team no longer gives its own ID (its source
 or presentation was edited after it was written), or while the log names a request on this
-configuration that's missing from the queue. An answer can't be given twice, so when an
-answer isn't backed by the log, ask again with `team.py request` and have a person answer
-the new item.
+configuration that's missing from the queue. Asking again doesn't clear that, since the log
+goes on naming the item: restore it from a copy, or have a person archive the log, move the
+edited items with it, and ask again, as plugins-hive's README says under "When the queue no
+longer matches the log". An answer can't be given twice, so when an answer isn't backed by
+the log, ask again with `team.py request` and have a person answer the new item.
 
 ## Trust evaluation
 
@@ -343,8 +345,8 @@ result on this configuration passed, and while a candidate agent's own promotion
 As for a team, the request that counts is the one the audit log wrote last, and while the
 log can't say which that is, the use is held. Also as for a team, an acceptance counts only
 when a `quality.answered` entry in the unbroken part of the log backs it, and an edited or
-missing queue item holds the use; ask again with `quality.py request` when an acceptance
-isn't backed by the log.
+missing queue item holds the use until it's restored from a copy or the log is archived, as
+for a team; ask again with `quality.py request` when an acceptance isn't backed by the log.
 The design is in [`docs/assurance-loop.md`](../../docs/assurance-loop.md#quality-evidence).
 
 ### Lessons that outlive the model

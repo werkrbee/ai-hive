@@ -422,6 +422,24 @@ those runs are then gone from the engine: `rollback` and the other per-run comma
 says to do. Check without `--runs` first, and move them only if you won't need those
 commands again.
 
+**When the queue no longer matches the log.** The log can pass its check while the queue
+doesn't match it. `status` and `install.py` hold a package's use while a queue item for it
+was edited after it was written, so its contents no longer give its ID, or while the log
+names an item for this configuration that's missing from the queue. Team and quality uses
+are held the same way. Asking again doesn't clear either hold, since the log goes on naming
+the item. Each item is a JSON file in `queue/` beside the engine's state directory,
+`~/.local/state/workflows-hive/queue/` by default, named by the part of its ID after
+`sha256:`. As with the log, only a person puts this right, never an agent: an agent that
+could restore the queue could as easily change it.
+
+- **Restore the item from a copy**, such as a backup of the queue folder, written back
+  unchanged under its own name. Its ID then matches its contents again, and an answer it
+  holds is backed by the log's answer entry, so the use is decided as before.
+- **With no copy, archive the log** as above, and move each edited item into the archive's
+  folder with it. A new log names no earlier item, so a missing one no longer holds, but
+  an edited item still does against any log, since its contents don't give its ID. Then ask
+  for the use again and have a person answer the new item.
+
 **What stays separate.** `status` lists seven states apart:
 - **discoverable:** the pack exists here;
 - **approved:** on these exact contents;

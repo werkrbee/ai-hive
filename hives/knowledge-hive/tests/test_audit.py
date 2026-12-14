@@ -559,6 +559,19 @@ class Tampered(unittest.TestCase):
         missing = self.check([a], self.named(a, b))
         self.assertEqual(len(missing), 1)
         self.assertIn(f"names queue item {b['id']}", missing[0])
+        self.assertIn("When the queue no longer matches the log", missing[0])
+
+    def test_asking_again_holds_but_a_copy_or_an_archive_clears_it(self):
+        """The recovery plugins-hive's README gives (#520)."""
+        a, again = self.item(), self.item("asked again")
+        edited = dict(a, source=dict(a["source"], use="another use"))
+        log = self.named(a, again)  # the log goes on naming a after the use is asked for again
+        self.assertNotEqual(self.check([edited, again], log), [])
+        self.assertNotEqual(self.check([again], log), [])
+        self.assertEqual(self.check([a, again], log), [])  # a restored from a copy
+        self.assertNotEqual(self.check([edited], []), [])  # a new log alone: the edited item still holds
+        self.assertEqual(self.check([], []), [])  # a new log, the edited item archived with the old one
+        self.assertEqual(self.check([again], self.named(again)), [])  # then asked again on the new log
 
 
 if __name__ == "__main__":
