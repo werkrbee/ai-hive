@@ -33,8 +33,8 @@ Usage:
     --target codex --use "Outcome discovery in the web team's project" --audience proj_web
   python3 scripts/install.py werkrbee-core --scope personal --dry-run
   python3 scripts/install.py werkrbee-core --scope project --dir /path/to/project --verify
-  python3 scripts/install.py werkrbee-core --dir /path/to/project
-  python3 scripts/install.py werkrbee-core --hives-dir ~/src/ai-hive/hives
+  python3 scripts/install.py werkrbee-core --dir /path/to/project --hives-dir ~/src/ai-hive/hives \
+    --target codex --use "Outcome discovery in the web team's project" --audience proj_web
 """
 import argparse
 import json
@@ -121,11 +121,22 @@ def main(argv=None):
         print("Refused: nothing was installed.", file=sys.stderr)
         sys.exit(1)
     if shared and not (args.target and args.use and args.audience):
-        what = (f"{args.scope} scope installs" if args.scope else
-                 "with no --scope, rules, MCP servers, agents, knowledge and plans go into the project, which takes")
+        hint = ""
+        if args.scope:
+            what = f"{args.scope} scope installs"
+        else:
+            names = {"rules": "rules", "mcp": "MCP servers", "agents": "agents", "knowledge": "knowledge",
+                     "workflows": "plans"}
+            kinds = [names[k] for k in install_plan.KINDS
+                     if k in names and any(c["kind"] == k for c in plan["components"])]
+            parts = kinds[0] if len(kinds) == 1 else ", ".join(kinds[:-1]) + " and " + kinds[-1]
+            what = f"with no --scope, this pack's {parts} go into the project, which takes"
+            # Offer personal scope only where it would install: it can't take everything a pack holds.
+            if not install_plan.plan(manifest_path, "personal", root, hives_dir, home)["unsupported"]:
+                hint = ", or --scope personal"
         print(f"Refused: {what} only an approved package, and nothing was installed. Pass --target, --use and "
-              "--audience as the approval names them (see package_approval.py status)"
-              + ("" if args.scope else ", or --scope personal") + ".", file=sys.stderr)
+              "--audience as the approval names them (see package_approval.py status)" + hint + ".",
+              file=sys.stderr)
         sys.exit(1)
     if shared:
         import package_approval  # only a shared scope needs it

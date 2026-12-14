@@ -40,27 +40,27 @@ submodules, so moving to one `ai-hive` submodule is its first upgrade.
 ## Install what the product uses
 
 The installers run from the pinned copy and write into your product, so nothing is
-fetched from `main` at install time. The usual start is the `werkrbee-core` pack, which
-fans out to each hive's installer:
+fetched from `main` at install time. Today, install what the product uses with each hive's
+own installer under `hives/<hive>/scripts/` (`install.sh`, or `install.py`); each hive's
+README lists its options, including the subset to take.
+
+The `werkrbee-core` pack is meant to become the usual start: one install of Barry and
+Patricia as skills, and the Queen Bee's Charter, the core MCP servers and the review
+agents (including Patricia's `charter-review`) into the product. What a pack puts into the
+product needs a person's approval for that use and audience, as plugins-hive's README says
+under "Approving a package: the owner's guide", and the install names it:
 
 ```bash
-python3 ai-hive/hives/plugins-hive/scripts/install.py werkrbee-core --dry-run --dir .
-python3 ai-hive/hives/plugins-hive/scripts/install.py werkrbee-core --dir .
+python3 ai-hive/hives/plugins-hive/scripts/install.py werkrbee-core --scope project --dir . \
+  --target codex --use "Reviews in the product's repo" --audience proj_product --dry-run
 ```
 
-That would install Barry and Patricia as skills, globally for your user, and the Queen
-Bee's Charter, the core MCP servers and the review agents (including Patricia's
-`charter-review`) into the product. What goes into the product needs a person's approval
-for that use and audience, named with `--target`, `--use` and `--audience`, as
-plugins-hive's README says under "Approving a package: the owner's guide"; without one the
-installer refuses and writes nothing. Today no approval can release `werkrbee-core`: it
-doesn't qualify for either export target yet, since its rules, MCP servers and agents
-don't carry to Codex or Grok Build and Barry's skill metadata fails static validation
-(#462, #463). Until it does, install what the product uses with each hive's own
-installer, which also takes a subset when the pack is more than you want; their READMEs
-list the options. A brand-new product can start from projects-hive's `werkrbee-initiative`
-scaffold, which creates the project and prints the pack's install to run once it's
-approved.
+Without an approval the installer refuses and writes nothing, and today no approval can
+release `werkrbee-core`, so that install is held: the pack doesn't qualify for either export
+target yet, since its rules, MCP servers and agents don't carry to Codex or Grok Build and
+Barry's skill metadata fails static validation (#462, #463). A brand-new product can start
+from projects-hive's `werkrbee-initiative` scaffold, which creates the project and prints
+the pack's install to run once it's approved.
 
 Each harness reads the installs from its own paths. To pick the ones your team works
 in, read [`harness-guides.md`](harness-guides.md): for each of the twenty the House

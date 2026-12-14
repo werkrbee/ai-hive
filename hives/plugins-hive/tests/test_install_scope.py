@@ -347,11 +347,19 @@ class Gate(Fixture):
         code, out = self.install("--state-dir", str(self.state), gate=True, skills=["discover-outcomes"],
                                  agents=["explore"])
         self.assertEqual(code, 1, out)
-        self.assertIn("Refused: with no --scope, rules, MCP servers, agents, knowledge and plans go into the "
-                      "project, which takes only an approved package", out)
-        self.assertIn("or --scope personal", out)
+        self.assertIn("Refused: with no --scope, this pack's agents go into the project, which takes only an "
+                      "approved package", out)
+        self.assertNotIn("--scope personal", out, "personal scope can't take agents, so it isn't offered")
         self.assertEqual(files(self.proj), {})
         self.assertEqual(self.home_files(), {})
+
+    def test_the_refusal_offers_personal_scope_only_where_it_would_install(self):
+        code, out = self.install("--state-dir", str(self.state), gate=True, rules=["queen-charter"],
+                                 mcp=["git"])
+        self.assertEqual(code, 1, out)
+        self.assertIn("this pack's rules and MCP servers go into the project", out)
+        self.assertIn("or --scope personal.", out)
+        self.assertEqual(files(self.proj), {})
 
     def test_a_personal_only_no_scope_install_still_works(self):
         """A pack with nothing for the project writes only personal folders: no approval needed."""
