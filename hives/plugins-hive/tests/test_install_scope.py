@@ -117,7 +117,9 @@ class Scope(Fixture):
         self.assertTrue((self.home / ".ai-hive/packs/demo.json").is_file())
 
     def test_no_scope_keeps_the_earlier_behavior_and_says_so(self):
-        code, out = self.install(skills=["patricia"], rules=["queen-charter"])
+        """Once approved: what goes into the project takes the approval check (Gate tests it)."""
+        code, out = self.install("--target", "codex", "--use", USE, "--audience", "proj_web",
+                                 skills=["patricia"], rules=["queen-charter"])
         self.assertEqual(code, 0, out)
         self.assertTrue((self.home / ".claude/skills/patricia/SKILL.md").is_file())
         self.assertTrue((self.proj / "CLAUDE.md").is_file())
@@ -330,6 +332,42 @@ class Gate(Fixture):
         self.assertEqual(code, 0, out)
         self.assertIn(f"Approved: demo for {USE!r} for project proj_web on codex.", out)
         self.assertTrue((self.proj / ".claude/skills/discover-outcomes/SKILL.md").is_file())
+
+    def test_a_no_scope_install_into_the_project_is_held_like_project_scope(self):
+        """#478: with no --scope, rules, MCP servers and agents go into the project, so leaving
+        out --scope mustn't get around the approval check."""
+        code_out = self.install("--state-dir", str(self.state), "--target", "codex", "--use", USE,
+                                "--audience", "proj_web", gate=True, skills=["discover-outcomes"],
+                                rules=["queen-charter"])
+        self.assertHeld("no person has approved demo", code_out)
+        self.assertIn("for project proj_web on codex", code_out[1])
+        self.assertEqual(self.home_files(), {}, "a held install wrote to the home directory")
+
+    def test_a_no_scope_install_into_the_project_needs_the_approval_named(self):
+        code, out = self.install("--state-dir", str(self.state), gate=True, skills=["discover-outcomes"],
+                                 agents=["explore"])
+        self.assertEqual(code, 1, out)
+        self.assertIn("Refused: with no --scope, this pack's agents go into the project, which takes only an "
+                      "approved package", out)
+        self.assertNotIn("--scope personal", out, "personal scope can't take agents, so it isn't offered")
+        self.assertEqual(files(self.proj), {})
+        self.assertEqual(self.home_files(), {})
+
+    def test_the_refusal_offers_personal_scope_only_where_it_would_install(self):
+        code, out = self.install("--state-dir", str(self.state), gate=True, rules=["queen-charter"],
+                                 mcp=["git"])
+        self.assertEqual(code, 1, out)
+        self.assertIn("this pack's rules and MCP servers go into the project", out)
+        self.assertIn("or --scope personal.", out)
+        self.assertEqual(files(self.proj), {})
+
+    def test_a_personal_only_no_scope_install_still_works(self):
+        """A pack with nothing for the project writes only personal folders: no approval needed."""
+        code, out = self.install("--state-dir", str(self.state), gate=True, skills=["discover-outcomes"])
+        self.assertEqual(code, 0, out)
+        self.assertNotIn("Held", out)
+        self.assertTrue((self.home / ".claude/skills/discover-outcomes/SKILL.md").is_file())
+        self.assertEqual(list(files(self.proj)), [".ai-hive/packs/demo.json"])  # only the record, as before
 
     def test_no_approval_is_held(self):
         self.assertHeld("no person has approved demo", self.gated())

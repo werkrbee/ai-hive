@@ -17,8 +17,10 @@ reaches, every component and dependency with its digest, each destination and wh
 there would do. A scope a harness can't honor, or a write that would overwrite something
 this pack didn't install, refuses the whole install before anything is written; --replace
 accepts the overwrites. --scope personal or project chooses where everything goes. Without
-it, skills go to personal folders and everything else to --dir, as before. After an install
-it records what landed where, with digests; --verify compares the install with that record.
+it, skills go to personal folders and everything else to --dir, as before, and whatever it
+would write into --dir takes the same approval check as --scope project (#478); a pack that
+writes only personal folders needs none. After an install it records what landed where,
+with digests; --verify compares the install with that record.
 
 A shared scope (project, and organization once a harness records one) installs only a
 package a person approved for that use and audience: install.py asks package_approval.py the
@@ -31,8 +33,8 @@ Usage:
     --target codex --use "Outcome discovery in the web team's project" --audience proj_web
   python3 scripts/install.py werkrbee-core --scope personal --dry-run
   python3 scripts/install.py werkrbee-core --scope project --dir /path/to/project --verify
-  python3 scripts/install.py werkrbee-core --dir /path/to/project
-  python3 scripts/install.py werkrbee-core --hives-dir ~/src/ai-hive/hives
+  python3 scripts/install.py werkrbee-core --dir /path/to/project --hives-dir ~/src/ai-hive/hives \
+    --target codex --use "Outcome discovery in the web team's project" --audience proj_web
 """
 import argparse
 import json
@@ -83,7 +85,6 @@ def main(argv=None):
     approval.add_argument("--queue-dir", help="The review queue (default: queue/ beside --state-dir)")
     approval.add_argument("--audit", metavar="PATH", help="The audit log (default: audit.jsonl beside --state-dir)")
     args = ap.parse_args(argv)
-    shared = args.scope in SHARED and not args.verify
 
     manifest_path = REPO_ROOT / "packs" / args.pack / "pack.json"
     if not manifest_path.is_file():
@@ -101,6 +102,11 @@ def main(argv=None):
     pack = json.loads(manifest_path.read_text())
     root, home = Path(args.dir).expanduser().resolve(), Path.home()
     plan = install_plan.plan(manifest_path, args.scope, root, hives_dir, home)
+    # With no --scope, everything but skills goes into the project, so it needs the same
+    # approval as a project install: leaving out --scope mustn't get around the check (#478).
+    gate = "project" if args.scope is None and any(c["kind"] != "skills" for c in plan["components"]) \
+        else args.scope
+    shared = gate in SHARED and not args.verify
     if args.verify:
         rec = Path(plan["record"])
         if not rec.is_file():
@@ -115,8 +121,21 @@ def main(argv=None):
         print("Refused: nothing was installed.", file=sys.stderr)
         sys.exit(1)
     if shared and not (args.target and args.use and args.audience):
-        print(f"Refused: {args.scope} scope installs only an approved package, and nothing was installed. Pass "
-              "--target, --use and --audience as the approval names them (see package_approval.py status).",
+        hint = ""
+        if args.scope:
+            what = f"{args.scope} scope installs"
+        else:
+            names = {"rules": "rules", "mcp": "MCP servers", "agents": "agents", "knowledge": "knowledge",
+                     "workflows": "plans"}
+            kinds = [names[k] for k in install_plan.KINDS
+                     if k in names and any(c["kind"] == k for c in plan["components"])]
+            parts = kinds[0] if len(kinds) == 1 else ", ".join(kinds[:-1]) + " and " + kinds[-1]
+            what = f"with no --scope, this pack's {parts} go into the project, which takes"
+            # Offer personal scope only where it would install: it can't take everything a pack holds.
+            if not install_plan.plan(manifest_path, "personal", root, hives_dir, home)["unsupported"]:
+                hint = ", or --scope personal"
+        print(f"Refused: {what} only an approved package, and nothing was installed. Pass --target, --use and "
+              "--audience as the approval names them (see package_approval.py status)" + hint + ".",
               file=sys.stderr)
         sys.exit(1)
     if shared:
@@ -124,20 +143,20 @@ def main(argv=None):
         state = Path(args.state_dir or package_approval.engine_module().DEFAULT_STATE_DIR).expanduser()
         try:
             reasons = package_approval.install_holds(
-                args.pack, args.target, args.use, args.scope, args.audience,
+                args.pack, args.target, args.use, gate, args.audience,
                 Path(args.queue_dir).expanduser() if args.queue_dir else state.parent / "queue",
                 Path(args.audit).expanduser() if args.audit else state.parent / "audit.jsonl",
                 hives_dir, REPO_ROOT / "packs")
         except ValueError as err:
             reasons = [str(err)]
         if reasons:
-            print(f"Held: {args.pack} isn't approved for {args.use!r} for {args.scope} {args.audience} "
+            print(f"Held: {args.pack} isn't approved for {args.use!r} for {gate} {args.audience} "
                   f"on {args.target}:", file=sys.stderr)
             for r in reasons:
                 print(f"  - {r}", file=sys.stderr)
             print("Refused: nothing was installed. package_approval.py status says the same.", file=sys.stderr)
             sys.exit(1)
-        print(f"Approved: {args.pack} for {args.use!r} for {args.scope} {args.audience} on {args.target}.\n")
+        print(f"Approved: {args.pack} for {args.use!r} for {gate} {args.audience} on {args.target}.\n")
     if install_plan.conflicts(plan) and not args.replace:
         print("Refused because of the conflicts above: nothing was installed. Pass --replace to overwrite them.",
               file=sys.stderr)

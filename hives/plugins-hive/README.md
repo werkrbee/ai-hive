@@ -109,9 +109,13 @@ folders under your home directory, for you alone. **organization** is always ref
 no harness in `harnesses.json` records an organization-managed location, and naming a folder
 or copying files doesn't make an install organization-managed.
 
-Without `--scope`, the installer does what it always did: skills go to your personal folders
-and everything else to `--dir`. The plan says so, and that company skills installed this way
-reach every project you open.
+Without `--scope`, skills go to your personal folders and everything else to `--dir`, as
+before. The plan says so, and that company skills installed this way reach every project
+you open. Whatever it would put into the project (rules, MCP servers, agents, knowledge or
+plans) takes the same approval check as `--scope project`, so it needs `--target`, `--use`
+and `--audience`, and is held until a person approves; leaving out `--scope` doesn't get
+around the check (#478). A pack with only skills writes your personal folders and needs no
+approval.
 
 Before anything is written, the installer prints the plan (`install_plan.py`). It shows the
 scope and who it reaches, every component with the digest of what would be copied, including
@@ -288,9 +292,9 @@ entry is written until a person checks the log and puts an anchor in place. So d
 failure between writing the anchor and its entry. "When the audit log fails its check",
 below, says how to recover.
 
-That check is the install path only. It doesn't stop someone who copies the files by
-hand, an install with no `--scope` (which still puts rules, MCP servers and agents in the
-project, as before), or another tool that writes the same folders, and it doesn't touch
+That check is the install path only, and an install with no `--scope` takes it too for
+whatever it puts into the project. It doesn't stop someone who copies the files by hand,
+another hive's own installer run directly, or another tool that writes the same folders, and it doesn't touch
 anything already installed. Revoking or changing a package holds the next install, not the
 copies already in a project.
 

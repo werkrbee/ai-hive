@@ -16,7 +16,8 @@ Scopes:
                 doesn't make an install organization-managed.
 
 With no scope, install.py keeps its earlier behavior as an explicit compatibility
-default: skills go to personal folders, everything else to the project.
+default: skills go to personal folders, everything else to the project, which takes the
+same approval check as project scope (#478).
 
 Building a plan or a preview writes nothing; installing is a separate step. After an
 install, install.py records what it put where, with digests, in .ai-hive/packs/<pack>.json

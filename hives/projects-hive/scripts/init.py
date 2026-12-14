@@ -3,17 +3,22 @@
 
 A scaffold (scaffolds/<name>/) is a project template plus a manifest naming which
 plugins-hive pack to install. This creates a new project directory from the
-template, then calls plugins-hive to fan the pack out to the hives it names — so a
-ready-to-work initiative is one command away.
+template, then calls plugins-hive to install the pack into the project, at project scope.
+A project install writes only a package a person approved for that use and audience, so
+the pack is installed when --target, --use and --audience name an approval; without them
+the project is created and init.py prints the command that installs the pack once a
+person has approved it.
 
 Usage:
   python3 scripts/init.py --name "Payments Revamp"
-  python3 scripts/init.py werkrbee-initiative --name "Q3 Migration" --dir ~/Projects/q3
+  python3 scripts/init.py werkrbee-initiative --name "Q3 Migration" --dir ~/Projects/q3 \
+    --target codex --use "Q3 migration work" --audience proj_q3
   python3 scripts/init.py --name "Demo" --dry-run
 """
 import argparse
 import json
 import re
+import shlex
 import subprocess
 import sys
 from pathlib import Path
@@ -45,7 +50,15 @@ def main():
     ap.add_argument("--force", action="store_true",
                     help="Override the guardrail that blocks scaffolding inside a hive repo")
     ap.add_argument("--dry-run", action="store_true")
+    approval = ap.add_argument_group("approval", "the approval the pack's project install names (plugins-hive's "
+                                     "package_approval.py); without all three the pack isn't installed")
+    approval.add_argument("--target", help="The export target the approval names, e.g. codex")
+    approval.add_argument("--use", help="The use the approval covers, as it was requested")
+    approval.add_argument("--audience", help="The audience the approval names, as an opaque ID")
     args = ap.parse_args()
+    named = [args.target, args.use, args.audience]
+    if any(named) and not all(named):
+        ap.error("--target, --use and --audience name one approval: pass all three, or none to install later")
 
     sc_dir = REPO_ROOT / "scaffolds" / args.scaffold
     manifest = sc_dir / "scaffold.json"
@@ -99,23 +112,35 @@ def main():
     # 2) install the pack via plugins-hive
     hives_dir = resolve_hives_dir(args.hives_dir)
     plugins = hives_dir / "plugins-hive"
-    cmd = ["python3", str(plugins / "scripts/install.py"), sc["pack"], "--dir", str(target)]
+    cmd = ["python3", str(plugins / "scripts/install.py"), sc["pack"], "--scope", "project", "--dir", str(target)]
     if args.hives_dir:
         cmd += ["--hives-dir", str(hives_dir)]
+    if not all(named):
+        print(f"\n{sc['pack']} wasn't installed: a project install writes only a package a person approved for "
+              "that use and audience. Once a person has approved it (plugins-hive's README, \"Approving a package\"), "
+              "install it with:")
+        print("  " + shlex.join(cmd + ["--target", "TARGET", "--use", "USE", "--audience", "AUDIENCE"]))
+        print(f"\nInitiative '{args.name}' {'would be ' if args.dry_run else ''}created at {target}, without its pack")
+        return
+    cmd += ["--target", args.target, "--use", args.use, "--audience", args.audience]
     if args.dry_run:
         cmd += ["--dry-run"]
 
     if not (plugins / "scripts/install.py").is_file():
         msg = f"plugins-hive not found at {plugins}"
         if args.dry_run:
-            print(f"\n[dry-run] would run: {' '.join(cmd)}  ({msg})")
+            print(f"\n[dry-run] would run: {shlex.join(cmd)}  ({msg})")
         else:
             print(f"WARNING: {msg}; scaffold created but pack not installed.", file=sys.stderr)
             print("Clone ai-hive and run this from its hives/projects-hive, or pass --hives-dir.", file=sys.stderr)
             sys.exit(2)
     else:
-        print("\n$ " + " ".join(cmd))
-        subprocess.run(cmd, check=True)
+        print("\n$ " + shlex.join(cmd))
+        code = subprocess.run(cmd).returncode
+        if code:  # install.py has said why: held, refused or a conflict
+            made = "wouldn't be installed" if args.dry_run else f"wasn't installed; the project is at {target}"
+            print(f"\nInitiative '{args.name}': its pack {made}.", file=sys.stderr)
+            sys.exit(code)
 
     print(f"\nInitiative '{args.name}' ready at {target}")
 

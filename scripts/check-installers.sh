@@ -264,8 +264,18 @@ else
   flunk "mcp-hive install.py prints Goose's extension with an environment reference"
   printf '%s\n' "$out" | sed 's/^/      /'
 fi
-run "plugins-hive install.py --dry-run" \
-  python3 hives/plugins-hive/scripts/install.py --dir "$proj" --hives-dir hives --dry-run
+# With no --scope, what a pack puts into the project takes the same approval check as
+# --scope project (#478): without an approval named it's refused, with one it's held.
+out=$(python3 hives/plugins-hive/scripts/install.py --dir "$proj" --hives-dir hives --dry-run 2>&1); code=$?
+out2=$(python3 hives/plugins-hive/scripts/install.py --dir "$proj" --hives-dir hives --dry-run \
+  --target codex --use "CI smoke" --audience proj_ci --state-dir "$sandbox/approval/runs" 2>&1); code2=$?
+if [ "$code" -eq 1 ] && printf '%s\n' "$out" | grep -q '^Refused: with no --scope' \
+  && [ "$code2" -eq 1 ] && printf '%s\n' "$out2" | grep -q '^Held: werkrbee-core isn.t approved .* for project proj_ci'; then
+  pass "plugins-hive install.py holds a no-scope install into a project like project scope"
+else
+  flunk "plugins-hive install.py holds a no-scope install into a project like project scope"
+  printf '%s\n' "$out" "$out2" | sed 's/^/      /'
+fi
 # A project-scope install writes only an approved package: with an empty review queue the
 # approval check holds it, says why, and nothing is written.
 out=$(python3 hives/plugins-hive/scripts/install.py --scope project --dir "$proj" --hives-dir hives --dry-run \
@@ -277,8 +287,16 @@ else
   flunk "plugins-hive install.py --scope project holds an unapproved package"
   printf '%s\n' "$out" | sed 's/^/      /'
 fi
-run "projects-hive init.py --dry-run" \
-  python3 hives/projects-hive/scripts/init.py --name ci-smoke --dir "$sandbox/new" --hives-dir hives --dry-run
+# Without an approval, init.py creates the project without its pack and prints the
+# project-scope install to run once a person approves it.
+out=$(python3 hives/projects-hive/scripts/init.py --name ci-smoke --dir "$sandbox/new" --hives-dir hives --dry-run 2>&1); code=$?
+if [ "$code" -eq 0 ] && printf '%s\n' "$out" | grep -q "werkrbee-core wasn't installed" \
+  && printf '%s\n' "$out" | grep -q -- '--scope project'; then
+  pass "projects-hive init.py --dry-run leaves an unapproved pack uninstalled"
+else
+  flunk "projects-hive init.py --dry-run leaves an unapproved pack uninstalled"
+  printf '%s\n' "$out" | sed 's/^/      /'
+fi
 # knowledge-hive and workflows-hive: a real install into the sandbox project, then a second
 # that must overwrite nothing.
 run "knowledge-hive install.py --dry-run" \

@@ -204,8 +204,8 @@ together).
 → [`hives/plugins-hive`](hives/plugins-hive)
 
 **`projects-hive`** ✅ holds scaffolds that assemble the right hives for a given
-initiative — `init.py --name "…"` stands up a workspace and calls plugins-hive to
-wire in the House.
+initiative — `init.py --name "…"` stands up a workspace and, once a person approves its
+pack for that project, calls plugins-hive to wire in the House.
 → [`hives/projects-hive`](hives/projects-hive)
 
 ## Shared conventions
@@ -237,8 +237,9 @@ cd ai-hive
 
 With every hive under `hives/`, plugins-hive and projects-hive resolve their siblings
 automatically — from `hives/projects-hive` you can run
-`python3 scripts/init.py --name "New Initiative"` and the whole House assembles. Each
-hive's own installer under `scripts/` still installs that hive on its own.
+`python3 scripts/init.py --name "New Initiative"` to create one, and its pack installs into
+it once a person has approved it for that project (projects-hive's README). Each hive's own
+installer under `scripts/` still installs that hive on its own.
 
 The hives were previously separate repositories pulled in as git submodules. They were
 consolidated here at the commits ai-hive had pinned, and the old repositories

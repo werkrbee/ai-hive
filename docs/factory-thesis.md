@@ -51,7 +51,7 @@ ai-hive applies the same shape to **AI agents**:
 | Layer | Generic SaaS factory | ai-hive |
 |-------|----------------------|---------|
 | **Primitives** | login, payments, sharing, email | open standards (`SKILL.md`, `AGENTS.md`, MCP) + connectors (Airtable, senders) + individual reusable skills/rules/agents |
-| **The factory** | your internal dev-tool layer | the **House of Hives**: the two-axis pattern, `plugins-hive` (packs) and `projects-hive` (`init.py` scaffolds a fully-wired initiative in one command) |
+| **The factory** | your internal dev-tool layer | the **House of Hives**: the two-axis pattern, `plugins-hive` (packs) and `projects-hive` (`init.py` scaffolds an initiative and installs its approved pack) |
 | **Products** | the apps you sell | `lineup` today; each future product cheaper and stronger than the last |
 
 The factory is the point. Barry (execution) and Patricia (governance) are the foremen;
