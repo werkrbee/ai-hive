@@ -39,64 +39,93 @@ variables.
 ### What the native install already does
 
 An approved install doesn't use the package. `install.py --scope project` runs each hive's
-own installer for each harness the pack lists, and those write the harness's native files:
+own installer for every harness the pack lists, in one run, and those installers write
+each harness's native files. `werkrbee-core` lists claude-code, grok-build and
+github-copilot, not Codex.
 
-| Control | Grok Build, native | Codex, native |
-|---|---|---|
-| Ruleset | `.cursor/rules/queen-charter.mdc` | `AGENTS.md` |
-| Agent tool limits | `readonly: true` in `.cursor/agents/<name>.md`, which stops file edits and state-changing shell commands; all four agents are read-only (`Read, Grep, Glob`) | not carried: a Codex agent file has no tools field, and agents-hive's installer only warns that the session needs `--sandbox read-only` |
-| filesystem and git servers | `.cursor/mcp.json`, with `${WORKSPACE}` replaced by the project path at install time | printed as a snippet for `~/.codex/config.toml`, with the project path filled in, for a person to add; nothing is written |
+| Control | Claude Code | Grok Build | Codex |
+|---|---|---|---|
+| Ruleset | `CLAUDE.md` | `.cursor/rules/queen-charter.mdc` | `AGENTS.md` |
+| Agent tool limits (`Read, Grep, Glob` for all four) | carried: `tools` in `.claude/agents/<name>.md` | narrowed: `readonly: true` only | lost: no tools field |
+| filesystem and git servers | `.mcp.json`, `${WORKSPACE}` filled in | `.cursor/mcp.json`, `${WORKSPACE}` filled in | a snippet for `~/.codex/config.toml`, not written |
+
+The agent tool limits differ by harness:
+
+- **Grok Build:** its agent files have no tools list, and `readonly: true` only stops file
+  edits and state-changing shell commands. A review agent there could still reach the web,
+  call MCP tools (the pack installs `fetch`), and run shell commands that only read. That is
+  less than `Read, Grep, Glob`. agents-hive's installer gives no warning for it:
+  `UNENFORCED` lists Codex and Antigravity, not Grok Build. And an agent that can write
+  gets no `readonly` and no warning there either.
+- **GitHub Copilot:** its agent files take a `tools` key, but agents-hive passes Claude
+  Code's tool names to it unchanged. Whether Copilot honors those names isn't established
+  here.
 
 So the approval gates an install on a question the install doesn't depend on: whether an
-Agent Plugins package would carry the controls, not whether the files it actually writes
-do. For Grok Build every control carries natively. For Codex, the agents' tool limits
-don't. `werkrbee-core` doesn't list Codex among its harnesses today anyway: it lists
-claude-code, grok-build and github-copilot.
+Agent Plugins package would carry the controls, not whether the files the install actually
+writes do. Judged by those files, Claude Code carries all three controls. Grok Build and
+Codex each lose the agents' tool limits, and GitHub Copilot is unconfirmed.
 
 ### Options
 
-**(a) Judge an install by its native install, and keep the package export a separate
-answer.** An install approval names the harness that `install.py` writes for. It
-qualifies when every component of the plan carries there with its control enforced, as
-`install_plan.py` and each hive's installer report it; an agent's tool limits that a
-harness can't enforce (agents-hive's `UNENFORCED`) count as a lost control. The package
-export keeps its own approval for distributing a package, unchanged.
-- Enforced: everything the install writes, as each harness's own files.
-- What the approver sees: each component, where it lands for that harness, what enforces
-  it there (such as `readonly: true`), and anything that would be lost.
-- Changes:
-  - `package_approval.py` takes its qualification from a native report for installs;
-  - `install.py` asks with the harness it writes for;
-  - agents-hive's installer reports unenforced tool limits in a form the plan can read;
-  - `export_pack.py` and the target profiles stay as they are.
-- #463: settled for installs, since mcp-hive substitutes `${WORKSPACE}` natively. It stays
+**(a) Judge an install by its native install, one harness at a time, and keep the package
+export a separate answer.** An install approval names one harness, and `install.py` gets a
+`--harness` option so that a shared-scope install writes for that harness only. The
+install qualifies when every component of its plan carries there with its control
+enforced as written. A control that is narrowed counts as lost, as one that is dropped
+does: an agent's tools list counts only where the harness enforces that list itself, not
+merely where `UNENFORCED` stays silent. The package export keeps its own approval, for
+distributing a package, unchanged.
+
+- **Enforced:** everything the install writes, in that harness's own files, as written.
+- **What the approver sees:** each component, where it lands, what enforces it there, and
+  anything narrowed or lost.
+- **Changes:**
+  - `package_approval.py` takes an install's qualification from a native report for the
+    harness;
+  - `install.py` gains `--harness` and asks with it;
+  - agents-hive's installer reports, for each agent and harness, whether its tools list is
+    carried, narrowed or lost, in a form the plan can read;
+  - `export_pack.py` stays as it is. The target profiles get their re-check date, and Grok
+    Build's gets the `${PLUGIN_ROOT}` and `${PLUGIN_DATA}` note.
+- **#463:** settled for installs, since mcp-hive fills in `${WORKSPACE}` natively. It stays
   open for the package export.
-- Result: `werkrbee-core` can be approved for a Grok Build project install. It stays
-  unqualified for Codex until a Codex agent file can carry tool limits, or a pack leaves
-  those agents out.
+- **Result:** `werkrbee-core` can be approved for a Claude Code project install. Grok Build
+  and Codex stay unqualified for its review agents until their agent files can carry a
+  tools list, or a pack leaves those agents out. GitHub Copilot qualifies once it's
+  confirmed to honor the tools list as written.
+- **#455:** a scaffold can then install the approved pack into the new project at project
+  scope for Claude Code.
 
 **(b) Export Grok Build's own plugin format as a second package.** `export_pack.py` would
 also build a `.cursor-plugin/plugin.json` package carrying rules and agents.
-- Enforced: whatever that format carries. Whether a plugin's agent keeps `readonly` isn't
-  shown on the page checked; its plugins reference page would have to confirm it.
-- Changes: a second package builder, a second kind of target profile with its own
+
+- **Enforced:** whatever that format carries. The page checked shows no file layout for
+  agents and no tools list.
+- **Changes:** a second package builder, a second kind of target profile with its own
   evidence, and approvals over two package formats.
-- #463: not settled. No workspace variable is documented for plugins.
-- Result: Grok Build only, and only for a product that installs plugins. Codex is
-  unchanged.
+- **#463:** not settled. No workspace variable is documented for plugins.
+- **Result:** Grok Build only, and only for a product that installs plugins. The agents'
+  limit would still be narrowed. Codex is unchanged.
 
 **(c) Stay unqualified until a target documents rules and agents in Agent Plugins.**
-- Enforced: as today.
-- Changes: none.
-- #463: unchanged.
-- Result: `werkrbee-core` keeps going in through each hive's own installer, outside any
+
+- **Enforced:** as today.
+- **Changes:** none.
+- **#463:** unchanged.
+- **Result:** `werkrbee-core` keeps going in through each hive's own installer, outside any
   approval, for as long as the standard doesn't cover rules or agents.
 
 ### Decision
 
-Option (a), chosen by the owner on 2026-12-14. The approval exists to control what goes
-into a product, and a project install writes native files, not a package. Judging those files keeps every control
-enforced where it lands. It also makes `werkrbee-core` approvable for Grok Build without
-waiting on the standard. Codex stays honestly unqualified for the review agents, and it
-isn't one of the pack's harnesses today. Option (b) can follow later if a product needs a
-distributable Grok Build plugin.
+The owner chose option (a) on 2026-12-14, with two further decisions after review:
+
+- **Strict about narrowed controls.** Grok Build's `readonly` is narrower than the agents'
+  `Read, Grep, Glob`, so it counts as a lost limit, not an enforced one.
+- **One harness per approval.** An install approval covers one harness, through a new
+  `--harness` option.
+
+The approval exists to control what goes into a product, and a project install writes
+native files, not a package. Judging those files, harness by harness, keeps every control
+enforced where it lands, and the approval states plainly where it wouldn't be. Option (b)
+can follow later if a product needs a distributable Grok Build plugin.
