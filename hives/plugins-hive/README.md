@@ -366,15 +366,19 @@ check says:
   chain is otherwise whole, and the queue agrees: after a failed request there's no queue
   item for it, after a failed answer the item is still open, and after a failed revocation
   its record is in `results.jsonl` with no audit entry. An item that shows an answer the
-  log doesn't hold, or an item for a package whose `package.requested` entry isn't in the
-  log at all, means the end of the log was cut, which is the last case. Look for the
-  second by comparing the queue's package items with the log yourself, since `status`
-  doesn't flag it once another entry follows.
+  log doesn't hold, or a package, team or quality item whose `package.requested`,
+  `team.requested` or `quality.requested` entry isn't in the log at all, means the end of
+  the log was cut, which is the last case. Look for the second by comparing the queue's
+  package, team and quality items with the log yourself, since `status` doesn't flag it
+  once another entry follows.
 - **There's no approval anchor** though the log holds package, team or quality entries,
   after upgrading from before the anchor existed, or **the anchor is behind a later team or
   quality entry** (`a writer that doesn't keep it wrote that entry`), after upgrading from
-  before it covered them. Once you're sure nobody has cut the log, point the anchor at its
-  last approval entry.
+  before it covered them. The second gives the same message as an anchor moved back, so
+  first look at every package, team or quality entry after the anchor's seq: repoint only
+  if each is a `team.` or `quality.` entry written before the upgrade. A `package.` entry
+  there means the anchor really was moved back, which is the last case. Once you're sure
+  nobody has cut the log, point the anchor at its last approval entry.
 - **Anything else**: an entry edited, removed, inserted or reordered, an anchor moved back,
   or a log cut short by more than a failed write explains. That is damage or tampering that
   can't be put right in place, so archive the log.
@@ -398,8 +402,8 @@ release again to clear that: it writes a second record.
 To archive the log, move it and its anchor together into a dated folder, keeping their
 names, since the check finds the anchor from the log's name. Keep them as the record of
 what happened; the engine starts a new log at its next entry. The anchor goes too, since a
-new log would never reach it. A new log is a new chain, so every package approval has to be
-asked for again through the same queue, and every answer given again: an answer in the
+new log would never reach it. A new log is a new chain, so every package, team and quality
+approval has to be asked for again through the same queue, and every answer given again: an answer in the
 archived log no longer backs a queue item. Release records stay in `results.jsonl`, and a
 revoked release stays revoked, since its record says so. From then on that rests on the
 record and its git history alone, since the archived `package.revoked` entries are out of
