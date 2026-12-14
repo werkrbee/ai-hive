@@ -1,5 +1,16 @@
 # Changelog
 
+## [0.34.0](https://github.com/werkrbee/ai-hive/compare/v0.33.0...v0.34.0) (2026-12-14)
+
+
+### ⚠ BREAKING CHANGES
+
+* **plugins-hive,projects-hive:** a no-scope install that writes into a project now needs an approval named with --target, --use and --audience.
+
+### Bug fixes
+
+* **plugins-hive,projects-hive:** hold a no-scope install into a project like project scope ([#525](https://github.com/werkrbee/ai-hive/issues/525)) ([1736b0c](https://github.com/werkrbee/ai-hive/commit/1736b0c76741b608923c0a01321a078759d66211)), closes [#478](https://github.com/werkrbee/ai-hive/issues/478) [#455](https://github.com/werkrbee/ai-hive/issues/455)
+
 ## [0.33.0](https://github.com/werkrbee/ai-hive/compare/v0.32.0...v0.33.0) (2026-12-14)
 
 
