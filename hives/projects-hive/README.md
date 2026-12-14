@@ -86,9 +86,10 @@ you really mean to.
 Once the pack is installed, the result is a project with `AGENTS.md`/`CLAUDE.md` (the
 charter), MCP configs, the review agents, a `knowledge/` directory to keep its state, and
 Barry + Patricia available, ready to open in any harness. Today no approval can release
-`werkrbee-core`, the scaffold's pack: it doesn't qualify for either export target yet
-(#462, #463). So `init.py` creates the project from the template, and the pack's parts are
-installed with each hive's own installer for now.
+`werkrbee-core`, the scaffold's pack: it doesn't qualify for either export target yet,
+since its ruleset, its agents' tool limits and two of its MCP servers (#463) don't carry.
+So `init.py` creates the project from the template, and the pack's parts are installed
+with each hive's own installer for now.
 
 ## Getting the hives
 

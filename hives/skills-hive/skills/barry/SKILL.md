@@ -9,7 +9,7 @@ description: >-
 license: MIT
 metadata:
   author: werkrbee
-  harness-agnostic: true
+  harness-agnostic: "true"
 ---
 
 # Barry — Chief of Staff

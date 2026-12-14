@@ -185,10 +185,26 @@ class Refused(Base):
         server = [c for c in r["components"] if c["kind"] == "mcp"][0]
         self.assertIn("Server Card fetched at install time", server["reason"])
 
-    def test_dependencies_come_along_and_barrys_metadata_fails_agent_skills(self):
+    def test_dependencies_come_along_and_barrys_quoted_metadata_passes_agent_skills(self):
         r = self.export("codex", skills=["barry"])
         names = {c["name"]: c["needed_by"] for c in r["components"]}
         self.assertEqual(names, {"barry": None, "discover-outcomes": "barry"})
+        self.assertEqual([s for s in r["static"] if s.startswith("skill ")], [])
+        self.assertEqual(r["simulated"]["skills"], ["barry", "discover-outcomes"])
+        self.assertEqual(r["simulated"]["skipped"], [])
+
+    def test_metadata_yaml_reads_as_a_boolean_fails_agent_skills(self):
+        """#462: an unquoted true is a boolean, and Agent Skills wants string metadata values."""
+        hives = self.tmp / "hives"
+        hives.mkdir()
+        for h in HIVES.iterdir():
+            if h.is_dir() and h.name != "skills-hive":
+                (hives / h.name).symlink_to(h, target_is_directory=True)
+        shutil.copytree(HIVES / "skills-hive", hives / "skills-hive", ignore=shutil.ignore_patterns("__pycache__"))
+        shutil.copy(HIVES.parent / "harnesses.json", self.tmp / "harnesses.json")
+        skill = hives / "skills-hive/skills/barry/SKILL.md"
+        skill.write_text(skill.read_text().replace('harness-agnostic: "true"', "harness-agnostic: true", 1))
+        r = self.export("codex", hives=hives, skills=["barry"])
         self.assertIn("skill barry: metadata.harness-agnostic is true, which YAML reads as a boolean; "
                       "Agent Skills wants string values", r["static"])
         self.assertEqual(r["simulated"]["skills"], ["discover-outcomes"])

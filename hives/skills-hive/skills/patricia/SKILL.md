@@ -11,7 +11,7 @@ description: >-
 license: MIT
 metadata:
   author: werkrbee
-  harness-agnostic: true
+  harness-agnostic: "true"
 ---
 
 # Patricia — the Queen Bee
