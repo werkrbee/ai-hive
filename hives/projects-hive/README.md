@@ -42,6 +42,8 @@ projects-hive/
 │       └── template/             # files copied into the new project ({{PROJECT_NAME}}, …)
 ├── scripts/
 │   └── init.py                   # scaffold a project + invoke plugins-hive
+├── tests/
+│   └── test_init.py              # a scaffold installs into the project, never the home folder
 ├── LICENSE
 └── README.md
 ```
@@ -78,11 +80,21 @@ you really mean to.
    `{{PROJECT_NAME}}`, `{{PROJECT_SLUG}}`, and `{{DESCRIPTION}}`.
 2. Calls `plugins-hive` to install the pack at project scope: **skills, rules, tools and
    agents** go into the new project, for the harness the approval names, and nothing into
-   your home folder. A project install writes only a package a person approved for that
-   use, audience and harness, so pass the approval with `--harness`, `--use` and
-   `--audience`. Without them the project is created without its pack, and `init.py`
-   prints the install command to run once a person has approved it (plugins-hive's README,
-   "Approving a package: the owner's guide").
+   your home folder. The pack's skills land in that harness's project folder, such as
+   `.claude/skills/` for Claude Code, never in personal folders like `~/.claude/skills/`.
+   A project install writes only a package a person approved for that use, audience and
+   harness, so pass the approval with `--harness`, `--use` and `--audience`. Without them
+   the project is created without its pack, and `init.py` prints the install command to
+   run once a person has approved it (plugins-hive's README, "Approving a package: the
+   owner's guide").
+
+With `--dry-run`, `init.py` writes nothing in the new project's place or your home folder:
+it plans against a temporary copy of the template, which it then removes. It shows the
+files it would create and the pack's plan for the new project: what each component is,
+where it would be written, and what each of the pack's harnesses would enforce as its files
+carry it. A project install can be approved only for a harness that carries every
+component. With an approval named, the dry run is plugins-hive's own dry run for that
+harness, including the approval check.
 
 Once the pack is installed, the result is a project with `AGENTS.md`/`CLAUDE.md` (the
 charter), MCP configs, the review agents, a `knowledge/` directory to keep its state, and
