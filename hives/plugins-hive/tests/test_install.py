@@ -46,7 +46,7 @@ class PackInstall(unittest.TestCase):
         go into the project, so the install names an approval; the check itself is passed over
         here, and test_install_scope's Gate tests it."""
         (self.tmp / "packs" / "demo").mkdir(parents=True, exist_ok=True)
-        base = {"name": "demo", "description": "A test pack.", "version": "1.0.0", "harnesses": []}
+        base = {"name": "demo", "description": "A test pack.", "version": "1.0.0", "harnesses": ["claude-code"]}
         (self.tmp / "packs" / "demo" / "pack.json").write_text(json.dumps(dict(base, **pack)))
         said = []
 
@@ -61,7 +61,7 @@ class PackInstall(unittest.TestCase):
                 mock.patch.object(pa, "install_holds", return_value=[]), \
                 contextlib.redirect_stdout(io.StringIO()) as out, contextlib.redirect_stderr(io.StringIO()) as err:
             try:
-                pi.main(["demo", "--dir", str(self.product), "--hives-dir", str(HIVES), "--target", "codex",
+                pi.main(["demo", "--dir", str(self.product), "--hives-dir", str(HIVES), "--harness", "claude-code",
                          "--use", "Starting the product", "--audience", "proj_t", *extra])
                 code = 0
             except SystemExit as e:

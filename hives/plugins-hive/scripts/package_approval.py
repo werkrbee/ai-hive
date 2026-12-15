@@ -1,9 +1,15 @@
 #!/usr/bin/env python3
 """Approve a specific package for specific people, and say what holds its use back.
 
-An approval covers one configuration: the digest of the exact contents an export for one
-target would carry (each component's digest and category from export_pack.py), the
-target's profile, the pinned schemas and the access the package needs. It names one use,
+An approval names one of two things. An install approval (--harness) covers what install.py
+writes for one harness: the digest of each component, the harness's entry in harnesses.json,
+the access the package needs, and the native report, which says for each component whether
+the files the install writes carry it with its control enforced as written (install_plan.py's
+native()). It qualifies only when every component is carried there: a control that is narrowed,
+lost or unconfirmed holds it (DESIGN.md, #528). A package approval (--target) covers the exact
+contents an export for one target would carry (each component's digest and category from
+export_pack.py), the target's profile, the pinned schemas and the access the package needs,
+and is for distributing that package; install.py doesn't ask it. Either names one use,
 one scope (personal, project or organization, as install_plan.py means them) and one
 audience, an opaque ID such as a project or group. A changed skill, reference, linked file,
 dependency, server setting, target profile, scope or audience is a different configuration
@@ -35,9 +41,9 @@ Approval grants nothing: no account, data, tool permission or authority to act. 
 approval policy still decides every consequential action, at run time, in its own hive.
 
 Usage:
-  python3 scripts/package_approval.py request PACK --target T --use TEXT --scope S --audience ID --owner ID --review TEXT
-  python3 scripts/package_approval.py status PACK --target T --use TEXT --scope S --audience ID [--dir PROJECT]
-  python3 scripts/package_approval.py record PACK --target T --use TEXT --scope S --audience ID --owner ID
+  python3 scripts/package_approval.py request PACK (--harness H | --target T) --use TEXT --scope S --audience ID --owner ID --review TEXT
+  python3 scripts/package_approval.py status PACK (--harness H | --target T) --use TEXT --scope S --audience ID [--dir PROJECT]
+  python3 scripts/package_approval.py record PACK (--harness H | --target T) --use TEXT --scope S --audience ID --owner ID
   python3 scripts/package_approval.py revoke PACK --release ID --reason TEXT [--by ID]
   python3 scripts/package_approval.py [--audit PATH] check     every pack's release records, in CI;
                                                                with --audit, against the audit log and
@@ -123,15 +129,89 @@ def content(path, target, hives=HIVES, targets=export_pack.TARGETS):
     return cfg, {"report": report, "components": comps, "closure": closure, "access": access}
 
 
-def scope_support(path, scope, hives=HIVES):
-    """(unsupported, enforcement) for installing the pack at scope, from install_plan.py's
-    plan against an empty project and home: what no harness can honor, and what enforces
-    the audience there."""
+def native_content(path, harness, scope, hives=HIVES):
+    """The configuration an install approval for one harness covers, from the actual contents
+    and the native install's report: (config, details), as content() gives them. Each
+    component's category is its state on the harness (install_plan.native); the install is
+    qualified when every one is carried. Organization scope is planned as project scope here:
+    scope_support says it can't be honored."""
     with tempfile.TemporaryDirectory() as tmp:
         root, home = Path(tmp) / "project", Path(tmp) / "home"
         root.mkdir()
         home.mkdir()
-        p = install_plan.plan(path, scope, root, hives, home)
+        p = install_plan.plan(path, "project" if scope == "organization" else scope, root, hives, home,
+                              harnesses=[harness])
+        rows = install_plan.native(p, hives)
+    reg = json.loads((Path(hives).parent / "harnesses.json").read_text())
+    entry = next((h for h in reg["harnesses"] if h["id"] == harness), None)
+    problems = [u for u in p["unsupported"] if u.startswith("harness ")]
+    if entry is None:
+        problems.insert(0, f"harness {harness} isn't in harnesses.json")
+    if problems or not p["components"]:
+        return None, {"report": {"problems": problems or [f"harness {harness}: the pack installs nothing there"]}}
+    worst = {}
+    for r in rows:  # a component's state is its worst on the harness
+        key = (r["kind"], r["name"])
+        if key not in worst or r["state"] != "carried":
+            worst[key] = r["state"]
+    comps = [{"kind": c["kind"], "name": c["name"], "digest": c["digest"],
+              "category": worst.get((c["kind"], c["name"]), "not installed")} for c in p["components"]]
+    access = []
+    for c in p["components"]:
+        if c["kind"] == "mcp":
+            spec = json.loads(install_plan.sources("mcp", c["name"], Path(hives)).read_text())
+            cfg = spec.get("config", {})
+            access.append({"server": c["name"], "transport": spec.get("transport"), "command": cfg.get("command"),
+                           "env": sorted(cfg.get("env", {}))})
+    closure = [f"{c['kind']}:{c['name']}" + (f" (brought by {c['needed_by']})" if c["needed_by"] else "")
+               for c in p["components"]]
+    cfg = digest({"install": harness, "pack": hashlib.sha256(Path(path).read_bytes()).hexdigest(),
+                  "registry": digest(entry), "components": comps, "native": rows, "access": access})
+    report = {"qualified": all(r["state"] == "carried" for r in rows), "native": rows, "problems": [],
+              "static": [], "components": comps}
+    return cfg, {"report": report, "components": comps, "closure": closure, "access": access}
+
+
+def configuration(path, target, harness, scope, hives=HIVES, targets=export_pack.TARGETS):
+    """content() for a package approval, native_content() for an install approval."""
+    if harness:
+        return native_content(path, harness, scope, hives)
+    return content(path, target, hives, targets)
+
+
+def unqualified(report, where):
+    """Why the configuration isn't qualified for where, or None."""
+    if report["qualified"]:
+        return None
+    if "native" in report and isinstance(report["native"], list):
+        groups = {}  # the same state and reason, said once for every component it holds
+        for r in report["native"]:
+            if r["state"] != "carried":
+                why = r["why"].rsplit(" (in ", 1)[0]
+                groups.setdefault((r["kind"], r["state"], why), []).append(r["name"])
+        short = []
+        for (kind, state, why), names in groups.items():
+            listed = names[0] if len(names) == 1 else ", ".join(names[:-1]) + " and " + names[-1]
+            noun = install_plan.SINGULAR[kind] + ("" if len(names) == 1 else "s")
+            short.append(f"{noun} {listed} {'is' if len(names) == 1 else 'are'} {state}: {why}")
+        return f"it isn't qualified for {where}: every control must be enforced there as written, and " + \
+            "; ".join(short)
+    lost = [f"{c['kind']} {c['name']}" for c in report["components"] if c["category"] == "required/unsupported"]
+    why = (f"required components don't carry ({', '.join(lost)})" if lost else "") + \
+          ("; " if lost and report["static"] else "") + \
+          (f"static validation fails ({report['static'][0]})" if report["static"] else "")
+    return f"it isn't qualified for {where}: {why}"
+
+
+def scope_support(path, scope, hives=HIVES, harness=None):
+    """(unsupported, enforcement) for installing the pack at scope, from install_plan.py's
+    plan against an empty project and home: what no harness can honor (or, given one,
+    what harness can't), and what enforces the audience there."""
+    with tempfile.TemporaryDirectory() as tmp:
+        root, home = Path(tmp) / "project", Path(tmp) / "home"
+        root.mkdir()
+        home.mkdir()
+        p = install_plan.plan(path, scope, root, hives, home, harnesses=[harness] if harness else None)
         return p["unsupported"], install_plan.audience(p)[1]
 
 
@@ -237,11 +317,12 @@ def answer_logged(entries, why, item):
 
 
 def held(name, target, use, scope, audience, items, hives=HIVES, targets=export_pack.TARGETS, packs=PACKS,
-         need_record=True, *, audit, chain=None):
+         need_record=True, *, audit, chain=None, harness=None):
     """What holds the package's use back, rechecked from the actual contents, or [] when it
     is approved. Missing, stale or revoked evidence holds it; nothing here opens it. audit is
     the audit log that must back the person's answer; chain is what chained(audit) returned,
-    when the caller has read it already and must act on the same reading."""
+    when the caller has read it already and must act on the same reading. With harness, it is
+    an install approval for that harness and target is None."""
     path = pack_path(name, packs)
     if not path.is_file():
         return [f"no pack {name} under packs/"]
@@ -251,17 +332,15 @@ def held(name, target, use, scope, audience, items, hives=HIVES, targets=export_
     if scope not in SCOPES:
         return [f"scope must be one of {', '.join(SCOPES)}"]
     out = []
-    cfg, d = content(path, target, hives, targets)
+    where = harness or target
+    cfg, d = configuration(path, target, harness, scope, hives, targets)
     report = d["report"]
     if cfg is None:
-        return [f"target {target}: {p}" for p in report["problems"]]
-    if not report["qualified"]:
-        lost = [f"{c['kind']} {c['name']}" for c in report["components"] if c["category"] == "required/unsupported"]
-        why = (f"required components don't carry ({', '.join(lost)})" if lost else "") + \
-              ("; " if lost and report["static"] else "") + \
-              (f"static validation fails ({report['static'][0]})" if report["static"] else "")
-        out.append(f"it isn't qualified for {target}: {why}")
-    unsupported, _ = scope_support(path, scope, hives)
+        return list(report["problems"]) if harness else [f"target {target}: {p}" for p in report["problems"]]
+    why = unqualified(report, where)
+    if why:
+        out.append(why)
+    unsupported, _ = scope_support(path, scope, hives, harness)
     out += [f"{scope} scope can't be honored: {u}" for u in unsupported]
     entries, why, problems = chain if chain is not None else chained(audit)
     if problems:  # a revocation removed, edited or cut off would otherwise read as none
@@ -302,11 +381,11 @@ def held(name, target, use, scope, audience, items, hives=HIVES, targets=export_
 
 
 def states(name, target, use, scope, audience, items, root=None, hives=HIVES, targets=export_pack.TARGETS,
-           packs=PACKS, *, audit):
+           packs=PACKS, *, audit, harness=None):
     """The seven states, kept apart: what this repository can say about each, and which owner
     decides the rest."""
     path = pack_path(name, packs)
-    reasons = held(name, target, use, scope, audience, items, hives, targets, packs, audit=audit)
+    reasons = held(name, target, use, scope, audience, items, hives, targets, packs, audit=audit, harness=harness)
     rec = None
     if root is not None:
         rec = install_plan.record_path(scope if scope != "organization" else "project", Path(root), Path.home()) \
@@ -345,7 +424,7 @@ def revoked(name, cfg, use, scope, audience, packs=PACKS):
 
 
 def request(e, name, target, use, scope, audience, owner, review, hives=HIVES, targets=export_pack.TARGETS,
-            packs=PACKS, warn=None):
+            packs=PACKS, warn=None, *, harness=None):
     """Put the package's use in the review queue for a person to approve. Returns the item.
     If the configuration was revoked, approving it again can't release it: warn is called
     with a warning before anything is queued (by default it prints to stderr), and the item
@@ -353,7 +432,7 @@ def request(e, name, target, use, scope, audience, owner, review, hives=HIVES, t
     check_audience(audience)
     path = pack_path(name, packs)
     pack = json.loads(path.read_text())
-    cfg, d = content(path, target, hives, targets)
+    cfg, d = configuration(path, target, harness, scope, hives, targets)
     if cfg is None:
         raise ValueError("; ".join(d["report"]["problems"]))
     rev = revoked(name, cfg, use, scope, audience, packs)
@@ -361,9 +440,10 @@ def request(e, name, target, use, scope, audience, owner, review, hives=HIVES, t
         (warn or (lambda m: print(m, file=sys.stderr)))(
             f"warning: this configuration's release was revoked on {rev['at']} by {rev['by']} "
             f"({rev['reason']}); {FOR_GOOD}")
-    unsupported, enforcement = scope_support(path, scope, hives)
+    unsupported, enforcement = scope_support(path, scope, hives, harness)
     present = {
-        "owner": owner, "target": target, "qualified": d["report"]["qualified"],
+        "owner": owner, **({"harness": harness} if harness else {"target": target}),
+        "qualified": d["report"]["qualified"],
         "static": d["report"]["static"], "components": d["components"], "closure": d["closure"],
         "access": d["access"], "unsupported": unsupported, "enforcement": enforcement,
         "native": d["report"]["native"], "review": review,
@@ -406,34 +486,38 @@ def source_commit(hives):
 
 
 def record(name, target, use, scope, audience, owner, items, at=None, hives=HIVES, targets=export_pack.TARGETS,
-           packs=PACKS, *, audit):
+           packs=PACKS, *, audit, harness=None):
     """Write the release record once a person approved and nothing else holds the use back.
     Returns the entry."""
     check_audience(audience)
     chain = chained(audit)  # read once, so the item recorded is the one held() checked
     reasons = held(name, target, use, scope, audience, items, hives, targets, packs, need_record=False, audit=audit,
-                   chain=chain)
+                   chain=chain, harness=harness)
     if reasons:
         raise ValueError("held: " + "; ".join(reasons))
     path = pack_path(name, packs)
     pack = json.loads(path.read_text())
-    cfg, d = content(path, target, hives, targets)
+    cfg, d = configuration(path, target, harness, scope, hives, targets)
+    where = harness or target
     item = in_request_order(asked(items, name, cfg, use, scope, audience), chain[0], cfg)[-1]
-    _, enforcement = scope_support(path, scope, hives)
+    _, enforcement = scope_support(path, scope, hives, harness)
     at = at or datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
     commit = source_commit(hives)
     rpath = results_file(name, packs)
     entry = {"id": next_id(rpath, at[:10], name), "at": at, "kind": "release",
-             "subject": f"{name} {pack['version']} for {target}",
+             "subject": f"{name} {pack['version']} for {where}",
              "outcome": "passed",
              "summary": f"{name} {pack['version']} approved for {use!r} for {scope} {audience} on {target}, "
-                        f"on these exact contents; it grants no access",
+                        f"on these exact contents{', installed natively' if harness else ''}; it grants no access",
              "evidence": [{"kind": "note", "text": f"review queue item {item['id']}, approved by "
                                                    f"{item['answer']['by']} via {item['answer']['via']}"},
                           {"kind": "note", "text": f"review: {item['present'].get('review', 'not given')}"},
-                          {"kind": "command", "command": f"python3 hives/plugins-hive/scripts/export_pack.py "
-                                                         f"{name} --target {target}"}],
-             "package": {"package": name, "version": pack["version"], "config": cfg, "target": target,
+                          {"kind": "command", "command":
+                              f"python3 hives/plugins-hive/scripts/install.py {name} --scope {scope} --harness {harness} "
+                              "--dry-run" if harness else
+                              f"python3 hives/plugins-hive/scripts/export_pack.py {name} --target {target}"}],
+             "package": {"package": name, "version": pack["version"], "config": cfg,
+                         **({"harness": harness} if harness else {"target": target}),
                          "scope": scope, "audience": audience, "use": use, "owner": owner,
                          "publisher": {"source": "werkrbee/ai-hive", "commit": commit},
                          "components": d["components"], "closure": d["closure"], "access": d["access"],
@@ -458,10 +542,12 @@ def queue_items(queue):
     return sorted(found, key=lambda i: i.get("createdAt") or "")
 
 
-def install_holds(name, target, use, scope, audience, queue, audit, hives=HIVES, packs=PACKS):
-    """What holds a shared-scope install back: the same answer status gives, from the queue
-    and audit log at those paths. install.py refuses to write while this isn't empty."""
-    return held(name, target, use, scope, audience, queue_items(queue), hives, packs=packs, audit=audit)
+def install_holds(name, harness, use, scope, audience, queue, audit, hives=HIVES, packs=PACKS):
+    """What holds a shared-scope install for one harness back: the same answer status
+    --harness gives, from the queue and audit log at those paths. install.py refuses to write
+    while this isn't empty."""
+    return held(name, None, use, scope, audience, queue_items(queue), hives, packs=packs, audit=audit,
+                harness=harness)
 
 
 LIMITATIONS = ("copies already installed keep working until their owner removes them, work already "
@@ -567,7 +653,10 @@ def main(argv=None):
     for name in ("request", "status", "record"):
         p = sub.add_parser(name)
         p.add_argument("pack")
-        p.add_argument("--target", required=True, help="An export target under targets/, e.g. codex")
+        where = p.add_mutually_exclusive_group(required=True)
+        where.add_argument("--harness", help="An install approval: the one harness install.py writes for, "
+                                             "e.g. claude-code")
+        where.add_argument("--target", help="A package approval: an export target under targets/, e.g. codex")
         p.add_argument("--use", required=True, help="The use the approval covers, in a sentence")
         p.add_argument("--scope", required=True, choices=SCOPES)
         p.add_argument("--audience", required=True, help="Who it is for, as an opaque ID such as a project or group")
@@ -600,12 +689,13 @@ def main(argv=None):
                    queue=args.queue_dir, log=lambda *_: None)
     try:
         if args.command == "request":
-            item = request(e, args.pack, args.target, args.use, args.scope, args.audience, args.owner, args.review)
+            item = request(e, args.pack, args.target, args.use, args.scope, args.audience, args.owner, args.review,
+                           harness=args.harness)
             print(f"asked: {item['id']}; a person answers it with review_queue.py approve or deny")
             return 0
         if args.command == "record":
             entry = record(args.pack, args.target, args.use, args.scope, args.audience, args.owner, e.items(None),
-                           audit=e.audit_path)
+                           audit=e.audit_path, harness=args.harness)
             print(f"recorded {entry['id']} in packs/{args.pack}/results.jsonl")
             return 0
         if args.command == "revoke":
@@ -614,7 +704,7 @@ def main(argv=None):
             print(f"revoked {args.release} with {entry['id']}: new use is held. {LIMITATIONS.capitalize()}.")
             return 0
         rows = states(args.pack, args.target, args.use, args.scope, args.audience, e.items(None), args.dir,
-                      audit=e.audit_path)
+                      audit=e.audit_path, harness=args.harness)
         for state, text in rows:
             print(f"{state:<13} {text}")
         return 0 if rows[1][1].startswith("yes") else 1

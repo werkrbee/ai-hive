@@ -1,6 +1,6 @@
 {
   "harness": "grok-build",
-  "checked": "2026-12-07",
+  "checked": "2026-12-14",
   "level": "documented",
   "sources": ["https://docs.grok.com/build/agents-window/plugins"],
   "format": {
@@ -9,7 +9,7 @@
   },
   "components": {
     "skills": {"support": "portable", "evidence": "skills work in both Agent Plugins and Grok Build's own plugin format"},
-    "mcp": {"support": "portable", "transports": [], "evidence": "MCP servers work in both formats; which transports load isn't stated"}
+    "mcp": {"support": "portable", "transports": [], "unexpanded": ["PLUGIN_ROOT", "PLUGIN_DATA"], "evidence": "MCP servers work in both formats; which transports load isn't stated. Grok Build doesn't expand the standard's ${PLUGIN_ROOT} and ${PLUGIN_DATA} in mcp.json, and says to use ${CURSOR_PLUGIN_ROOT} instead"}
   },
   "extensions": {},
   "not_carried": {

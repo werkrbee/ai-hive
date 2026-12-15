@@ -52,13 +52,17 @@ under "Approving a package: the owner's guide", and the install names it:
 
 ```bash
 python3 ai-hive/hives/plugins-hive/scripts/install.py werkrbee-core --scope project --dir . \
-  --target codex --use "Reviews in the product's repo" --audience proj_product --dry-run
+  --harness claude-code --use "Reviews in the product's repo" --audience proj_product --dry-run
 ```
 
-Without an approval the installer refuses and writes nothing, and today no approval can
-release `werkrbee-core`, so that install is held. The pack doesn't qualify for either export
-target yet, since its Charter ruleset and its agents' tool limits don't carry to Codex or
-Grok Build (#528), and neither do the filesystem and git MCP servers (#463). A brand-new
+An approval names one harness, and the install writes that harness's files only. Without an
+approval the installer refuses and writes nothing. `werkrbee-core` can be approved for
+Claude Code, which carries the Charter, the review agents' tool limits and the MCP servers
+as written. It stays held for Grok Build, whose agent files narrow the review agents' tools
+list to `readonly: true`, and for GitHub Copilot until it's confirmed to honor that list
+(#528). The Agent Plugins export is a separate answer: the pack doesn't qualify as a Codex
+or Grok Build package, since neither documents a way to carry its ruleset and agents, and the
+filesystem and git MCP servers don't carry there either (#463). A brand-new
 product can start from projects-hive's `werkrbee-initiative` scaffold, which creates the
 project and prints the pack's install to run once it's approved.
 

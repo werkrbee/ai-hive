@@ -205,8 +205,9 @@ def record_path(scope, root, home):
     return (home if scope == "personal" else root) / ".ai-hive" / "packs"
 
 
-def plan(pack_path, scope, root, hives, home, registry=None):
-    """The installation plan for the pack at pack_path. Writes nothing."""
+def plan(pack_path, scope, root, hives, home, registry=None, harnesses=None):
+    """The installation plan for the pack at pack_path. Writes nothing. harnesses, when given,
+    limits it to those of the pack's harnesses; one the pack doesn't list is unsupported."""
     pack = json.loads(Path(pack_path).read_text())
     hives, home, root = Path(hives), Path(home), Path(root)
     reg = json.loads(Path(registry or hives.parent / "harnesses.json").read_text())
@@ -216,9 +217,12 @@ def plan(pack_path, scope, root, hives, home, registry=None):
     if rec_file.is_file():
         recorded = {e["dest"]: e["digest"] for e in json.loads(rec_file.read_text())["entries"]
                     if e.get("digest")}
+    chosen = list(harnesses) if harnesses else pack["harnesses"]
     p = {"pack": pack["name"], "version": pack["version"], "scope": scope, "root": str(root),
-         "home": str(home), "harnesses": pack["harnesses"], "record": str(rec_file),
+         "home": str(home), "harnesses": [h for h in chosen if h in pack["harnesses"]], "record": str(rec_file),
          "components": [], "entries": [], "unsupported": [], "setup": []}
+    p["unsupported"] += [f"harness {h}: the pack doesn't list it (it lists {', '.join(pack['harnesses'])})"
+                         for h in chosen if h not in pack["harnesses"]]
     if scope == "organization":
         p["unsupported"].append(
             "organization scope: no harness in harnesses.json records an organization-managed "
@@ -233,7 +237,7 @@ def plan(pack_path, scope, root, hives, home, registry=None):
             src = sources(kind, name, hives)
             p["components"].append({"kind": kind, "name": name, "digest": digest(src),
                                     "needed_by": needed.get(name)})
-            per_harness = pack["harnesses"] if kind in ("skills", "rules", "mcp", "agents") else [None]
+            per_harness = p["harnesses"] if kind in ("skills", "rules", "mcp", "agents") else [None]
             for h in per_harness:
                 ks = kind_scope(scope, kind)
                 template, how = destination(kind, name, h, ks, reg)
@@ -274,6 +278,50 @@ def plan(pack_path, scope, root, hives, home, registry=None):
                 by_dest[key] = e
                 p["entries"].append(e)
     return p
+
+
+def agents_installer(hives):
+    """agents-hive's installer, whose carrying() says how an agent's tools list reaches a harness."""
+    import importlib.util
+    path = Path(hives) / "agents-hive" / "scripts" / "install.py"
+    spec = importlib.util.spec_from_file_location("agents_hive_install", path)
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
+def native(p, hives):
+    """What the plan's native install carries, component by component and harness by harness:
+    [{kind, name, harness, state, why}], state carried, narrowed, lost or unconfirmed. A
+    component counts as carried only where the files the install writes hold it and the harness
+    enforces it as written (#528). A component the scope can't honor has no entry here; the
+    plan's unsupported list names it."""
+    out, agents = [], None
+    for c in p["components"]:
+        kind, name = c["kind"], c["name"]
+        for h in (p["harnesses"] if kind in ("skills", "rules", "mcp", "agents") else [None]):
+            e = next((e for e in p["entries"] if e["kind"] == kind and name in e["name"].split(", ")
+                      and (h is None or h in e["harnesses"])), None)
+            if e is None:
+                continue
+            where = Path(e["dest"]).name if e["action"] == "manual" else shown(p, e["dest"])
+            if e["action"] == "manual":
+                state, why = "lost", f"mcp-hive prints it for you to add to {e['dest']}; the install doesn't write it"
+            elif kind == "mcp" and e["action"] == "keep":
+                state, why = "lost", f"{where} {e['why']}"
+            elif kind == "agents":
+                if agents is None:
+                    agents = agents_installer(hives)
+                fm, _ = agents.parse_agent(sources(kind, name, Path(hives)))
+                state, why = agents.carrying(fm, h)
+                why = f"{why} (in {where})"
+            elif kind == "mcp":
+                filled = "${WORKSPACE}" in sources(kind, name, Path(hives)).read_text()
+                state, why = "carried", f"merged into {where}" + (", with ${WORKSPACE} filled in" if filled else "")
+            else:
+                state, why = "carried", f"written to {where}" + (f" ({e['why']})" if e["why"] else "")
+            out.append({"kind": kind, "name": name, "harness": h, "state": state, "why": why})
+    return out
 
 
 def conflicts(p):

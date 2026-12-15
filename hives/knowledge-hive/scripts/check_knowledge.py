@@ -387,15 +387,18 @@ def check_team(t, outcome, at, err):
             f"limits unenforced has outcome {want}, not {outcome}")
 
 
-PACKAGE_FIELDS = {"package", "version", "config", "target", "scope", "audience", "use", "owner", "publisher",
-                  "components", "closure", "access", "enforcement", "item", "revoked"}
+PACKAGE_FIELDS = {"package", "version", "config", "target", "harness", "scope", "audience", "use", "owner",
+                  "publisher", "components", "closure", "access", "enforcement", "item", "revoked"}
+# A release names either the export target its package was approved for, or the one harness
+# its native install was approved for (plugins-hive's DESIGN.md, #528); never both.
+PACKAGE_WHERE = ("target", "harness")
 PACKAGE_SCOPES = ("personal", "project", "organization")
 COMPONENT_FIELDS = {"kind", "name", "digest", "category"}
 
 
 def check_package(p, outcome, supersedes, at, err):
     """A package release and its approval (plugins-hive's package_approval.py): the exact
-    contents, target, audience and use a person approved through the review queue, and, on a
+    contents, export target or install harness, audience and use a person approved through the review queue, and, on a
     later record that supersedes it, the revocation. An approved release passed; a revoked one
     failed, superseding the release it revokes."""
     if not isinstance(p, dict):
@@ -403,15 +406,17 @@ def check_package(p, outcome, supersedes, at, err):
         return
     for key in sorted(set(p) - PACKAGE_FIELDS):
         err(f"{at}: package has unknown field '{key}'")
-    for key in sorted(PACKAGE_FIELDS - {"revoked"}):
+    for key in sorted(PACKAGE_FIELDS - {"revoked", *PACKAGE_WHERE}):
         if key not in p:
             err(f"{at}: package is missing '{key}'")
+    if sum(k in p for k in PACKAGE_WHERE) != 1:
+        err(f"{at}: package names either its export target or its install harness, not both or neither")
     if "package" in p and not (isinstance(p["package"], str) and KEBAB.fullmatch(p["package"])):
         err(f"{at}: package.package must be a pack's kebab-case name")
     for key in ("config", "item"):
         if key in p and not (isinstance(p[key], str) and check_audit.DIGEST.fullmatch(p[key])):
             err(f"{at}: package.{key} must be sha256: followed by 64 lowercase hex digits")
-    for key in ("version", "target", "use", "enforcement"):
+    for key in ("version", "target", "harness", "use", "enforcement"):
         if key in p and (not isinstance(p[key], str) or not p[key].strip()):
             err(f"{at}: package.{key} must be a non-empty string")
     if "scope" in p and p["scope"] not in PACKAGE_SCOPES:

@@ -2,8 +2,8 @@
 
 ## Carrying a pack's controls to a target (#528)
 
-Status: decided 2026-12-14. The owner chose option (a), below. It isn't built yet; the
-implementation follows under #528.
+Status: decided and built 2026-12-14. The owner chose option (a), below; "As built", at the
+end, says how the code follows it.
 
 ### The problem
 
@@ -129,3 +129,31 @@ The approval exists to control what goes into a product, and a project install w
 native files, not a package. Judging those files, harness by harness, keeps every control
 enforced where it lands, and the approval states plainly where it wouldn't be. Option (b)
 can follow later if a product needs a distributable Grok Build plugin.
+
+### As built
+
+- **Two kinds of approval.** `package_approval.py --harness` is an install approval: its
+  configuration is each component's digest, the harness's entry in `harnesses.json`, the
+  access the package needs and the native report. `--target` stays a package approval, for
+  distributing an export. `install.py` asks only for an install approval, so an approved
+  export never opens an install. A release record names `harness` or `target`, never both,
+  and knowledge-hive's results check holds it to that.
+- **The native report.** `install_plan.native()` gives each component a state on the harness:
+  carried, narrowed, lost or unconfirmed. Skills, rulesets, knowledge and plans are carried
+  where the install writes them. An MCP server is carried where it's merged into the
+  harness's config, and lost where mcp-hive only prints a snippet (Codex). An agent takes
+  agents-hive's `carrying()`, which `install.py --report` there prints as JSON. Only carried
+  qualifies.
+- **Agents.** Claude Code is the one harness recorded as enforcing a tools list as written.
+  GitHub Copilot is unconfirmed. Grok Build's `readonly: true` is narrowed, and an agent
+  that can write gets no `readonly`, so its list is lost there. Codex and Antigravity lose
+  the list. Devin, Kiro and Cline carry it in their own names, and narrow it where a tool has
+  no name there. OpenCode's deny rules and Goose's extensions are narrowed. agents-hive's
+  installer now warns for Grok Build and GitHub Copilot too.
+- **One harness.** `install.py --harness` limits the plan and every hive's installer to that
+  harness, and a harness the pack doesn't list is refused. projects-hive's `init.py` takes
+  the same option.
+- **The export.** It's unchanged except for one fix: Grok Build's profile lists
+  `${PLUGIN_ROOT}` and `${PLUGIN_DATA}` under `components.mcp.unexpanded`, and a server
+  that needs either doesn't carry there. No server uses them today. Both profiles carry the
+  2026-12-14 re-check date.

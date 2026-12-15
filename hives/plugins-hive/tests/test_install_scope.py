@@ -66,8 +66,8 @@ class Fixture(unittest.TestCase):
         (Gate tests it)."""
         self.pack(**fields)
         said = []
-        if "project" in extra and "--verify" not in extra and "--target" not in extra:
-            extra += ("--target", "codex", "--use", USE, "--audience", "proj_web")
+        if "project" in extra and "--verify" not in extra and "--harness" not in extra:
+            extra += ("--harness", "claude-code", "--use", USE, "--audience", "proj_web")
         holds = contextlib.nullcontext() if gate else mock.patch.object(pa, "install_holds", return_value=[])
 
         def run(cmd, check=False, **kw):
@@ -118,7 +118,7 @@ class Scope(Fixture):
 
     def test_no_scope_keeps_the_earlier_behavior_and_says_so(self):
         """Once approved: what goes into the project takes the approval check (Gate tests it)."""
-        code, out = self.install("--target", "codex", "--use", USE, "--audience", "proj_web",
+        code, out = self.install("--harness", "claude-code", "--use", USE, "--audience", "proj_web",
                                  skills=["patricia"], rules=["queen-charter"])
         self.assertEqual(code, 0, out)
         self.assertTrue((self.home / ".claude/skills/patricia/SKILL.md").is_file())
@@ -303,15 +303,15 @@ class Gate(Fixture):
 
     def request(self, audience="proj_web"):
         self.pack(**self.fields)
-        return pa.request(self.e, "demo", "codex", USE, "project", audience, "usr_owner",
-                          "PR with its Patricia verdict", **self.kw())
+        return pa.request(self.e, "demo", None, USE, "project", audience, "usr_owner",
+                          "PR with its Patricia verdict", **self.kw(), harness="claude-code")
 
     def approve(self, item, decision="approved", reason=None):
         return self.e.answer_item(item["id"], decision, reason=reason)
 
     def record(self):
-        return pa.record("demo", "codex", USE, "project", "proj_web", "usr_owner", self.e.items(None),
-                         **self.kw(), audit=self.e.audit_path)
+        return pa.record("demo", None, USE, "project", "proj_web", "usr_owner", self.e.items(None),
+                         **self.kw(), audit=self.e.audit_path, harness="claude-code")
 
     def gated(self, *extra, **fields):
         return self.install("--scope", "project", "--state-dir", str(self.state), *extra, gate=True,
@@ -330,17 +330,17 @@ class Gate(Fixture):
         self.record()
         code, out = self.gated()
         self.assertEqual(code, 0, out)
-        self.assertIn(f"Approved: demo for {USE!r} for project proj_web on codex.", out)
+        self.assertIn(f"Approved: demo for {USE!r} for project proj_web on claude-code.", out)
         self.assertTrue((self.proj / ".claude/skills/discover-outcomes/SKILL.md").is_file())
 
     def test_a_no_scope_install_into_the_project_is_held_like_project_scope(self):
         """#478: with no --scope, rules, MCP servers and agents go into the project, so leaving
         out --scope mustn't get around the approval check."""
-        code_out = self.install("--state-dir", str(self.state), "--target", "codex", "--use", USE,
+        code_out = self.install("--state-dir", str(self.state), "--harness", "claude-code", "--use", USE,
                                 "--audience", "proj_web", gate=True, skills=["discover-outcomes"],
                                 rules=["queen-charter"])
         self.assertHeld("no person has approved demo", code_out)
-        self.assertIn("for project proj_web on codex", code_out[1])
+        self.assertIn("for project proj_web on claude-code", code_out[1])
         self.assertEqual(self.home_files(), {}, "a held install wrote to the home directory")
 
     def test_a_no_scope_install_into_the_project_needs_the_approval_named(self):
@@ -368,6 +368,31 @@ class Gate(Fixture):
         self.assertNotIn("Held", out)
         self.assertTrue((self.home / ".claude/skills/discover-outcomes/SKILL.md").is_file())
         self.assertEqual(list(files(self.proj)), [".ai-hive/packs/demo.json"])  # only the record, as before
+
+    def test_an_approval_for_one_harness_installs_for_that_harness_only(self):
+        """#528: one harness per approval, and install.py writes that harness's files only."""
+        self.fields = {"skills": ["discover-outcomes"], "agents": ["explore"],
+                       "harnesses": ["claude-code", "grok-build"]}
+        self.approve(self.request())
+        self.record()
+        code, out = self.gated()
+        self.assertEqual(code, 0, out)
+        self.assertIn("What claude-code enforces, as its files carry each component:", out)
+        self.assertIn("carried     agent explore: tools (Read, Grep, Glob) as written", out)
+        self.assertTrue((self.proj / ".claude/agents/explore.md").is_file())
+        self.assertFalse((self.proj / ".cursor").exists(), "an approval for claude-code wrote grok-build's files")
+
+    def test_review_agents_on_grok_build_are_held_as_narrowed(self):
+        fields = {"skills": ["discover-outcomes"], "agents": ["explore"], "harnesses": ["claude-code", "grok-build"]}
+        code_out = self.gated("--harness", "grok-build", "--use", USE, "--audience", "proj_web", **fields)
+        self.assertHeld("it isn't qualified for grok-build: every control must be enforced there as written, and "
+                        "agent explore is narrowed", code_out)
+
+    def test_a_harness_the_pack_doesnt_list_is_refused(self):
+        code, out = self.gated("--harness", "codex", "--use", USE, "--audience", "proj_web")
+        self.assertEqual(code, 1, out)
+        self.assertIn("harness codex: the pack doesn't list it (it lists claude-code)", out)
+        self.assertEqual(files(self.proj), {})
 
     def test_no_approval_is_held(self):
         self.assertHeld("no person has approved demo", self.gated())
@@ -411,7 +436,7 @@ class Gate(Fixture):
         edited["source"]["audience"] = "proj_other"
         path.write_text(json.dumps(edited))
         self.assertHeld("was edited after it was written",
-                        self.install("--scope", "project", "--state-dir", str(self.state), "--target", "codex",
+                        self.install("--scope", "project", "--state-dir", str(self.state), "--harness", "claude-code",
                                      "--use", USE, "--audience", "proj_other", gate=True, **self.fields))
 
     def test_a_deleted_denial_is_held(self):
@@ -444,7 +469,7 @@ class Gate(Fixture):
 
     def test_a_shared_scope_without_the_approval_named_is_refused(self):
         self.pack(**self.fields)
-        code, out = self.install("--scope", "project", "--target", "codex", gate=True, **self.fields)
+        code, out = self.install("--scope", "project", "--harness", "claude-code", gate=True, **self.fields)
         self.assertEqual(code, 1, out)
         self.assertIn("project scope installs only an approved package", out)
         self.assertEqual(files(self.proj), {})

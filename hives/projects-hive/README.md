@@ -64,7 +64,7 @@ python3 scripts/init.py --name "Payments Revamp"
 
 # Somewhere specific, from a chosen scaffold, installing the pack an approval names
 python3 scripts/init.py werkrbee-initiative --name "Q3 Migration" --dir ~/Projects/q3 \
-  --target codex --use "Q3 migration work" --audience proj_q3
+  --harness claude-code --use "Q3 migration work" --audience proj_q3
 ```
 
 **Guardrail.** Initiatives default to `~/Projects/<slug>` — never the current
@@ -77,19 +77,19 @@ you really mean to.
 1. Copies the scaffold's `template/` into the new project, substituting
    `{{PROJECT_NAME}}`, `{{PROJECT_SLUG}}`, and `{{DESCRIPTION}}`.
 2. Calls `plugins-hive` to install the pack at project scope: **skills, rules, tools and
-   agents** go into the new project, for each harness, and nothing into your home folder.
-   A project install writes only a package a person approved for that use and audience, so
-   pass the approval with `--target`, `--use` and `--audience`. Without them the project is
-   created without its pack, and `init.py` prints the install command to run once a person
-   has approved it (plugins-hive's README, "Approving a package: the owner's guide").
+   agents** go into the new project, for the harness the approval names, and nothing into
+   your home folder. A project install writes only a package a person approved for that
+   use, audience and harness, so pass the approval with `--harness`, `--use` and
+   `--audience`. Without them the project is created without its pack, and `init.py`
+   prints the install command to run once a person has approved it (plugins-hive's README,
+   "Approving a package: the owner's guide").
 
 Once the pack is installed, the result is a project with `AGENTS.md`/`CLAUDE.md` (the
 charter), MCP configs, the review agents, a `knowledge/` directory to keep its state, and
-Barry + Patricia available, ready to open in any harness. Today no approval can release
-`werkrbee-core`, the scaffold's pack: it doesn't qualify for either export target yet,
-since its ruleset and its agents' tool limits (#528) and two of its MCP servers (#463)
-don't carry. So `init.py` creates the project from the template, and the pack's parts are
-installed with each hive's own installer for now.
+Barry + Patricia available, ready to open in the harness the approval names.
+`werkrbee-core`, the scaffold's pack, can be approved for Claude Code. Grok Build and GitHub
+Copilot stay held, because their agent files don't carry the review agents' tool limits as
+written (#528).
 
 ## Getting the hives
 
