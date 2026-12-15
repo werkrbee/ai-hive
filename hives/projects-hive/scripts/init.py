@@ -19,8 +19,10 @@ import argparse
 import json
 import re
 import shlex
+import shutil
 import subprocess
 import sys
+import tempfile
 from pathlib import Path
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
@@ -39,7 +41,28 @@ def resolve_hives_dir(override):
     return REPO_ROOT.parent
 
 
-def main():
+def show_plan(plugins, pack, root, hives_dir):
+    """The pack's project-scope plan for root and what each of its harnesses would enforce, from
+    plugins-hive's install_plan: what a person is asked to approve, before anyone has."""
+    sys.path.insert(0, str(plugins / "scripts"))
+    import install_plan
+    p = install_plan.plan(plugins / "packs" / pack / "pack.json", "project", root, hives_dir, Path.home())
+    out = ["", install_plan.preview(p)]
+    if p["unsupported"]:
+        return "\n".join(out)
+    rows = install_plan.native(p, hives_dir)
+    for h in p["harnesses"]:
+        out += ["", f"What {h} would enforce, as its files carry each component:"]
+        for r in rows:
+            if r["harness"] in (h, None):
+                what = "knowledge-hive's template" if r["kind"] == "knowledge" else \
+                    f"{install_plan.SINGULAR[r['kind']]} {r['name']}"
+                out.append(f"  {r['state']:<11} {what}: {r['why']}")
+    out += ["", "A project install can be approved only for a harness that carries every component."]
+    return "\n".join(out)
+
+
+def main(argv=None):
     ap = argparse.ArgumentParser(description="Scaffold a werkrbee initiative.")
     ap.add_argument("scaffold", nargs="?", default="werkrbee-initiative",
                     help="Scaffold under scaffolds/ (default: werkrbee-initiative)")
@@ -55,7 +78,7 @@ def main():
     approval.add_argument("--harness", help="The one harness the approval names, e.g. claude-code")
     approval.add_argument("--use", help="The use the approval covers, as it was requested")
     approval.add_argument("--audience", help="The audience the approval names, as an opaque ID")
-    args = ap.parse_args()
+    args = ap.parse_args(argv)
     named = [args.harness, args.use, args.audience]
     if any(named) and not all(named):
         ap.error("--harness, --use and --audience name one approval: pass all three, or none to install later")
@@ -90,36 +113,46 @@ def main():
         print(f"target exists and is not empty: {target}", file=sys.stderr)
         sys.exit(1)
 
-    # 1) copy the template with placeholder substitution
-    tpl = sc_dir / "template"
-    for src in sorted(tpl.rglob("*")):
-        rel = src.relative_to(tpl)
-        dst = target / rel
-        if src.is_dir():
-            if not args.dry_run:
-                dst.mkdir(parents=True, exist_ok=True)
-            continue
-        text = src.read_text()
-        for k, v in subs.items():
-            text = text.replace(k, v)
+    # 1) copy the template with placeholder substitution. A dry run copies it to a temporary
+    # stand-in for the project instead, so the pack's plan is judged against exactly the project
+    # this would create while nothing is written at the target; its output names the target.
+    stage = Path(tempfile.mkdtemp(prefix="init-dry-run-")).resolve() if args.dry_run else target
+    try:
+        tpl = sc_dir / "template"
+        for src in sorted(tpl.rglob("*")):
+            rel = src.relative_to(tpl)
+            if src.is_dir():
+                (stage / rel).mkdir(parents=True, exist_ok=True)
+                continue
+            text = src.read_text()
+            for k, v in subs.items():
+                text = text.replace(k, v)
+            (stage / rel).parent.mkdir(parents=True, exist_ok=True)
+            (stage / rel).write_text(text)
+            print(f"[dry-run] write {target / rel}" if args.dry_run else f"wrote: {target / rel}")
+        install(args, sc, named, target, stage)
+    finally:
         if args.dry_run:
-            print(f"[dry-run] write {dst}")
-        else:
-            dst.parent.mkdir(parents=True, exist_ok=True)
-            dst.write_text(text)
-            print(f"wrote: {dst}")
+            shutil.rmtree(stage, ignore_errors=True)
 
-    # 2) install the pack via plugins-hive
+
+def install(args, sc, named, target, stage):
+    """2) install the pack via plugins-hive, into stage (the target itself, but for a dry run)."""
+    def shown(text):
+        return text.replace(str(stage), str(target))
+
     hives_dir = resolve_hives_dir(args.hives_dir)
     plugins = hives_dir / "plugins-hive"
-    cmd = ["python3", str(plugins / "scripts/install.py"), sc["pack"], "--scope", "project", "--dir", str(target)]
+    cmd = ["python3", str(plugins / "scripts/install.py"), sc["pack"], "--scope", "project", "--dir", str(stage)]
     if args.hives_dir:
         cmd += ["--hives-dir", str(hives_dir)]
     if not all(named):
+        if args.dry_run and (plugins / "scripts/install_plan.py").is_file():
+            print(shown(show_plan(plugins, sc["pack"], stage, hives_dir)))
         print(f"\n{sc['pack']} wasn't installed: a project install writes only a package a person approved for "
               "that use and audience. Once a person has approved it (plugins-hive's README, \"Approving a package\"), "
               "install it with:")
-        print("  " + shlex.join(cmd + ["--harness", "HARNESS", "--use", "USE", "--audience", "AUDIENCE"]))
+        print("  " + shown(shlex.join(cmd + ["--harness", "HARNESS", "--use", "USE", "--audience", "AUDIENCE"])))
         print(f"\nInitiative '{args.name}' {'would be ' if args.dry_run else ''}created at {target}, without its pack")
         return
     cmd += ["--harness", args.harness, "--use", args.use, "--audience", args.audience]
@@ -129,20 +162,27 @@ def main():
     if not (plugins / "scripts/install.py").is_file():
         msg = f"plugins-hive not found at {plugins}"
         if args.dry_run:
-            print(f"\n[dry-run] would run: {shlex.join(cmd)}  ({msg})")
+            print(f"\n[dry-run] would run: {shown(shlex.join(cmd))}  ({msg})")
         else:
             print(f"WARNING: {msg}; scaffold created but pack not installed.", file=sys.stderr)
             print("Clone ai-hive and run this from its hives/projects-hive, or pass --hives-dir.", file=sys.stderr)
             sys.exit(2)
     else:
-        print("\n$ " + shlex.join(cmd))
-        code = subprocess.run(cmd).returncode
-        if code:  # install.py has said why: held, refused or a conflict
+        print("\n$ " + shown(shlex.join(cmd)), flush=True)
+        if args.dry_run:
+            done = subprocess.run(cmd, capture_output=True, text=True)
+            sys.stdout.write(shown(done.stdout))
+            sys.stdout.flush()
+            sys.stderr.write(shown(done.stderr))
+        else:
+            done = subprocess.run(cmd)
+        if done.returncode:  # install.py has said why: held, refused or a conflict
+            sys.stdout.flush()
             made = "wouldn't be installed" if args.dry_run else f"wasn't installed; the project is at {target}"
             print(f"\nInitiative '{args.name}': its pack {made}.", file=sys.stderr)
-            sys.exit(code)
+            sys.exit(done.returncode)
 
-    print(f"\nInitiative '{args.name}' ready at {target}")
+    print(f"\nInitiative '{args.name}' {'would be ready' if args.dry_run else 'ready'} at {target}")
 
 
 if __name__ == "__main__":

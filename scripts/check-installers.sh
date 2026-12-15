@@ -578,6 +578,8 @@ run "skills-hive owner card tests" python3 -B -m unittest discover -s hives/skil
 run "rules-hive product policy tests" python3 -B -m unittest discover -s hives/rules-hive/tests
 # plugins-hive: a pack's knowledge and workflows install into a product and overwrite nothing.
 run "plugins-hive pack install tests" python3 -B -m unittest discover -s hives/plugins-hive/tests
+# projects-hive: a scaffold installs its pack into the project for the named harness, never home.
+run "projects-hive scaffold tests" python3 -B -m unittest discover -s hives/projects-hive/tests
 # The harness registry: a matrix row's claims name their evidence, and the table is current.
 run "harness registry tests" python3 -B -m unittest discover -s scripts/tests
 # Harness conformance: install the House for every harness with install paths, from a copy
