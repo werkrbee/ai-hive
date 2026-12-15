@@ -5,14 +5,14 @@ A scaffold (scaffolds/<name>/) is a project template plus a manifest naming whic
 plugins-hive pack to install. This creates a new project directory from the
 template, then calls plugins-hive to install the pack into the project, at project scope.
 A project install writes only a package a person approved for that use and audience, so
-the pack is installed when --target, --use and --audience name an approval; without them
+the pack is installed when --harness, --use and --audience name an approval; without them
 the project is created and init.py prints the command that installs the pack once a
 person has approved it.
 
 Usage:
   python3 scripts/init.py --name "Payments Revamp"
   python3 scripts/init.py werkrbee-initiative --name "Q3 Migration" --dir ~/Projects/q3 \
-    --target codex --use "Q3 migration work" --audience proj_q3
+    --harness claude-code --use "Q3 migration work" --audience proj_q3
   python3 scripts/init.py --name "Demo" --dry-run
 """
 import argparse
@@ -52,13 +52,13 @@ def main():
     ap.add_argument("--dry-run", action="store_true")
     approval = ap.add_argument_group("approval", "the approval the pack's project install names (plugins-hive's "
                                      "package_approval.py); without all three the pack isn't installed")
-    approval.add_argument("--target", help="The export target the approval names, e.g. codex")
+    approval.add_argument("--harness", help="The one harness the approval names, e.g. claude-code")
     approval.add_argument("--use", help="The use the approval covers, as it was requested")
     approval.add_argument("--audience", help="The audience the approval names, as an opaque ID")
     args = ap.parse_args()
-    named = [args.target, args.use, args.audience]
+    named = [args.harness, args.use, args.audience]
     if any(named) and not all(named):
-        ap.error("--target, --use and --audience name one approval: pass all three, or none to install later")
+        ap.error("--harness, --use and --audience name one approval: pass all three, or none to install later")
 
     sc_dir = REPO_ROOT / "scaffolds" / args.scaffold
     manifest = sc_dir / "scaffold.json"
@@ -119,10 +119,10 @@ def main():
         print(f"\n{sc['pack']} wasn't installed: a project install writes only a package a person approved for "
               "that use and audience. Once a person has approved it (plugins-hive's README, \"Approving a package\"), "
               "install it with:")
-        print("  " + shlex.join(cmd + ["--target", "TARGET", "--use", "USE", "--audience", "AUDIENCE"]))
+        print("  " + shlex.join(cmd + ["--harness", "HARNESS", "--use", "USE", "--audience", "AUDIENCE"]))
         print(f"\nInitiative '{args.name}' {'would be ' if args.dry_run else ''}created at {target}, without its pack")
         return
-    cmd += ["--target", args.target, "--use", args.use, "--audience", args.audience]
+    cmd += ["--harness", args.harness, "--use", args.use, "--audience", args.audience]
     if args.dry_run:
         cmd += ["--dry-run"]
 

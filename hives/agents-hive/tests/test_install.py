@@ -283,5 +283,73 @@ class CodexTomlTest(unittest.TestCase):
             self.assertIn("developer_instructions = '''\n", out)
 
 
+class CarryingTest(unittest.TestCase):
+    """Whether an agent's tools list reaches a harness as a limit the harness enforces itself,
+    as plugins-hive's install approval reads it (#528)."""
+    READER = {"tools": "Read, Grep, Glob"}
+
+    def test_each_harness_carries_narrows_loses_or_leaves_it_unconfirmed(self):
+        for harness, state in (("claude-code", "carried"), ("grok-build", "narrowed"), ("codex", "lost"),
+                               ("github-copilot", "unconfirmed"), ("gemini-cli", "lost"), ("agents", "lost"),
+                               ("databricks-genie-code", "lost"), ("kiro", "unconfirmed"),
+                               ("devin-desktop", "unconfirmed"), ("cline", "unconfirmed"), ("opencode", "narrowed"),
+                               ("goose", "narrowed")):
+            with self.subTest(harness=harness):
+                self.assertEqual(install.carrying(self.READER, harness)[0], state)
+
+    def test_grok_builds_readonly_is_less_than_the_list(self):
+        state, why = install.carrying(self.READER, "grok-build")
+        self.assertEqual(state, "narrowed")
+        self.assertIn("only readonly: true", why)
+        self.assertIn("less than Read, Grep, Glob", why)
+        self.assertEqual(install.carrying({"tools": "Read, Edit"}, "grok-build")[0], "lost")
+
+    def test_a_list_a_harness_names_only_in_part_is_narrowed(self):
+        state, why = install.carrying({"tools": "Read, NotebookEdit"}, "kiro")
+        self.assertEqual(state, "narrowed")
+        self.assertIn("notebookedit", why)
+
+    def test_only_a_confirmed_harness_carries_a_list_in_its_own_names(self):
+        state, why = install.carrying(self.READER, "kiro")
+        self.assertEqual(state, "unconfirmed")
+        self.assertIn("isn't established", why)
+
+    def test_a_native_name_broader_than_the_list_is_narrowed(self):
+        """Kiro's web grants web search as well as fetch, and its read grants Read with Grep."""
+        for tools, wider in (("WebFetch", "websearch"), ("Grep, Glob", "read")):
+            with self.subTest(tools=tools):
+                state, why = install.carrying({"tools": tools}, "kiro")
+                self.assertEqual(state, "narrowed")
+                self.assertIn(f"also grant {wider}", why)
+
+    def test_an_agent_without_a_tools_list_has_nothing_to_carry(self):
+        for harness in ("claude-code", "grok-build", "codex"):
+            self.assertEqual(install.carrying({}, harness)[0], "carried")
+
+    def test_every_state_is_one_the_approval_knows(self):
+        for name, (fm, _) in install.load_agents([]).items():
+            for h in ("claude-code", "grok-build", "codex", "github-copilot", "opencode", "goose"):
+                self.assertIn(install.carrying(fm, h)[0], install.STATES, (name, h))
+
+    def test_report_prints_json_and_writes_nothing(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            argv = ["install.py", "--harness", "claude-code", "--harness", "grok-build", "--agent", "explore",
+                    "--dir", tmp, "--report"]
+            with patch("sys.argv", argv), contextlib.redirect_stdout(io.StringIO()) as out:
+                install.main()
+            self.assertEqual(list(Path(tmp).iterdir()), [])
+        rows = json.loads(out.getvalue())
+        self.assertEqual([(r["agent"], r["harness"], r["state"]) for r in rows],
+                         [("explore", "claude-code", "carried"), ("explore", "grok-build", "narrowed")])
+
+    def test_a_grok_build_install_warns_that_the_list_is_narrowed(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            with patch("sys.argv", ["install.py", "--harness", "grok-build", "--dir", tmp]), \
+                 patch.object(install, "load_agents", return_value={"x": (dict(self.READER), "Body.\n")}), \
+                 contextlib.redirect_stderr(io.StringIO()) as err, contextlib.redirect_stdout(io.StringIO()):
+                install.main()
+        self.assertIn("warning: grok-build: x: its tools list is narrowed:", err.getvalue())
+
+
 if __name__ == "__main__":
     unittest.main()

@@ -6,10 +6,15 @@ custom agents, Codex's TOML agents, the AGENTS.md ecosystem, …), so each canon
 a neutral form (frontmatter + system prompt) and rendered per harness. Each agent
 is its own file, so writes are non-destructive by construction.
 
+It also says whether each agent's tools list reaches a harness as a limit the harness enforces
+itself (carrying): carried, narrowed, lost or unconfirmed. --report prints that as JSON, and
+plugins-hive's install approval reads the same function.
+
 Usage:
   python3 scripts/install.py --dir /path/to/project
   python3 scripts/install.py --harness claude-code --agent explore --agent code-review
   python3 scripts/install.py --dry-run
+  python3 scripts/install.py --harness grok-build --agent explore --report
 """
 import argparse
 import json
@@ -265,6 +270,70 @@ def unenforced(fm, harness):
     return f"tools ({tools}) can't be enforced in {where}; {advice}"
 
 
+# Whether an agent's tools list reaches a harness as a limit the harness enforces itself, as
+# plugins-hive's install approval asks it (DESIGN.md there, #528). Only a list the harness is
+# known to enforce as written counts as carried. CONFIRMED names those harnesses, with the
+# evidence; a harness whose files take a tools key with Claude Code's names, but isn't here, is
+# unconfirmed.
+CONFIRMED = {"claude-code": "Claude Code enforces a subagent's tools list"}
+STATES = ("carried", "narrowed", "lost", "unconfirmed")
+
+
+def carrying(fm, harness):
+    """(state, why) for the agent's tools list on harness: carried, narrowed (some of it is
+    enforced, or not as written), lost (nothing enforces it) or unconfirmed (the file carries
+    it, but whether the harness honors it isn't established)."""
+    tools = tool_names(fm)
+    if not tools:
+        return "carried", "it has no tools list to carry"
+    found = agent_target(harness)
+    if found is None:
+        return "lost", f"{harness} has no agent format in harnesses.json"
+    _, keys, fallback, fmt = found
+    h = fallback or harness
+    if h in CONFIRMED:
+        return "carried", f"tools ({fm['tools']}) as written; {CONFIRMED[h]}"
+    if h == "opencode":
+        return "narrowed", ("OpenCode has no tools list: deny rules stand in for its edit, shell, web and "
+                            "subagent actions, and reads follow the session's own rules")
+    if h == "goose":
+        return "narrowed", ("a Goose recipe lists extensions, not tools: " +
+                            (unenforced(fm, h) or "the extensions that stand in for its tools"))
+    if h in NATIVE_TOOLS:
+        if not translatable(fm, h):
+            return "narrowed", unenforced(fm, h)
+        key, names = NATIVE_TOOLS[h]
+        granted = {n.strip() for t in tools for n in names[t].split(",")}
+        wider = sorted({t for t, n in names.items() if t not in tools
+                        and granted & {x.strip() for x in n.split(",")}})
+        if wider:
+            return "narrowed", (f"{h}'s names are broader than the list: its {key} also grant "
+                                f"{', '.join(wider)}, which the agent's tools ({fm['tools']}) don't")
+        return "unconfirmed", (f"tools as {key}, in {h}'s own names; whether {h} enforces that list "
+                               "isn't established")
+    if "tools" in keys:
+        return "unconfirmed", (f"{h}'s agent files take a tools key, and Claude Code's names go there "
+                               f"unchanged; whether {h} honors them isn't established")
+    if "readonly" in keys:
+        if readonly(fm):
+            return "narrowed", (f"{h}'s agent files have no tools list, only readonly: true, which stops "
+                                "file edits and state-changing shell commands but not web access, MCP tools "
+                                f"or shell commands that only read; that is less than {fm['tools']}")
+        return "lost", (f"{h}'s agent files have no tools list, and an agent that can write gets no "
+                        "readonly either")
+    if h in UNENFORCED:
+        where, advice = UNENFORCED[h]
+        return "lost", f"{where} can't carry tools ({fm['tools']}); {advice}"
+    return "lost", f"{h}'s agent files have no tools list"
+
+
+def report(names, harness_ids):
+    """Each agent's carrying on each harness: [{agent, harness, state, why}]."""
+    return [{"agent": name, "harness": h, "state": s, "why": why}
+            for h in harness_ids for name, (fm, _) in load_agents(names).items()
+            for s, why in [carrying(fm, h)]]
+
+
 def load_agents(names):
     agents = {}
     for d in sorted(AGENTS_DIR.iterdir()):
@@ -288,6 +357,9 @@ def main():
                     help="Agent to install (repeatable). Default: all in agents/")
     ap.add_argument("--dir", default=".", help="Project directory (default: current)")
     ap.add_argument("--dry-run", action="store_true")
+    ap.add_argument("--report", action="store_true",
+                    help="Print, as JSON, whether each agent's tools list is carried, narrowed, lost or "
+                         "unconfirmed on each harness, and write nothing")
     args = ap.parse_args()
 
     # A harness's former id (from before a rename, such as cursor) still works, with a note.
@@ -301,6 +373,13 @@ def main():
     if not agents:
         print("no agents to install", file=sys.stderr)
         sys.exit(1)
+    if args.report:
+        unknown = [h for h in targets if agent_target(h) is None]
+        if unknown:
+            print(f"unknown harness: {', '.join(unknown)}", file=sys.stderr)
+            sys.exit(1)
+        print(json.dumps(report(list(agents), targets), indent=2))
+        return
 
     for h in targets:
         found = agent_target(h)
@@ -321,6 +400,9 @@ def main():
             except ValueError as e:
                 ap.error(f"{h}: {name}: {e}")
             warning = unenforced(fm, fallback or h)
+            state, why = carrying(fm, h)
+            if not warning and state in ("narrowed", "lost", "unconfirmed"):
+                warning = f"its tools list is {state}: {why}"  # Grok Build's readonly, Copilot's names
             if warning:
                 print(f"warning: {h}: {name}: {warning}", file=sys.stderr)
             if args.dry_run:

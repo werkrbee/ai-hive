@@ -180,6 +180,22 @@ class Refused(Base):
         self.assertIn("${WORKSPACE}, which Agent Plugins never expands", server["reason"])
         self.assertFalse(r["qualified"])
 
+    def test_grok_build_doesnt_expand_the_standards_plugin_variables(self):
+        """Grok Build's profile lists ${PLUGIN_ROOT} and ${PLUGIN_DATA} as unexpanded (#528)."""
+        spec = Path(tempfile.mkdtemp()) / "mcp.json"
+        self.addCleanup(shutil.rmtree, spec.parent, ignore_errors=True)
+        spec.write_text(json.dumps({"name": "local", "transport": "stdio",
+                                    "config": {"command": "node", "args": ["${PLUGIN_ROOT}/server.js"]}}))
+        with mock.patch.object(ex.install_plan, "sources", return_value=spec):
+            for target, carries in (("codex", True), ("grok-build", False)):
+                with self.subTest(target=target):
+                    profile, errs = ex.load_profile(target)
+                    self.assertEqual(errs, [])
+                    entry, problem = ex.mcp_entry("local", HIVES, profile)
+                    self.assertEqual(problem is None, carries, problem)
+                    if not carries:
+                        self.assertIn("${PLUGIN_ROOT}, which grok-build doesn't expand in mcp.json", problem)
+
     def test_a_remote_server_isnt_resolved_offline(self):
         r = self.export("codex", skills=["discover-outcomes"], mcp=["huggingface"])
         server = [c for c in r["components"] if c["kind"] == "mcp"][0]

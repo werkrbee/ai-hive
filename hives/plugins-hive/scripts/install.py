@@ -22,19 +22,22 @@ would write into --dir takes the same approval check as --scope project (#478); 
 writes only personal folders needs none. After an install it records what landed where,
 with digests; --verify compares the install with that record.
 
-A shared scope (project, and organization once a harness records one) installs only a
-package a person approved for that use and audience: install.py asks package_approval.py the
-same question status answers, and refuses to write while anything holds the use back, such
-as a missing, denied, stale or revoked approval, or an answer the audit log doesn't back.
---target, --use and --audience name the approval. --scope personal is unchanged.
+--harness installs for one of the pack's harnesses only; without it, every harness the pack
+lists. A shared scope (project, and organization once a harness records one) installs only a
+package a person approved for that use and audience on one harness: install.py asks
+package_approval.py the same question status --harness answers, and refuses to write while
+anything holds the use back, such as a missing, denied, stale or revoked approval, an answer
+the audit log doesn't back, or a control the harness's files wouldn't enforce as written
+(DESIGN.md, #528). --harness, --use and --audience name the approval. --scope personal is
+unchanged.
 
 Usage:
   python3 scripts/install.py werkrbee-core --scope project --dir /path/to/project \
-    --target codex --use "Outcome discovery in the web team's project" --audience proj_web
+    --harness claude-code --use "Outcome discovery in the web team's project" --audience proj_web
   python3 scripts/install.py werkrbee-core --scope personal --dry-run
   python3 scripts/install.py werkrbee-core --scope project --dir /path/to/project --verify
   python3 scripts/install.py werkrbee-core --dir /path/to/project --hives-dir ~/src/ai-hive/hives \
-    --target codex --use "Outcome discovery in the web team's project" --audience proj_web
+    --harness claude-code --use "Outcome discovery in the web team's project" --audience proj_web
 """
 import argparse
 import json
@@ -77,8 +80,9 @@ def main(argv=None):
     ap.add_argument("--verify", action="store_true", help="Compare what is installed with the record of the last install, and change nothing")
     ap.add_argument("--hives-dir", default="", help="Directory containing the *-hive dirs, e.g. ai-hive's hives/ (default: ./hives or sibling dirs)")
     ap.add_argument("--dry-run", action="store_true")
+    ap.add_argument("--harness", help="Install for this one of the pack's harnesses only, e.g. claude-code; "
+                                      "a shared-scope install names one, as its approval does")
     approval = ap.add_argument_group("approval", "what a shared-scope install checks first (package_approval.py)")
-    approval.add_argument("--target", help="The export target the approval names, e.g. codex")
     approval.add_argument("--use", help="The use the approval covers, as it was requested")
     approval.add_argument("--audience", help="The audience the approval names, as an opaque ID")
     approval.add_argument("--state-dir", help="workflows-hive's run records (default: the engine's own)")
@@ -101,7 +105,8 @@ def main(argv=None):
         sys.exit(1)
     pack = json.loads(manifest_path.read_text())
     root, home = Path(args.dir).expanduser().resolve(), Path.home()
-    plan = install_plan.plan(manifest_path, args.scope, root, hives_dir, home)
+    chosen = [args.harness] if args.harness else None
+    plan = install_plan.plan(manifest_path, args.scope, root, hives_dir, home, harnesses=chosen)
     # With no --scope, everything but skills goes into the project, so it needs the same
     # approval as a project install: leaving out --scope mustn't get around the check (#478).
     gate = "project" if args.scope is None and any(c["kind"] != "skills" for c in plan["components"]) \
@@ -117,10 +122,20 @@ def main(argv=None):
             print(f"{dest}: {state}")
         sys.exit(0 if all(s == "unchanged" for _, s in states) else 1)
     print(install_plan.preview(plan) + "\n")
+    uncarried = []
+    if args.harness and not plan["unsupported"]:
+        print(f"What {args.harness} enforces, as its files carry each component:")
+        for r in install_plan.native(plan, hives_dir):
+            what = "knowledge-hive's template" if r["kind"] == "knowledge" else \
+                f"{install_plan.SINGULAR[r['kind']]} {r['name']}"
+            print(f"  {r['state']:<11} {what}: {r['why']}")
+            if r["state"] != "carried":
+                uncarried.append(what)
+        print()
     if plan["unsupported"]:
         print("Refused: nothing was installed.", file=sys.stderr)
         sys.exit(1)
-    if shared and not (args.target and args.use and args.audience):
+    if shared and not (args.harness and args.use and args.audience):
         hint = ""
         if args.scope:
             what = f"{args.scope} scope installs"
@@ -132,9 +147,9 @@ def main(argv=None):
             parts = kinds[0] if len(kinds) == 1 else ", ".join(kinds[:-1]) + " and " + kinds[-1]
             what = f"with no --scope, this pack's {parts} go into the project, which takes"
             # Offer personal scope only where it would install: it can't take everything a pack holds.
-            if not install_plan.plan(manifest_path, "personal", root, hives_dir, home)["unsupported"]:
+            if not install_plan.plan(manifest_path, "personal", root, hives_dir, home, harnesses=chosen)["unsupported"]:
                 hint = ", or --scope personal"
-        print(f"Refused: {what} only an approved package, and nothing was installed. Pass --target, --use and "
+        print(f"Refused: {what} only an approved package, and nothing was installed. Pass --harness, --use and "
               "--audience as the approval names them (see package_approval.py status)" + hint + ".",
               file=sys.stderr)
         sys.exit(1)
@@ -143,7 +158,7 @@ def main(argv=None):
         state = Path(args.state_dir or package_approval.engine_module().DEFAULT_STATE_DIR).expanduser()
         try:
             reasons = package_approval.install_holds(
-                args.pack, args.target, args.use, gate, args.audience,
+                args.pack, args.harness, args.use, gate, args.audience,
                 Path(args.queue_dir).expanduser() if args.queue_dir else state.parent / "queue",
                 Path(args.audit).expanduser() if args.audit else state.parent / "audit.jsonl",
                 hives_dir, REPO_ROOT / "packs")
@@ -151,18 +166,24 @@ def main(argv=None):
             reasons = [str(err)]
         if reasons:
             print(f"Held: {args.pack} isn't approved for {args.use!r} for {gate} {args.audience} "
-                  f"on {args.target}:", file=sys.stderr)
+                  f"on {args.harness}:", file=sys.stderr)
             for r in reasons:
                 print(f"  - {r}", file=sys.stderr)
             print("Refused: nothing was installed. package_approval.py status says the same.", file=sys.stderr)
             sys.exit(1)
-        print(f"Approved: {args.pack} for {args.use!r} for {gate} {args.audience} on {args.target}.\n")
+        print(f"Approved: {args.pack} for {args.use!r} for {gate} {args.audience} on {args.harness}.\n")
+        # The approval is judged against an empty project; this project's own files can still keep a
+        # component from carrying, such as an .mcp.json that isn't valid JSON, which mcp-hive leaves alone.
+        if uncarried:
+            print(f"Refused: in this project, {args.harness} wouldn't carry {', '.join(uncarried)} as written "
+                  "(see above), and nothing was installed.", file=sys.stderr)
+            sys.exit(1)
     if install_plan.conflicts(plan) and not args.replace:
         print("Refused because of the conflicts above: nothing was installed. Pass --replace to overwrite them.",
               file=sys.stderr)
         sys.exit(1)
     workflows = pack.get("workflows", [])
-    harnesses = pack.get("harnesses", [])
+    harnesses = plan["harnesses"]
     hflags = []
     for h in harnesses:
         hflags += ["--harness", h]

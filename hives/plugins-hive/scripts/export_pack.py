@@ -133,8 +133,10 @@ def classify(kind, profile):
         kind, "Agent Plugins 1.0.0 has no component for it and the target documents no equivalent")
 
 
-def mcp_entry(name, hives):
-    """(entry, problem): an mcp-hive server as an Agent Plugins mcp.json entry."""
+def mcp_entry(name, hives, profile=None):
+    """(entry, problem): an mcp-hive server as an Agent Plugins mcp.json entry. The standard's
+    ${PLUGIN_ROOT} and ${PLUGIN_DATA} count as expanded unless the target's profile lists them
+    under components.mcp.unexpanded, as Grok Build's does."""
     spec = json.loads(install_plan.sources("mcp", name, hives).read_text())
     if "discovery" in spec:
         return None, "its endpoint comes from a Server Card fetched at install time, which an offline export can't resolve"
@@ -145,7 +147,11 @@ def mcp_entry(name, hives):
     if c.get("env"):
         entry["env"] = dict(c["env"])
     used = {v for s in entry["args"] + list(entry.get("env", {}).values()) for v in PLACEHOLDER.findall(s)}
-    other = sorted(used - {"PLUGIN_ROOT", "PLUGIN_DATA"})
+    unexpanded = set(((profile or {}).get("components", {}).get("mcp") or {}).get("unexpanded", []))
+    other = sorted(used - ({"PLUGIN_ROOT", "PLUGIN_DATA"} - unexpanded))
+    if other and set(other) <= unexpanded:
+        return entry, (f"it needs {', '.join('${' + v + '}' for v in other)}, which {profile['harness']} "
+                       "doesn't expand in mcp.json, so the server would get the literal text")
     if other:
         return entry, (f"it needs {', '.join('${' + v + '}' for v in other)}, which Agent Plugins never expands, "
                        "so the server would get the literal text")
@@ -429,7 +435,7 @@ def export(pack_path, target, out=None, hives=HIVES, targets=TARGETS, registry=N
                 if links:
                     c["category"], c["reason"] = "required/unsupported", "; ".join(links)
             if cat == "portable core" and kind == "mcp":
-                c["entry"], problem = mcp_entry(name, hives)
+                c["entry"], problem = mcp_entry(name, hives, profile)
                 if problem:
                     c["category"], c["reason"] = "required/unsupported", problem
                     c.pop("entry")

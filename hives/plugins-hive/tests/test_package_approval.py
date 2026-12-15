@@ -14,6 +14,7 @@ import functools
 import importlib.util
 import io
 import json
+import shlex
 import shutil
 import socket
 import sys
@@ -66,23 +67,25 @@ class Approval(unittest.TestCase):
                 "harnesses": ["codex"], "skills": ["discover-outcomes"]}
         (d / "pack.json").write_text(json.dumps(dict(base, **fields)))
 
+    harness = None  # an install approval for this harness, instead of a package approval for codex
+
     def kw(self):
         return {"hives": self.hives, "packs": self.packs}
 
     def held(self, scope="project", audience="proj_web", use=USE, target="codex"):
-        return pa.held("web-discovery", target, use, scope, audience, self.e.items(None), **self.kw(),
-                       audit=self.e.audit_path)
+        return pa.held("web-discovery", None if self.harness else target, use, scope, audience, self.e.items(None),
+                       **self.kw(), audit=self.e.audit_path, harness=self.harness)
 
-    def request(self, scope="project", audience="proj_web", target="codex"):
-        return pa.request(self.e, "web-discovery", target, USE, scope, audience, OWNER,
-                          "PR with its Patricia verdict", **self.kw())
+    def request(self, scope="project", audience="proj_web", target="codex", review="PR with its Patricia verdict"):
+        return pa.request(self.e, "web-discovery", None if self.harness else target, USE, scope, audience, OWNER,
+                          review, **self.kw(), harness=self.harness)
 
     def approve(self, item, decision="approved", reason=None):
         return self.e.answer_item(item["id"], decision, by=REVIEWER, reason=reason)
 
     def record(self, scope="project", audience="proj_web"):
-        return pa.record("web-discovery", "codex", USE, scope, audience, OWNER, self.e.items(None), **self.kw(),
-                         audit=self.e.audit_path)
+        return pa.record("web-discovery", None if self.harness else "codex", USE, scope, audience, OWNER,
+                         self.e.items(None), **self.kw(), audit=self.e.audit_path, harness=self.harness)
 
     def ship(self):
         """A personal skill, requested, approved by a person and recorded."""
@@ -298,18 +301,19 @@ class Approval(unittest.TestCase):
         self.e.clock = lambda: at
         a = [self.request() for _ in range(3)]
         at += self.run.timedelta(seconds=1)
-        b = pa.request(self.e, "web-discovery", "codex", USE, "project", "proj_web", OWNER,
-                       "PR with a second Patricia verdict", **self.kw())
+        b = self.request(review="PR with a second Patricia verdict")
         self.assertEqual([i["createdAt"][-3:] for i in a + [b]], ["00Z", "01Z", "02Z", "01Z"])
         for item, (decision, reason) in zip((a[-1], b), answers):
             self.approve(item, decision, reason=reason)
         return a, b
 
     def install_holds(self):
-        return pa.install_holds("web-discovery", "codex", USE, "project", "proj_web", self.e.queue_dir,
+        """install.py's question, which is always an install approval for one harness."""
+        return pa.install_holds("web-discovery", self.harness, USE, "project", "proj_web", self.e.queue_dir,
                                 self.e.audit_path, **self.kw())
 
     def test_the_latest_request_is_the_one_the_log_wrote_last_whatever_its_creation_time(self):
+        self.harness = "codex"
         a, b = self.same_second(("approved", None), ("denied", "the second review found a problem"))
         items = self.e.items(None)
         mine = pa.asked(items, "web-discovery", a[0]["source"]["config"], USE, "project", "proj_web")
@@ -319,8 +323,8 @@ class Approval(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "was denied"):
             self.record()
         self.assertEqual(self.install_holds(), held)
-        rows = pa.states("web-discovery", "codex", USE, "project", "proj_web", items, **self.kw(),
-                         audit=self.e.audit_path)
+        rows = pa.states("web-discovery", None, USE, "project", "proj_web", items, **self.kw(),
+                         audit=self.e.audit_path, harness=self.harness)
         self.assertIn(f"its approval {b['id']} was denied", rows[1][1])
 
     def test_the_record_cites_the_request_the_log_wrote_last(self):
@@ -351,6 +355,7 @@ class Approval(unittest.TestCase):
         self.assertFalse(any(forged["id"] in h for h in held), held)
 
     def test_a_denial_the_log_doesnt_name_doesnt_hide_a_logged_approval(self):
+        self.harness = "codex"
         self.pack()
         approved = self.approve(self.request())
         self.forge(approved, decision="denied", reason="forged")
@@ -429,6 +434,20 @@ class Approval(unittest.TestCase):
                 errs = []
                 ck.check_results(path, errs.append)
                 self.assertTrue(any("package.audience must be an opaque ID" in e for e in errs), errs)
+
+    def test_knowledge_hives_checks_want_a_target_or_a_harness_not_both(self):
+        released = self.ship()
+        path = pa.results_file("web-discovery", self.packs)
+        both = dict(released["package"], harness="claude-code")
+        neither = {k: v for k, v in released["package"].items() if k != "target"}
+        harness = dict(neither, harness="claude-code")
+        for pkg, ok in ((both, False), (neither, False), (harness, True)):
+            with self.subTest(fields=sorted(set(pkg) & {"target", "harness"})):
+                path.write_text(json.dumps(dict(released, package=pkg)) + "\n")
+                errs = []
+                ck.check_results(path, errs.append)
+                self.assertEqual(not any("either its export target or its install harness" in e for e in errs),
+                                 ok, errs)
 
     # A denied audience.
 
@@ -720,12 +739,12 @@ class Approval(unittest.TestCase):
         self.assertCutShort(self.held())
 
     def test_a_logged_revocation_holds_a_shared_install(self):
+        self.harness = "codex"
         released = self.ship()
         rev = pa.revoke(self.e, "web-discovery", released["id"], "retired", REVIEWER, packs=self.packs)
         path = pa.results_file("web-discovery", self.packs)
         path.write_text("".join(l for l in path.read_text().splitlines(keepends=True) if rev["id"] not in l))
-        held = pa.install_holds("web-discovery", "codex", USE, "project", "proj_web", self.e.queue_dir,
-                                self.e.audit_path, **self.kw())
+        held = self.install_holds()
         self.assertTrue(any("removed or edited" in h for h in held), held)
 
     def test_revoking_touches_nothing_installed_or_connected(self):
@@ -766,6 +785,86 @@ class Approval(unittest.TestCase):
         self.assertIn("never by this approval", rows["authorized"])
         self.assertIn("not decided here", rows["enabled"])
         self.assertIn("not decided here", rows["connected"])
+
+
+class InstallApproval(unittest.TestCase):
+    """An install approval names one harness, and qualifies only where the files the native
+    install writes carry every control as written (DESIGN.md, #528). Approval's fixture,
+    without running its tests a second time."""
+    harness = None
+    setUp, pack, kw, held, request, approve, record, ship, install_holds = (
+        Approval.setUp, Approval.pack, Approval.kw, Approval.held, Approval.request, Approval.approve,
+        Approval.record, Approval.ship, Approval.install_holds)
+
+    def review_pack(self, *harnesses):
+        self.pack(harnesses=list(harnesses), skills=["discover-outcomes"], rules=["queen-charter"],
+                  agents=["explore", "code-review"])
+
+    def test_claude_code_carries_every_control_so_a_review_pack_can_be_approved(self):
+        self.harness = "claude-code"
+        self.review_pack("claude-code", "grok-build")
+        self.assertEqual([h for h in self.held() if "qualified" in h], [])
+        item = self.request()
+        self.assertEqual(item["present"]["harness"], "claude-code")
+        self.assertNotIn("target", item["present"])
+        self.assertTrue(item["present"]["qualified"])
+        self.assertEqual({(r["kind"], r["state"]) for r in item["present"]["native"]},
+                         {("skills", "carried"), ("rules", "carried"), ("agents", "carried")})
+        self.approve(item)
+        entry = self.record()
+        self.assertEqual(self.held(), [])
+        self.assertEqual(self.install_holds(), [])
+        pkg = entry["package"]
+        self.assertEqual(pkg["harness"], "claude-code")
+        self.assertNotIn("target", pkg)
+        self.assertEqual({c["category"] for c in pkg["components"]}, {"carried"})
+        self.assertEqual(entry["summary"], f"web-discovery 1.0.0 approved for {USE!r} for project proj_web on "
+                                           "claude-code, on these exact contents, installed natively; it grants "
+                                           "no access")
+        self.assertIn("install.py web-discovery --scope project --dir PROJECT --harness claude-code --use "
+                      f"{shlex.quote(USE)} --audience proj_web --dry-run", entry["evidence"][-1]["command"])
+        errs = []
+        ck.check_results(pa.results_file("web-discovery", self.packs), errs.append)
+        self.assertEqual(errs, [])
+
+    def test_a_narrowed_or_unconfirmed_tools_list_holds_the_install_whatever_a_person_says(self):
+        self.review_pack("claude-code", "grok-build", "github-copilot")
+        for harness, state in (("grok-build", "narrowed"), ("github-copilot", "unconfirmed")):
+            with self.subTest(harness=harness):
+                self.harness = harness
+                self.approve(self.request())
+                held = self.held()
+                self.assertTrue(held[0].startswith(f"it isn't qualified for {harness}: every control must be "
+                                                   "enforced there as written"), held)
+                self.assertIn(f"agents explore and code-review are {state}", held[0])
+                with self.assertRaisesRegex(ValueError, "isn't qualified"):
+                    self.record()
+
+    def test_a_harness_the_pack_doesnt_list_is_refused(self):
+        self.harness = "codex"
+        self.review_pack("claude-code")
+        self.assertEqual(self.held(), ["harness codex: the pack doesn't list it (it lists claude-code)"])
+        with self.assertRaisesRegex(ValueError, "the pack doesn't list it"):
+            self.request()
+
+    def test_a_package_approval_doesnt_open_an_install(self):
+        """Approving the codex export says nothing about what the native install writes."""
+        self.ship()
+        self.assertEqual(self.held(), [])
+        self.harness = "codex"
+        self.assertTrue(any("no person has approved" in h for h in self.install_holds()))
+
+    def test_a_changed_harness_entry_needs_a_fresh_approval(self):
+        self.harness = "claude-code"
+        self.review_pack("claude-code")
+        self.approve(self.request())
+        self.record()
+        self.assertEqual(self.held(), [])
+        registry = self.tmp / "house" / "harnesses.json"
+        reg = json.loads(registry.read_text())
+        next(h for h in reg["harnesses"] if h["id"] == "claude-code")["tier"] = "changed"
+        registry.write_text(json.dumps(reg))
+        self.assertTrue(any("no person has approved" in h for h in self.held()))
 
 
 ENGINE_WRITES = {"append_audit": ("entry", 0), "append_anchored": ("entry", 0)}  # the engine's

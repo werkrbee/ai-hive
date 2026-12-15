@@ -268,7 +268,7 @@ fi
 # --scope project (#478): without an approval named it's refused, with one it's held.
 out=$(python3 hives/plugins-hive/scripts/install.py --dir "$proj" --hives-dir hives --dry-run 2>&1); code=$?
 out2=$(python3 hives/plugins-hive/scripts/install.py --dir "$proj" --hives-dir hives --dry-run \
-  --target codex --use "CI smoke" --audience proj_ci --state-dir "$sandbox/approval/runs" 2>&1); code2=$?
+  --harness claude-code --use "CI smoke" --audience proj_ci --state-dir "$sandbox/approval/runs" 2>&1); code2=$?
 if [ "$code" -eq 1 ] && printf '%s\n' "$out" | grep -q '^Refused: with no --scope' \
   && [ "$code2" -eq 1 ] && printf '%s\n' "$out2" | grep -q '^Held: werkrbee-core isn.t approved .* for project proj_ci'; then
   pass "plugins-hive install.py holds a no-scope install into a project like project scope"
@@ -279,7 +279,7 @@ fi
 # A project-scope install writes only an approved package: with an empty review queue the
 # approval check holds it, says why, and nothing is written.
 out=$(python3 hives/plugins-hive/scripts/install.py --scope project --dir "$proj" --hives-dir hives --dry-run \
-  --target codex --use "CI smoke" --audience proj_ci --state-dir "$sandbox/approval/runs" 2>&1); code=$?
+  --harness claude-code --use "CI smoke" --audience proj_ci --state-dir "$sandbox/approval/runs" 2>&1); code=$?
 if [ "$code" -eq 1 ] && printf '%s\n' "$out" | grep -q '^Held: werkrbee-core' \
   && printf '%s\n' "$out" | grep -q 'Refused: nothing was installed'; then
   pass "plugins-hive install.py --scope project holds an unapproved package"

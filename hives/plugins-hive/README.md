@@ -88,7 +88,7 @@ cd ai-hive/hives/plugins-hive
 # Install the whole pack into one project, for whoever works in it, once a person has
 # approved it for that use and audience (see the owner's guide below)
 python3 scripts/install.py werkrbee-core --scope project --dir /path/to/project \
-  --target codex --audience proj_web --use "Outcome discovery in the web team's project"
+  --harness claude-code --audience proj_web --use "Outcome discovery in the web team's project"
 
 # The same with --dry-run shows the plan and changes nothing; an unapproved package is
 # refused there too, with what holds it back
@@ -112,7 +112,7 @@ or copying files doesn't make an install organization-managed.
 Without `--scope`, skills go to your personal folders and everything else to `--dir`, as
 before. The plan says so, and that company skills installed this way reach every project
 you open. Whatever it would put into the project (rules, MCP servers, agents, knowledge or
-plans) takes the same approval check as `--scope project`, so it needs `--target`, `--use`
+plans) takes the same approval check as `--scope project`, so it needs `--harness`, `--use`
 and `--audience`, and is held until a person approves; leaving out `--scope` doesn't get
 around the check (#478). A pack with only skills writes your personal folders and needs no
 approval.
@@ -206,8 +206,23 @@ already there. Exporting publishes and distributes nothing.
 ## Approving a package: the owner's guide
 
 `package_approval.py` is how a skill you wrote for yourself becomes something other people
-may use. An approval covers one package's exact contents for one target, one use, one scope
-and one audience, and grants nothing else.
+may use. An approval covers one package's exact contents for one use, one scope and one
+audience, and grants nothing else. It is one of two kinds:
+
+- an **install approval** (`--harness`) covers what `install.py` writes for one harness, in
+  that harness's own files. It's the one `install.py` asks for.
+- a **package approval** (`--target`) covers an Agent Plugins export for one target, for
+  distributing the package. `install.py` doesn't ask for it, and it doesn't stand in for an
+  install approval.
+
+An install approval qualifies only where every component lands with its control enforced as
+written (`DESIGN.md`, #528). A control that is narrowed, lost, or that the harness isn't
+confirmed to honor holds it. For `werkrbee-core`, Claude Code qualifies: it carries the
+Charter, the review agents' `Read, Grep, Glob` and the MCP servers as written. Grok Build
+doesn't, since its agent files take only `readonly: true`, which is narrower than that list.
+GitHub Copilot is unconfirmed: its agent files take Claude Code's tool names unchanged, and
+whether Copilot honors them isn't established. agents-hive's `install.py --report` prints the
+same answer for each agent and harness.
 
 The audience is an opaque ID, such as a project or group ID like `proj_web`, never a name,
 team name or email address. Release records are committed to the repository, so whatever
@@ -219,7 +234,9 @@ choosing an ID that names no one is up to you.
 **What you review.** `request` puts the package in workflows-hive's review queue, where a
 person sees everything the approval would cover:
 - the owner;
-- the target and whether the export qualifies there (`export_pack.py`);
+- the harness, and for each component whether the native install carries it there:
+  carried, narrowed, lost or unconfirmed (`install_plan.py`'s native report); or, for a
+  package approval, the target and whether the export qualifies there (`export_pack.py`);
 - each component with its digest, and the dependencies it brings;
 - the access it needs, such as each MCP server's command and the environment variables it
   reads;
@@ -235,13 +252,13 @@ the latest `createdAt`, which can run ahead of the clock (workflows-hive's `DESI
 queue item the log doesn't name never counts ahead of one it names.
 
 ```bash
-python3 scripts/package_approval.py request web-discovery --target codex --scope project \
+python3 scripts/package_approval.py request web-discovery --harness claude-code --scope project \
   --audience proj_web --use "Outcome discovery in the web team's project" --owner usr_owner \
   --review "PR 123 with its Patricia verdict"
 python3 ../workflows-hive/scripts/review_queue.py approve <id>
-python3 scripts/package_approval.py record web-discovery --target codex --scope project \
+python3 scripts/package_approval.py record web-discovery --harness claude-code --scope project \
   --audience proj_web --use "Outcome discovery in the web team's project" --owner usr_owner
-python3 scripts/package_approval.py status web-discovery --target codex --scope project \
+python3 scripts/package_approval.py status web-discovery --harness claude-code --scope project \
   --audience proj_web --use "Outcome discovery in the web team's project" --dir /path/to/project
 ```
 
@@ -255,20 +272,21 @@ what holds the use back:
   from the queue, or a queue file that can't be read;
 - an audit log that fails knowledge-hive's `check_audit.py`, one cut short before its last
   package entry included;
-- a target that doesn't qualify;
+- a harness or target that doesn't qualify;
 - a scope no harness can honor (organization scope always, today);
 - a revocation;
 - or no release record yet.
 
 `install.py` asks the same question before it writes at a shared scope. With
-`--scope project` it needs `--target`, `--use` and `--audience` as the approval names
-them, and it refuses to write, printing the reasons, while anything holds the use back.
+`--scope project` it needs `--harness`, `--use` and `--audience` as the approval names
+them, writes for that harness only, prints what the harness enforces for each component,
+and refuses to write, printing the reasons, while anything holds the use back.
 It reads the same queue and audit log as `package_approval.py`, and takes the same
 `--state-dir`, `--queue-dir` and `--audit`. `--scope personal` doesn't ask.
 
 ```bash
 python3 scripts/install.py web-discovery --scope project --dir /path/to/project \
-  --target codex --audience proj_web --use "Outcome discovery in the web team's project"
+  --harness claude-code --audience proj_web --use "Outcome discovery in the web team's project"
 ```
 
 The audit log is the record and the queue is a copy. The log's chain catches an entry
@@ -304,7 +322,8 @@ record never claims provenance it doesn't have.
 
 **Update.** Any material change is a new configuration that needs a fresh approval, even
 under the same version. That means a change to a skill, reference, linked file, dependency,
-server setting, target profile, scope, audience or use. A version label or a local hash is
+server setting, harness entry in `harnesses.json`, native report, target profile, scope,
+audience or use. A version label or a local hash is
 never proof that contents are unchanged. There is no exception path that keeps an old
 approval: a person approves the changed contents, saying why, through the same queue.
 
@@ -479,7 +498,7 @@ repos are archived. If your hives live somewhere else, pass that directory with
 3. Update the packs table above.
 4. Install it: `python3 scripts/install.py <name> --scope personal`, or, once a person has
    approved it for a project's audience, `python3 scripts/install.py <name> --scope project
-   --dir /path/to/project --target … --use … --audience …`.
+   --dir /path/to/project --harness … --use … --audience …`.
 
 `check_pack.py` is the one checker. `install.py` runs it before calling any hive's
 installer, so a pack it refuses changes nothing in the product. A pass means the pack's
