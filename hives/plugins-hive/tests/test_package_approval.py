@@ -14,6 +14,7 @@ import functools
 import importlib.util
 import io
 import json
+import shlex
 import shutil
 import socket
 import sys
@@ -817,8 +818,11 @@ class InstallApproval(unittest.TestCase):
         self.assertEqual(pkg["harness"], "claude-code")
         self.assertNotIn("target", pkg)
         self.assertEqual({c["category"] for c in pkg["components"]}, {"carried"})
-        self.assertIn("install.py web-discovery --scope project --harness claude-code --dry-run",
-                      entry["evidence"][-1]["command"])
+        self.assertEqual(entry["summary"], f"web-discovery 1.0.0 approved for {USE!r} for project proj_web on "
+                                           "claude-code, on these exact contents, installed natively; it grants "
+                                           "no access")
+        self.assertIn("install.py web-discovery --scope project --dir PROJECT --harness claude-code --use "
+                      f"{shlex.quote(USE)} --audience proj_web --dry-run", entry["evidence"][-1]["command"])
         errs = []
         ck.check_results(pa.results_file("web-discovery", self.packs), errs.append)
         self.assertEqual(errs, [])

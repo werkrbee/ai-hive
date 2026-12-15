@@ -122,12 +122,15 @@ def main(argv=None):
             print(f"{dest}: {state}")
         sys.exit(0 if all(s == "unchanged" for _, s in states) else 1)
     print(install_plan.preview(plan) + "\n")
+    uncarried = []
     if args.harness and not plan["unsupported"]:
         print(f"What {args.harness} enforces, as its files carry each component:")
         for r in install_plan.native(plan, hives_dir):
             what = "knowledge-hive's template" if r["kind"] == "knowledge" else \
                 f"{install_plan.SINGULAR[r['kind']]} {r['name']}"
             print(f"  {r['state']:<11} {what}: {r['why']}")
+            if r["state"] != "carried":
+                uncarried.append(what)
         print()
     if plan["unsupported"]:
         print("Refused: nothing was installed.", file=sys.stderr)
@@ -169,6 +172,12 @@ def main(argv=None):
             print("Refused: nothing was installed. package_approval.py status says the same.", file=sys.stderr)
             sys.exit(1)
         print(f"Approved: {args.pack} for {args.use!r} for {gate} {args.audience} on {args.harness}.\n")
+        # The approval is judged against an empty project; this project's own files can still keep a
+        # component from carrying, such as an .mcp.json that isn't valid JSON, which mcp-hive leaves alone.
+        if uncarried:
+            print(f"Refused: in this project, {args.harness} wouldn't carry {', '.join(uncarried)} as written "
+                  "(see above), and nothing was installed.", file=sys.stderr)
+            sys.exit(1)
     if install_plan.conflicts(plan) and not args.replace:
         print("Refused because of the conflicts above: nothing was installed. Pass --replace to overwrite them.",
               file=sys.stderr)

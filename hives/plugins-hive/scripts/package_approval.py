@@ -54,6 +54,7 @@ import hashlib
 import importlib.util
 import json
 import os
+import shlex
 import sys
 import tempfile
 from datetime import datetime, timezone
@@ -167,8 +168,10 @@ def native_content(path, harness, scope, hives=HIVES):
                for c in p["components"]]
     cfg = digest({"install": harness, "pack": hashlib.sha256(Path(path).read_bytes()).hexdigest(),
                   "registry": digest(entry), "components": comps, "native": rows, "access": access})
-    report = {"qualified": all(r["state"] == "carried" for r in rows), "native": rows, "problems": [],
-              "static": [], "components": comps}
+    # Every component must have a state, and every state be carried: one the install can't place
+    # (no entry in the report) isn't carried either.
+    report = {"qualified": bool(rows) and all(c["category"] == "carried" for c in comps), "native": rows,
+              "problems": [], "static": [], "components": comps}
     return cfg, {"report": report, "components": comps, "closure": closure, "access": access}
 
 
@@ -507,14 +510,16 @@ def record(name, target, use, scope, audience, owner, items, at=None, hives=HIVE
     entry = {"id": next_id(rpath, at[:10], name), "at": at, "kind": "release",
              "subject": f"{name} {pack['version']} for {where}",
              "outcome": "passed",
-             "summary": f"{name} {pack['version']} approved for {use!r} for {scope} {audience} on {target}, "
+             "summary": f"{name} {pack['version']} approved for {use!r} for {scope} {audience} on {where}, "
                         f"on these exact contents{', installed natively' if harness else ''}; it grants no access",
              "evidence": [{"kind": "note", "text": f"review queue item {item['id']}, approved by "
                                                    f"{item['answer']['by']} via {item['answer']['via']}"},
                           {"kind": "note", "text": f"review: {item['present'].get('review', 'not given')}"},
                           {"kind": "command", "command":
-                              f"python3 hives/plugins-hive/scripts/install.py {name} --scope {scope} --harness {harness} "
-                              "--dry-run" if harness else
+                              f"python3 hives/plugins-hive/scripts/install.py {name} --scope {scope}"
+                              + (" --dir PROJECT" if scope != "personal" else "")
+                              + f" --harness {harness} --use {shlex.quote(use)} --audience {audience} --dry-run"
+                              if harness else
                               f"python3 hives/plugins-hive/scripts/export_pack.py {name} --target {target}"}],
              "package": {"package": name, "version": pack["version"], "config": cfg,
                          **({"harness": harness} if harness else {"target": target}),

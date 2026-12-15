@@ -291,8 +291,9 @@ class CarryingTest(unittest.TestCase):
     def test_each_harness_carries_narrows_loses_or_leaves_it_unconfirmed(self):
         for harness, state in (("claude-code", "carried"), ("grok-build", "narrowed"), ("codex", "lost"),
                                ("github-copilot", "unconfirmed"), ("gemini-cli", "lost"), ("agents", "lost"),
-                               ("databricks-genie-code", "lost"), ("kiro", "carried"), ("devin-desktop", "carried"),
-                               ("cline", "carried"), ("opencode", "narrowed"), ("goose", "narrowed")):
+                               ("databricks-genie-code", "lost"), ("kiro", "unconfirmed"),
+                               ("devin-desktop", "unconfirmed"), ("cline", "unconfirmed"), ("opencode", "narrowed"),
+                               ("goose", "narrowed")):
             with self.subTest(harness=harness):
                 self.assertEqual(install.carrying(self.READER, harness)[0], state)
 
@@ -307,6 +308,19 @@ class CarryingTest(unittest.TestCase):
         state, why = install.carrying({"tools": "Read, NotebookEdit"}, "kiro")
         self.assertEqual(state, "narrowed")
         self.assertIn("notebookedit", why)
+
+    def test_only_a_confirmed_harness_carries_a_list_in_its_own_names(self):
+        state, why = install.carrying(self.READER, "kiro")
+        self.assertEqual(state, "unconfirmed")
+        self.assertIn("isn't established", why)
+
+    def test_a_native_name_broader_than_the_list_is_narrowed(self):
+        """Kiro's web grants web search as well as fetch, and its read grants Read with Grep."""
+        for tools, wider in (("WebFetch", "websearch"), ("Grep, Glob", "read")):
+            with self.subTest(tools=tools):
+                state, why = install.carrying({"tools": tools}, "kiro")
+                self.assertEqual(state, "narrowed")
+                self.assertIn(f"also grant {wider}", why)
 
     def test_an_agent_without_a_tools_list_has_nothing_to_carry(self):
         for harness in ("claude-code", "grok-build", "codex"):

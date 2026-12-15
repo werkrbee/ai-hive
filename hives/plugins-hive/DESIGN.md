@@ -147,12 +147,15 @@ can follow later if a product needs a distributable Grok Build plugin.
 - **Agents.** Claude Code is the one harness recorded as enforcing a tools list as written.
   GitHub Copilot is unconfirmed. Grok Build's `readonly: true` is narrowed, and an agent
   that can write gets no `readonly`, so its list is lost there. Codex and Antigravity lose
-  the list. Devin, Kiro and Cline carry it in their own names, and narrow it where a tool has
-  no name there. OpenCode's deny rules and Goose's extensions are narrowed. agents-hive's
-  installer now warns for Grok Build and GitHub Copilot too.
+  the list. Devin, Kiro and Cline take it in their own names, which is unconfirmed until it's
+  shown they enforce it, and narrowed where a tool has no name there or a name grants more than
+  the list (Kiro's `web` also allows web search). OpenCode's deny rules and Goose's extensions
+  are narrowed. agents-hive's installer now warns for Grok Build and GitHub Copilot too.
 - **One harness.** `install.py --harness` limits the plan and every hive's installer to that
-  harness, and a harness the pack doesn't list is refused. projects-hive's `init.py` takes
-  the same option.
+  harness, and a harness the pack doesn't list is refused. The approval is judged against an
+  empty project, so `install.py` also refuses a shared install where the project's own files
+  would keep a component from carrying, such as an `.mcp.json` that isn't valid JSON.
+  projects-hive's `init.py` takes the same option.
 - **The export.** It's unchanged except for one fix: Grok Build's profile lists
   `${PLUGIN_ROOT}` and `${PLUGIN_DATA}` under `components.mcp.unexpanded`, and a server
   that needs either doesn't carry there. No server uses them today. Both profiles carry the

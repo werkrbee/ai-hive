@@ -382,6 +382,18 @@ class Gate(Fixture):
         self.assertTrue((self.proj / ".claude/agents/explore.md").is_file())
         self.assertFalse((self.proj / ".cursor").exists(), "an approval for claude-code wrote grok-build's files")
 
+    def test_a_project_whose_own_files_keep_a_server_from_carrying_is_refused(self):
+        """The approval is judged against an empty project; an .mcp.json that isn't valid JSON
+        here would leave the pack's server out, so the install is refused."""
+        self.fields = {"skills": ["discover-outcomes"], "mcp": ["git"]}
+        self.approve(self.request())
+        self.record()
+        (self.proj / ".mcp.json").write_text("{not json")
+        code, out = self.gated()
+        self.assertEqual(code, 1, out)
+        self.assertIn("Refused: in this project, claude-code wouldn't carry MCP server git as written", out)
+        self.assertEqual(sorted(files(self.proj)), [".mcp.json"])
+
     def test_review_agents_on_grok_build_are_held_as_narrowed(self):
         fields = {"skills": ["discover-outcomes"], "agents": ["explore"], "harnesses": ["claude-code", "grok-build"]}
         code_out = self.gated("--harness", "grok-build", "--use", USE, "--audience", "proj_web", **fields)

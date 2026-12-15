@@ -300,9 +300,17 @@ def carrying(fm, harness):
         return "narrowed", ("a Goose recipe lists extensions, not tools: " +
                             (unenforced(fm, h) or "the extensions that stand in for its tools"))
     if h in NATIVE_TOOLS:
-        if translatable(fm, h):
-            return "carried", f"tools as {NATIVE_TOOLS[h][0]}, in {h}'s own names"
-        return "narrowed", unenforced(fm, h)
+        if not translatable(fm, h):
+            return "narrowed", unenforced(fm, h)
+        key, names = NATIVE_TOOLS[h]
+        granted = {n.strip() for t in tools for n in names[t].split(",")}
+        wider = sorted({t for t, n in names.items() if t not in tools
+                        and granted & {x.strip() for x in n.split(",")}})
+        if wider:
+            return "narrowed", (f"{h}'s names are broader than the list: its {key} also grant "
+                                f"{', '.join(wider)}, which the agent's tools ({fm['tools']}) don't")
+        return "unconfirmed", (f"tools as {key}, in {h}'s own names; whether {h} enforces that list "
+                               "isn't established")
     if "tools" in keys:
         return "unconfirmed", (f"{h}'s agent files take a tools key, and Claude Code's names go there "
                                f"unchanged; whether {h} honors them isn't established")
