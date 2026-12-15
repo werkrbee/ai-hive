@@ -13,6 +13,7 @@ import contextlib
 import importlib.util
 import io
 import os
+import shlex
 import shutil
 import subprocess
 import sys
@@ -61,12 +62,17 @@ class Init(unittest.TestCase):
         def run(cmd, check=False, **kw):
             if cmd[:2] == ["python3", str(PLUGINS / "scripts" / "install.py")]:
                 self.calls.append(cmd)
-                try:
-                    pi.main(cmd[2:])
-                    code = 0
-                except SystemExit as e:
-                    code = e.code or 0
-                return subprocess.CompletedProcess(cmd, code, "", "")
+                said, errs = io.StringIO(), io.StringIO()
+                # init.py captures a dry run's output to name the target in it; capture it here too.
+                quiet = kw.get("capture_output")
+                with contextlib.redirect_stdout(said) if quiet else contextlib.nullcontext(), \
+                        contextlib.redirect_stderr(errs) if quiet else contextlib.nullcontext():
+                    try:
+                        pi.main(cmd[2:])
+                        code = 0
+                    except SystemExit as e:
+                        code = e.code or 0
+                return subprocess.CompletedProcess(cmd, code, said.getvalue(), errs.getvalue())
             if kw:  # the approval check's own git and export calls
                 return REAL_RUN(cmd, check=check, **kw)
             done = REAL_RUN(cmd, check=False, capture_output=True, text=True)
@@ -86,7 +92,8 @@ class Init(unittest.TestCase):
         return code, out.getvalue() + err.getvalue()
 
     def home_files(self):
-        return [f for f in files(self.home) if not f.startswith("Library/")]
+        # macOS's own python3 caches bytecode there when the hive installers run.
+        return [f for f in files(self.home) if not f.startswith("Library/Caches/com.apple.python/")]
 
     def test_an_approved_scaffold_installs_into_the_project_for_the_named_harness_only(self):
         code, out = self.scaffold("--harness", "claude-code", "--use", "Fixture work", "--audience", "proj_fixture")
@@ -154,8 +161,21 @@ class Init(unittest.TestCase):
         self.assertIn("What claude-code enforces", out)
         self.assertNotIn("What grok-build", out)
         self.assertNotIn("isn't a directory", out)
+        self.assertIn(f"Where it goes: {self.proj}", out)
+        self.assertNotIn("init-dry-run-", out)
         self.assertFalse(self.proj.exists())
         self.assertEqual(self.home_files(), [])
+
+    def test_a_printed_command_runs_as_printed_with_a_space_in_the_path(self):
+        self.proj = self.tmp / "my project"
+        for extra in ((), ("--dry-run",), ("--dry-run", "--harness", "claude-code", "--use", "Fixture work",
+                                          "--audience", "proj_fixture")):
+            code, out = self.scaffold(*extra)
+            self.assertEqual(code, 0, out)
+            line = next(l for l in out.splitlines() if "install.py werkrbee-core" in l)
+            argv = shlex.split(line.lstrip(" $"))
+            self.assertEqual(argv[argv.index("--dir") + 1], str(self.proj), line)
+            shutil.rmtree(self.proj, ignore_errors=True)
 
 
 if __name__ == "__main__":

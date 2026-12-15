@@ -134,12 +134,17 @@ def main(argv=None):
     finally:
         if args.dry_run:
             shutil.rmtree(stage, ignore_errors=True)
+            if stage.exists():
+                print(f"warning: couldn't remove the dry run's temporary copy at {stage}", file=sys.stderr)
 
 
 def install(args, sc, named, target, stage):
     """2) install the pack via plugins-hive, into stage (the target itself, but for a dry run)."""
     def shown(text):
         return text.replace(str(stage), str(target))
+
+    def command(args_):  # the target in place of the stand-in, before quoting
+        return shlex.join([str(target) if a == str(stage) else a for a in args_])
 
     hives_dir = resolve_hives_dir(args.hives_dir)
     plugins = hives_dir / "plugins-hive"
@@ -152,7 +157,7 @@ def install(args, sc, named, target, stage):
         print(f"\n{sc['pack']} wasn't installed: a project install writes only a package a person approved for "
               "that use and audience. Once a person has approved it (plugins-hive's README, \"Approving a package\"), "
               "install it with:")
-        print("  " + shown(shlex.join(cmd + ["--harness", "HARNESS", "--use", "USE", "--audience", "AUDIENCE"])))
+        print("  " + command(cmd + ["--harness", "HARNESS", "--use", "USE", "--audience", "AUDIENCE"]))
         print(f"\nInitiative '{args.name}' {'would be ' if args.dry_run else ''}created at {target}, without its pack")
         return
     cmd += ["--harness", args.harness, "--use", args.use, "--audience", args.audience]
@@ -162,13 +167,13 @@ def install(args, sc, named, target, stage):
     if not (plugins / "scripts/install.py").is_file():
         msg = f"plugins-hive not found at {plugins}"
         if args.dry_run:
-            print(f"\n[dry-run] would run: {shown(shlex.join(cmd))}  ({msg})")
+            print(f"\n[dry-run] would run: {command(cmd)}  ({msg})")
         else:
             print(f"WARNING: {msg}; scaffold created but pack not installed.", file=sys.stderr)
             print("Clone ai-hive and run this from its hives/projects-hive, or pass --hives-dir.", file=sys.stderr)
             sys.exit(2)
     else:
-        print("\n$ " + shown(shlex.join(cmd)), flush=True)
+        print("\n$ " + command(cmd), flush=True)
         if args.dry_run:
             done = subprocess.run(cmd, capture_output=True, text=True)
             sys.stdout.write(shown(done.stdout))

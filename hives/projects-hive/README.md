@@ -88,11 +88,13 @@ you really mean to.
    run once a person has approved it (plugins-hive's README, "Approving a package: the
    owner's guide").
 
-With `--dry-run`, `init.py` writes nothing. It shows the files it would create and the pack's
-plan for the new project: what each component is, where it would be written, and what each of
-the pack's harnesses would enforce as its files carry it. A project install can be approved
-only for a harness that carries every component. With an approval named, the dry run is
-plugins-hive's own dry run for that harness, including the approval check.
+With `--dry-run`, `init.py` writes nothing in the new project's place or your home folder:
+it plans against a temporary copy of the template, which it then removes. It shows the
+files it would create and the pack's plan for the new project: what each component is,
+where it would be written, and what each of the pack's harnesses would enforce as its files
+carry it. A project install can be approved only for a harness that carries every
+component. With an approval named, the dry run is plugins-hive's own dry run for that
+harness, including the approval check.
 
 Once the pack is installed, the result is a project with `AGENTS.md`/`CLAUDE.md` (the
 charter), MCP configs, the review agents, a `knowledge/` directory to keep its state, and
