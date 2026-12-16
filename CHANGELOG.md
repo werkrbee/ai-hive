@@ -1,5 +1,27 @@
 # Changelog
 
+## [0.35.0](https://github.com/werkrbee/ai-hive/compare/v0.34.0...v0.35.0) (2026-12-15)
+
+
+### ⚠ BREAKING CHANGES
+
+* **plugins-hive:** plugins-hive's install.py and projects-hive's init.py take --harness instead of --target to name an approval, and package_approval.install_holds takes a harness.
+
+### Features
+
+* **plugins-hive:** approve an install per harness by what its native files enforce ([#531](https://github.com/werkrbee/ai-hive/issues/531)) ([64637cc](https://github.com/werkrbee/ai-hive/commit/64637ccaf545d8eb13b16c906014e59c115e1b01)), closes [#528](https://github.com/werkrbee/ai-hive/issues/528)
+* **projects-hive:** show a scaffold's pack plan and test it installs only into the project ([#532](https://github.com/werkrbee/ai-hive/issues/532)) ([15f30c4](https://github.com/werkrbee/ai-hive/commit/15f30c4552b150610347b83fd47ec32e4530b93c)), closes [#455](https://github.com/werkrbee/ai-hive/issues/455) [#423](https://github.com/werkrbee/ai-hive/issues/423)
+
+
+### Bug fixes
+
+* **skills-hive:** quote barry's and patricia's metadata so they pass Agent Skills ([#527](https://github.com/werkrbee/ai-hive/issues/527)) ([7c2ee32](https://github.com/werkrbee/ai-hive/commit/7c2ee32c23d5f88076049c749b98751471d36b71))
+
+
+### Documentation
+
+* **plugins-hive:** decide how a pack's controls reach a product ([#528](https://github.com/werkrbee/ai-hive/issues/528)) ([#530](https://github.com/werkrbee/ai-hive/issues/530)) ([b3900e3](https://github.com/werkrbee/ai-hive/commit/b3900e3ab54aecf2d1bf3de34b6fd3ac4ef95d94))
+
 ## [0.34.0](https://github.com/werkrbee/ai-hive/compare/v0.33.0...v0.34.0) (2026-12-14)
 
 
