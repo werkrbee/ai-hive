@@ -72,6 +72,7 @@ NOT_STRING = re.compile(r"^(?:true|false|yes|no|on|off|null|~|[-+]?\d+(?:\.\d+)?
 REFERENCE = re.compile(r"(?<![\w/.-])((?:references|scripts|assets)/[A-Za-z0-9._/-]*[A-Za-z0-9_/-])")
 PLACEHOLDER = re.compile(r"\$\{([A-Za-z_][A-Za-z0-9_]*)\}")
 LOOPBACK = {"localhost", "127.0.0.1", "::1"}
+TRANSPORTS = ("stdio", "streamable-http", "sse")
 
 
 def sha256(path):
@@ -99,11 +100,36 @@ def profile_errors(name, prof, registry):
         if kind not in ("skills", "mcp") or c.get("support") != "portable" or not c.get("evidence"):
             errs.append(f"components.{kind}: Agent Plugins 1.0.0 standardizes only skills and mcp, "
                         "each claimed as portable with evidence")
+    errs += transport_errors(prof["components"].get("mcp"))
     for kind, e in prof["extensions"].items():
         if not NAMESPACE.match(e.get("namespace", "")) or not e.get("evidence") or not e.get("source"):
             errs.append(f"extensions.{kind}: an extension needs a reverse-domain namespace, evidence and a source")
     if not prof["native"].startswith("not verified") and not prof.get("native_runs"):
         errs.append("native behavior is claimed without a recorded run")
+    return errs
+
+
+def transport_errors(mcp):
+    """A transport is claimed to load, or not to, only with a quote, a source and a date (#464)."""
+    if not mcp:
+        return []
+    errs, listed = [], {}
+    for key in ("transports", "unsupported"):
+        for t in mcp.get(key, []):
+            if t not in TRANSPORTS:
+                errs.append(f"components.mcp.{key}: {t!r} isn't an Agent Plugins transport ({', '.join(TRANSPORTS)})")
+            if t in listed:
+                errs.append(f"components.mcp: {t} is in both transports and unsupported")
+            listed[t] = key
+    for t in listed:
+        e = mcp.get("transport_evidence", {}).get(t, {})
+        if not e.get("quote") or not str(e.get("source", "")).startswith("https://"):
+            errs.append(f"components.mcp: {t} needs transport_evidence with a quote and an https source")
+    extra = set(mcp.get("transport_evidence", {})) - set(listed)
+    if extra:
+        errs.append(f"components.mcp.transport_evidence names {', '.join(sorted(extra))}, which no list claims")
+    if listed and not re.match(r"^\d{4}-\d{2}-\d{2}$", str(mcp.get("transports_checked", ""))):
+        errs.append("components.mcp: transports need the date they were checked (transports_checked)")
     return errs
 
 
@@ -353,18 +379,20 @@ def simulate_load(bundle, profile, v=None):
         if v["mcp"]:
             out["mcp"].append(("all", "MCP disabled for the package: " + "; ".join(v["mcp"])))
         else:
-            transports = profile["components"].get("mcp", {}).get("transports", [])
+            mcp = profile["components"].get("mcp", {})
             for name, entry in json.loads((root / "mcp.json").read_text())["mcpServers"].items():
+                t = entry["type"]
                 if name in v["servers"]:
                     out["mcp"].append((name, "skipped: invalid entry"))
                 elif "mcp" not in profile["components"]:
                     out["mcp"].append((name, "ignored: the target documents no MCP support"))
-                elif not transports:
-                    out["mcp"].append((name, f"offered; whether {entry['type']} loads isn't documented"))
-                elif entry["type"] in transports:
-                    out["mcp"].append((name, f"would load over {entry['type']}"))
+                elif t in mcp.get("transports", []):
+                    out["mcp"].append((name, f"would load over {t}, which the target documents for a plugin"))
+                elif t in mcp.get("unsupported", []):
+                    out["mcp"].append((name, f"skipped: the target documents that {t} doesn't load from a plugin"))
                 else:
-                    out["mcp"].append((name, f"skipped: {entry['type']} isn't a documented transport"))
+                    # Silence isn't a refusal: a transport the docs don't name stays an open question.
+                    out["mcp"].append((name, f"offered; whether {t} loads from a plugin isn't documented"))
     return out
 
 

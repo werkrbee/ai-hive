@@ -2,14 +2,22 @@
   "harness": "grok-build",
   "checked": "2026-12-14",
   "level": "documented",
-  "sources": ["https://docs.grok.com/build/agents-window/plugins"],
+  "sources": ["https://docs.grok.com/build/agents-window/plugins",
+              "https://docs.grok.com/build/agents-window/reference/plugins",
+              "https://docs.grok.com/build/agents-window/mcp"],
   "format": {
     "agent_plugins": "1.0.0",
     "evidence": "\"Agent Plugins require a root plugin.json with the standard's schema identifier\"; skills and MCP servers work in Agent Plugins packages. The product's old plugins page redirects to this page, which names Grok Build and keeps its .cursor paths"
   },
   "components": {
     "skills": {"support": "portable", "evidence": "skills work in both Agent Plugins and Grok Build's own plugin format"},
-    "mcp": {"support": "portable", "transports": [], "unexpanded": ["PLUGIN_ROOT", "PLUGIN_DATA"], "evidence": "MCP servers work in both formats; which transports load isn't stated. Grok Build doesn't expand the standard's ${PLUGIN_ROOT} and ${PLUGIN_DATA} in mcp.json, and says to use ${CURSOR_PLUGIN_ROOT} instead"}
+    "mcp": {"support": "portable", "transports": ["stdio"], "transports_checked": "2026-12-17",
+            "transport_evidence": {
+              "stdio": {"source": "https://docs.grok.com/build/agents-window/reference/plugins",
+                        "quote": "Agent Plugins use the standard's schema and declare each server's transport; its Agent Plugin example server is \"type\": \"stdio\", \"command\": \"./bin/code-review\""}
+            },
+            "unexpanded": ["PLUGIN_ROOT", "PLUGIN_DATA"],
+            "evidence": "MCP servers work in both formats. The plugin reference shows stdio for an Agent Plugin and defers the rest to the standard's MCP reference; SSE and Streamable HTTP are documented only for the project's .cursor/mcp.json, not for a plugin, so they're left undocumented, not refused. Grok Build doesn't expand the standard's ${PLUGIN_ROOT} and ${PLUGIN_DATA} in mcp.json, and says to use ${CURSOR_PLUGIN_ROOT} instead"}
   },
   "extensions": {},
   "not_carried": {

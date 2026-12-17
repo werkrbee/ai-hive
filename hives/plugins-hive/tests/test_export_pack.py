@@ -302,6 +302,59 @@ class Validator(Base):
         self.assertEqual(sim["shell"], "skipped: invalid entry")
         self.assertIn("isn't documented", sim["ok"])
 
+    def transports_bundle(self):
+        servers = {"local": {"type": "stdio", "command": "uvx", "args": ["x"]},
+                   "remote": {"type": "streamable-http", "url": "https://tools.example.com/mcp"},
+                   "legacy": {"type": "sse", "url": "https://tools.example.com/sse"}}
+        b = self.bundle(mcp={"$schema": MCP_ID, "mcpServers": servers})
+        v = ex.validate(b)
+        self.assertEqual((v["mcp"], v["servers"]), ([], {}))
+        return b, v
+
+    def test_each_transport_loads_only_where_its_target_documents_it_for_a_plugin(self):
+        """#464: Codex documents streamable-http and Grok Build documents stdio; the rest stay open."""
+        b, v = self.transports_bundle()
+        expect = {"codex": {"remote": "would load", "local": "isn't documented", "legacy": "isn't documented"},
+                  "grok-build": {"local": "would load", "remote": "isn't documented", "legacy": "isn't documented"}}
+        for target, rows in expect.items():
+            with self.subTest(target=target):
+                sim = dict(ex.simulate_load(b, json.loads((ex.TARGETS / f"{target}.json").read_text()), v)["mcp"])
+                for server, says in rows.items():
+                    self.assertIn(says, sim[server], server)
+                    self.assertNotIn("skipped", sim[server], "silence in the docs isn't a refusal")
+
+    def test_a_transport_documented_as_not_loading_is_skipped(self):
+        b, v = self.transports_bundle()
+        profile = json.loads((ex.TARGETS / "codex.json").read_text())
+        mcp = profile["components"]["mcp"]
+        mcp["unsupported"] = ["sse"]
+        mcp["transport_evidence"]["sse"] = {"source": "https://example.com/docs", "quote": "SSE isn't supported"}
+        self.assertEqual(ex.transport_errors(mcp), [])
+        sim = dict(ex.simulate_load(b, profile, v)["mcp"])
+        self.assertEqual(sim["legacy"], "skipped: the target documents that sse doesn't load from a plugin")
+        self.assertIn("would load over streamable-http", sim["remote"])
+
+    def test_a_transport_claim_needs_a_quote_a_source_and_a_date(self):
+        base = {"support": "portable", "evidence": "x", "transports": ["stdio"], "transports_checked": "2026-12-17",
+                "transport_evidence": {"stdio": {"source": "https://example.com", "quote": "q"}}}
+        self.assertEqual(ex.transport_errors(base), [])
+        cases = {"no evidence": ({"transport_evidence": {}}, "needs transport_evidence"),
+                 "plain http source": ({"transport_evidence": {"stdio": {"source": "http://example.com", "quote": "q"}}},
+                                       "needs transport_evidence"),
+                 "no date": ({"transports_checked": ""}, "transports_checked"),
+                 "unknown transport": ({"transports": ["websocket"], "transport_evidence": {"websocket": {
+                     "source": "https://example.com", "quote": "q"}}}, "isn't an Agent Plugins transport"),
+                 "both lists": ({"unsupported": ["stdio"]}, "in both transports and unsupported"),
+                 "stray evidence": ({"transport_evidence": {"stdio": {"source": "https://example.com", "quote": "q"},
+                                                            "sse": {"source": "https://example.com", "quote": "q"}}},
+                                    "which no list claims")}
+        for case, (change, says) in cases.items():
+            with self.subTest(case=case):
+                errs = ex.transport_errors({**base, **change})
+                self.assertTrue(any(says in e for e in errs), errs)
+        self.assertEqual(ex.transport_errors({"support": "portable", "evidence": "x", "transports": []}), [],
+                         "an empty list needs no date: it claims nothing")
+
     def test_an_invalid_skill_is_skipped_alone(self):
         b = self.bundle(skills=("discover-outcomes", "patricia"))
         (b / "skills" / "patricia").rename(b / "skills" / "patricia-copy")
