@@ -411,7 +411,7 @@
       "tier": "top-ten",
       "rank": 4,
       "adapter": "grok-build",
-      "note": "Formerly Cursor; its docs name no maker. The cost sources moved to docs.grok.com with the rename; the cost was checked on 2026-11-19 against the earlier cursor.com pages and hasn't been re-read since.",
+      "note": "Formerly Cursor; its docs name no maker. The cost sources moved to docs.grok.com with the rename; the cost was re-read there on 2026-12-16.",
       "surfaces": {
         "skills": {"global": "~/.agents/skills", "project": ".cursor/skills", "windows_order": 4, "windows_detect": "~/.cursor"},
         "rules": {"project": ".cursor/rules/{name}.mdc", "windows_default_order": 3},
@@ -456,7 +456,7 @@
         }
       },
       "cost": {
-        "unit": "The X Subscription: Plus $8, Premium $30, Super $100, Ultra $200 a month, with a weekly pool for Grok Build's models; third-party models at API list price from prepaid credit (Premium and up); Teams $30, $100 or $200 a seat",
+        "unit": "The X Subscription: Plus $8, Premium $30, Super $100, Ultra $200 a month, with a weekly pool, shared with Grok, for the included Grok and Composer models; third-party models at API list price from prepaid credit (Premium and up); Teams $30, $100 or $200 a seat a month",
         "tokens": {
           "basis": "list",
           "fee": 0.25,
@@ -465,8 +465,8 @@
           "fee_exempt_below": 0.1,
           "models": ["claude-sonnet-5-5"]
         },
-        "sources": ["https://docs.grok.com/build/agents-window/models-and-pricing", "https://docs.grok.com/build/agents-window/account/teams/pricing"],
-        "checked": "2026-11-19"
+        "sources": ["https://docs.grok.com/build/agents-window/models-and-pricing", "https://docs.grok.com/build/agents-window/account/teams/pricing", "https://docs.grok.com/x-subscription/pricing"],
+        "checked": "2026-12-16"
       },
       "runs": [
         {
@@ -943,13 +943,13 @@
       "surfaces": {},
       "capabilities": {
         "mcp": {"supported": true, "path": "Tools > Add a tool > New tool > Model Context Protocol",
-                "source": "https://learn.microsoft.com/en-us/microsoft-copilot-studio/mcp-add-existing-server-to-agent", "checked": "2026-11-21"},
+                "source": "https://learn.microsoft.com/en-us/microsoft-copilot-studio/mcp-add-existing-server-to-agent", "checked": "2026-12-16"},
         "a2a": {"supported": true, "path": "Agents > Add agent > A2A agent",
-                "source": "https://learn.microsoft.com/en-us/microsoft-copilot-studio/add-agent-agent-to-agent", "checked": "2026-11-21"},
+                "source": "https://learn.microsoft.com/en-us/microsoft-copilot-studio/add-agent-agent-to-agent", "checked": "2026-12-16"},
         "openapi": {"supported": true, "path": "Tools > Add a tool > New tool > Custom connector (OpenAPI 2.0 only)",
-                    "source": "https://learn.microsoft.com/en-us/connectors/custom-connectors/define-openapi-definition", "checked": "2026-11-21"},
+                    "source": "https://learn.microsoft.com/en-us/connectors/custom-connectors/define-openapi-definition", "checked": "2026-12-16"},
         "auth": {"supported": true, "path": "OAuth 2.0 with user sign-in (delegated); no client credentials",
-                 "source": "https://learn.microsoft.com/en-us/microsoft-copilot-studio/mcp-add-existing-server-to-agent", "checked": "2026-11-21"}
+                 "source": "https://learn.microsoft.com/en-us/microsoft-copilot-studio/mcp-add-existing-server-to-agent", "checked": "2026-12-16"}
       },
       "cost": {
         "unit": "Copilot Credit, $0.01 pay-as-you-go or $200 a month for a pack of 25,000 ($0.008). On the standard harness: 1 a classic answer, 2 a generative answer, 5 an agent action, 10 tenant graph grounding, 13 per 100 agent-flow actions, plus 10 per 1,000 billed tokens when a reasoning model orchestrates; no charge to a user with a $30 Microsoft 365 Copilot seat, within fair use. The Microsoft Copilot harness bills tokens, tools and runtime from the first build, at no published rate",
@@ -961,7 +961,7 @@
           "https://www.microsoft.com/en-us/microsoft-365-copilot/pricing/copilot-studio",
           "https://learn.microsoft.com/en-us/microsoft-copilot-studio/agents-experience/billing-credit-overview"
         ],
-        "checked": "2026-11-21"
+        "checked": "2026-12-16"
       },
       "runs": [
         {
