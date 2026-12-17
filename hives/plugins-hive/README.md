@@ -192,7 +192,12 @@ pinned schemas in `schema/agent-plugins/1.0.0/`, the specification's normative r
 stay inside the package, including through links; one transport form per server; matching
 versions) and the [Agent Skills](https://agentskills.io/specification) constraints.
 **Simulated loading** is a scripted loader that follows the specification's discovery and
-failure rules with the target's documented support; it proves nothing about the client.
+failure rules with the target's documented support; it proves nothing about the client. An MCP
+server loads there only over a transport the target documents for a plugin's `mcp.json`, and is
+skipped only over one the target documents as not loading. Every other transport is reported as
+undocumented, because silence in the docs isn't a refusal. Today Codex documents
+`streamable-http` and Grok Build (formerly Cursor) documents `stdio`; each claim carries a quote,
+a source and the date checked (#464).
 **Native behavior** is a real load in the client, which no target records yet. Package-format
 validity and a usable configuration are separate answers.
 

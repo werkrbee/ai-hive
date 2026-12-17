@@ -12,7 +12,12 @@
   },
   "components": {
     "skills": {"support": "portable", "evidence": "portable packages discover skills from the root skills/ directory"},
-    "mcp": {"support": "portable", "transports": [], "evidence": "portable MCP servers are configured in root mcp.json with a transport type per server; which transports load isn't stated"}
+    "mcp": {"support": "portable", "transports": ["streamable-http"], "transports_checked": "2026-12-17",
+            "transport_evidence": {
+              "streamable-http": {"source": "https://developers.openai.com/plugins/build/plugins",
+                                  "quote": "the portable MCP format also declares a transport `type` for each server; its example server is \"docs\": { \"type\": \"streamable-http\", \"url\": \"https://example.com/mcp\" }"}
+            },
+            "evidence": "portable MCP servers are configured in root mcp.json with a transport type per server. The plugin guide shows streamable-http and names no other transport for a plugin's mcp.json, so stdio and sse are left undocumented, not refused"}
   },
   "extensions": {},
   "not_carried": {
