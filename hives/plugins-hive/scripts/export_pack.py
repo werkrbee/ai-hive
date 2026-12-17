@@ -133,6 +133,12 @@ def classify(kind, profile):
         kind, "Agent Plugins 1.0.0 has no component for it and the target documents no equivalent")
 
 
+def packaging(hives):
+    """mcp-hive's record of servers that can't be carried in a package, and why (#463)."""
+    path = Path(hives) / "mcp-hive" / "packaging.json"
+    return json.loads(path.read_text())["servers"] if path.is_file() else {}
+
+
 def mcp_entry(name, hives, profile=None):
     """(entry, problem): an mcp-hive server as an Agent Plugins mcp.json entry. The standard's
     ${PLUGIN_ROOT} and ${PLUGIN_DATA} count as expanded unless the target's profile lists them
@@ -146,6 +152,9 @@ def mcp_entry(name, hives, profile=None):
     entry = {"type": "stdio", "command": c["command"], "args": list(c.get("args", []))}
     if c.get("env"):
         entry["env"] = dict(c["env"])
+    record = packaging(hives).get(name)
+    if record and not record.get("carries", True):
+        return entry, f"{record['reason']} (mcp-hive/packaging.json, checked {record['checked']})"
     used = {v for s in entry["args"] + list(entry.get("env", {}).values()) for v in PLACEHOLDER.findall(s)}
     unexpanded = set(((profile or {}).get("components", {}).get("mcp") or {}).get("unexpanded", []))
     other = sorted(used - ({"PLUGIN_ROOT", "PLUGIN_DATA"} - unexpanded))
