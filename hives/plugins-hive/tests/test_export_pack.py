@@ -173,12 +173,30 @@ class Refused(Base):
         lost = {c["kind"]: c["control"] for c in r["components"] if c["category"] == "required/unsupported"}
         self.assertEqual(lost, {"agents": True, "workflows": True})
 
+    def test_filesystem_and_git_dont_carry_and_say_why_from_mcp_hive(self):
+        """#463: mcp-hive's packaging.json records why each can't name the workspace in a package."""
+        for name, why in (("filesystem", "Roots, which are deprecated as of MCP 2026-07-28"),
+                          ("git", "--repository is its only confinement")):
+            for target in ("codex", "grok-build"):
+                with self.subTest(server=name, target=target):
+                    r = self.export(target, skills=["discover-outcomes"], mcp=[name])
+                    server = [c for c in r["components"] if c["kind"] == "mcp"][0]
+                    self.assertEqual(server["category"], "required/unsupported")
+                    self.assertIn("Agent Plugins expands only ${PLUGIN_ROOT} and ${PLUGIN_DATA}", server["reason"])
+                    self.assertIn(why, server["reason"])
+                    self.assertIn("mcp-hive/packaging.json, checked ", server["reason"])
+                    self.assertFalse(r["qualified"])
+
     def test_a_server_needing_a_placeholder_agent_plugins_wont_expand_doesnt_carry(self):
-        r = self.export("codex", skills=["discover-outcomes"], mcp=["filesystem"])
-        server = [c for c in r["components"] if c["kind"] == "mcp"][0]
-        self.assertEqual(server["category"], "required/unsupported")
-        self.assertIn("${WORKSPACE}, which Agent Plugins never expands", server["reason"])
-        self.assertFalse(r["qualified"])
+        """A server with no packaging record still can't rely on a placeholder the standard never expands."""
+        spec = Path(tempfile.mkdtemp()) / "mcp.json"
+        self.addCleanup(shutil.rmtree, spec.parent, ignore_errors=True)
+        spec.write_text(json.dumps({"name": "local", "transport": "stdio",
+                                    "config": {"command": "demo", "args": ["${WORKSPACE}"]}}))
+        with mock.patch.object(ex.install_plan, "sources", return_value=spec):
+            profile, _ = ex.load_profile("codex")
+            _, problem = ex.mcp_entry("local", HIVES, profile)
+        self.assertIn("${WORKSPACE}, which Agent Plugins never expands", problem)
 
     def test_grok_build_doesnt_expand_the_standards_plugin_variables(self):
         """Grok Build's profile lists ${PLUGIN_ROOT} and ${PLUGIN_DATA} as unexpanded (#528)."""

@@ -580,6 +580,8 @@ run "rules-hive product policy tests" python3 -B -m unittest discover -s hives/r
 run "plugins-hive pack install tests" python3 -B -m unittest discover -s hives/plugins-hive/tests
 # projects-hive: a scaffold installs its pack into the project for the named harness, never home.
 run "projects-hive scaffold tests" python3 -B -m unittest discover -s hives/projects-hive/tests
+# mcp-hive: why filesystem and git don't carry in a package, and the install still fills in the workspace.
+run "mcp-hive packaging tests" python3 -B -m unittest discover -s hives/mcp-hive/tests
 # The harness registry: a matrix row's claims name their evidence, and the table is current.
 run "harness registry tests" python3 -B -m unittest discover -s scripts/tests
 # Harness conformance: install the House for every harness with install paths, from a copy

@@ -177,7 +177,8 @@ Each component the pack names gets one answer for the target:
 - **required/unsupported**: the pack needs it and the target documents no equivalent. An MCP
   server that relies on a placeholder Agent Plugins never expands, such as `${WORKSPACE}`, or
   on a Server Card fetched at install time lands here, as does a skill with a link to a file
-  outside it.
+  outside it. For mcp-hive's `filesystem` and `git`, the reason comes from mcp-hive's
+  `packaging.json` (#463).
 
 Rules, agents and workflows are controls: a ruleset is the pack's ground rules, an agent's
 tool limits are a data boundary, and a plan carries its approval gates. If one would be lost,

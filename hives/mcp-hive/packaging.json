@@ -1,0 +1,39 @@
+{
+  "about": "Why a local server can't be carried in an Agent Plugins package, per server. export_pack.py reports the reason; mcp-hive's own installer is unaffected and still fills in ${WORKSPACE}. Kept apart from servers/*/mcp.json so that an install approval's digest of a server file doesn't change with this record.",
+  "spec": "Agent Plugins 1.0.0 expands only ${PLUGIN_ROOT} and ${PLUGIN_DATA}, and a stdio server without cwd starts in the plugin root, so a package has no way to name the user's workspace.",
+  "servers": {
+    "filesystem": {
+      "carries": false,
+      "reason": "a packaged copy has no way to name the workspace: Agent Plugins expands only ${PLUGIN_ROOT} and ${PLUGIN_DATA}. Without a directory argument the server takes its folders from the client's Roots, which are deprecated as of MCP 2026-07-28, the revision mcp-hive targets; on such a connection a server started with none answers every tool call with an error",
+      "sources": [
+        "https://agent-plugins.org/specification",
+        "https://github.com/modelcontextprotocol/servers/blob/main/src/filesystem/README.md"
+      ],
+      "quotes": [
+        "The args, env, and cwd fields in a stdio server configuration MUST support ${PLUGIN_ROOT} and ${PLUGIN_DATA} expansion.",
+        "When cwd is omitted, clients MUST use the plugin root as the subprocess working directory.",
+        "A server started with none answers every tool call on such a connection with an error saying so."
+      ],
+      "checked": "2026-12-17"
+    },
+    "git": {
+      "carries": false,
+      "reason": "a packaged copy has no way to name the workspace: Agent Plugins expands only ${PLUGIN_ROOT} and ${PLUGIN_DATA}. Without --repository the server would run unconfined, since --repository is its only confinement and it never asks the client for Roots, and dropping that data boundary isn't carrying the server",
+      "sources": [
+        "https://agent-plugins.org/specification",
+        "https://github.com/modelcontextprotocol/servers/blob/main/src/git/README.md"
+      ],
+      "quotes": [
+        "The args, env, and cwd fields in a stdio server configuration MUST support ${PLUGIN_ROOT} and ${PLUGIN_DATA} expansion.",
+        "Without --repository, the server reads and writes any Git repository the server process can reach.",
+        "--repository is the only confinement the server offers: it never asks the client for Roots, in either protocol era."
+      ],
+      "checked": "2026-12-17"
+    }
+  },
+  "clients": {
+    "codex": "documents cwd for a stdio server in config.toml with no default, and no workspace variable (https://learn.chatgpt.com/docs/extend/mcp?surface=cli); the plugin guide names none for mcp.json (https://developers.openai.com/plugins/build/plugins)",
+    "grok-build": "documents ${workspaceFolder} only for the project's .cursor/mcp.json, not for a plugin's mcp.json, and doesn't expand the standard's ${PLUGIN_ROOT} and ${PLUGIN_DATA} there (https://docs.grok.com/build/agents-window/mcp, https://docs.grok.com/build/agents-window/reference/plugins)"
+  },
+  "revisit": "when Agent Plugins or a target documents a workspace variable for a plugin's mcp.json, or the servers gain a confinement that doesn't need a path"
+}

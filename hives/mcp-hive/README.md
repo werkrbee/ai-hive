@@ -31,6 +31,24 @@ shape (`command`, `args`, `env`), and `${WORKSPACE}` is substituted with the tar
 project path at install time. A remote server carries a `discovery` block instead, and its
 config comes from the server's own Server Card (see below).
 
+## Packaging
+
+`plugins-hive`'s `export_pack.py` can carry a server into an Agent Plugins package, but not
+`filesystem` or `git`. Both are confined to the project by its path, and a package has no
+way to name that path: Agent Plugins 1.0.0 expands only `${PLUGIN_ROOT}` and
+`${PLUGIN_DATA}`, and starts a stdio server without `cwd` in the plugin root. Without a
+directory, `filesystem` would take its folders from the client's Roots, which MCP
+2026-07-28 deprecates. Without `--repository`, `git` would reach any repository the process
+can, and that option is its only confinement. Neither is a server carried as written.
+
+[`packaging.json`](packaging.json) records this per server, with its sources and quotes, and
+the export reports that reason when it refuses a server. It lives apart from the
+`servers/*/mcp.json` files so an install approval's digest of a server doesn't change with
+it. Installing with `scripts/install.py` is unaffected: it still fills in `${WORKSPACE}`.
+Revisit the record when Agent Plugins or a target documents a workspace variable for a
+plugin's `mcp.json`. Grok Build's `${workspaceFolder}` is documented only for its own
+`.cursor/mcp.json`, and Codex documents none.
+
 ## Remote servers and Server Cards
 
 A remote MCP server can publish a **Server Card**: a small JSON document with its name,
@@ -126,6 +144,7 @@ mcp-hive/
 │   ├── fetch/mcp.json
 │   ├── huggingface/mcp.json      # remote, via its Server Card
 │   └── patricia/mcp.json         # remote, the House's hosted review
+├── packaging.json                # why filesystem and git don't carry in a package
 ├── adapters/                     # WHERE they run — harness taxonomy & overrides
 │   ├── claude-code/  grok-build/  codex/  gemini-cli/  goose/  opencode/
 │   ├── devin-desktop/  kiro/  cline/
@@ -134,6 +153,7 @@ mcp-hive/
 ├── scripts/
 │   ├── install.py                # merge servers into each harness's MCP config
 │   └── server_card.py            # fetch, validate and resolve Server Cards
+├── tests/                        # offline: the packaging record and the native install
 ├── LICENSE
 └── README.md
 ```
