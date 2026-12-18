@@ -1,0 +1,16 @@
+# Dependabot proposes updates to the GitHub Actions our workflows pin by commit SHA (#514).
+# It only opens pull requests: each one goes through CI and a Patricia review, and a
+# maintainer merges it. Nothing here auto-merges.
+version: 2
+updates:
+  - package-ecosystem: "github-actions"
+    directory: "/"              # GitHub's docs: "/" checks the workflow files in .github/workflows
+    schedule:
+      interval: "weekly"
+    open-pull-requests-limit: 3
+    groups:
+      actions-minor-and-patch:   # one PR for minor and patch updates; a major update gets its own
+        patterns: ["*"]
+        update-types: ["minor", "patch"]
+    commit-message:
+      prefix: "ci"               # Dependabot adds the colon: "ci: Bump ...", which release-please files as ci
