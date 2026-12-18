@@ -20,6 +20,12 @@ welcome — code, hives, docs, and evals.
 5. Open a PR using the template. CI must pass and a Charter review must pass before merge.
 6. Squash-merge. Releases are automated from Conventional Commits — don't bump versions by hand.
 
+Workflows pin each action by its full commit SHA, with the version in a comment on the same
+line, so an action can't change under us. Dependabot (`.github/dependabot.yml`) checks those
+pins weekly and opens a `ci:` pull request when an action has a newer release. Its pull
+requests go through the same gates as any other: green CI, a Patricia review, and a merge by
+a maintainer. Nothing merges on its own.
+
 The architecture diagram, `assets/architecture.svg`, is drawn by `scripts/architecture.py`;
 edit the script, not the SVG, and run it to redraw. CI fails when the repo has a hive,
 harness or Azure resource the diagram doesn't account for, or when the SVG is out of date.
