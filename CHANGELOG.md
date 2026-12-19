@@ -1,5 +1,26 @@
 # Changelog
 
+## [0.36.0](https://github.com/werkrbee/ai-hive/compare/v0.35.0...v0.36.0) (2026-12-19)
+
+
+### Features
+
+* **mcp-hive:** record why filesystem and git don't carry in a package ([#534](https://github.com/werkrbee/ai-hive/issues/534)) ([5743dce](https://github.com/werkrbee/ai-hive/commit/5743dce4b52a0e568723a6de1062805b34cee6a0)), refs [#463](https://github.com/werkrbee/ai-hive/issues/463) [#424](https://github.com/werkrbee/ai-hive/issues/424)
+* **plugins-hive:** record the MCP transports Codex and Grok Build document for plugins ([#536](https://github.com/werkrbee/ai-hive/issues/536)) ([f7097b4](https://github.com/werkrbee/ai-hive/commit/f7097b49ed03db2e43d27a26b0a135406e0c179e)), refs [#464](https://github.com/werkrbee/ai-hive/issues/464) [#424](https://github.com/werkrbee/ai-hive/issues/424)
+* **workflows-hive:** mark a revoked package request in the review queue's list ([#541](https://github.com/werkrbee/ai-hive/issues/541)) ([da42c96](https://github.com/werkrbee/ai-hive/commit/da42c968f520b147da4bc0614659c65311591a51)), refs [#517](https://github.com/werkrbee/ai-hive/issues/517) [#472](https://github.com/werkrbee/ai-hive/issues/472)
+
+
+### Bug fixes
+
+* **workflows-hive:** don't crash review_queue list on a package item with present null ([#544](https://github.com/werkrbee/ai-hive/issues/544)) ([5122b33](https://github.com/werkrbee/ai-hive/commit/5122b33779f99669308f39d70bd4b28d3801eb3b)), refs [#543](https://github.com/werkrbee/ai-hive/issues/543)
+
+
+### CI
+
+* bump actions/checkout from 6.1.0 to 7.0.1 ([#540](https://github.com/werkrbee/ai-hive/issues/540)) ([3139096](https://github.com/werkrbee/ai-hive/commit/31390963fc2ee09d170a4213e67e156055ceb729))
+* bump googleapis/release-please-action from 5.0.2 to 5.0.3 ([#538](https://github.com/werkrbee/ai-hive/issues/538)) ([dc12921](https://github.com/werkrbee/ai-hive/commit/dc1292169e3cd652159b232318387b3500780bf9))
+* let Dependabot propose updates to the SHA-pinned GitHub Actions ([#537](https://github.com/werkrbee/ai-hive/issues/537)) ([7a9b472](https://github.com/werkrbee/ai-hive/commit/7a9b47238e2f30c0f229fd92d04035b2db08f5d8)), refs [#514](https://github.com/werkrbee/ai-hive/issues/514)
+
 ## [0.35.0](https://github.com/werkrbee/ai-hive/compare/v0.34.0...v0.35.0) (2026-12-15)
 
 
