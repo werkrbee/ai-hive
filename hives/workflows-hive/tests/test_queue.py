@@ -356,6 +356,32 @@ class SameSecond(Base):
         self.assertEqual(2, len(e.items()))
 
 
+class Listing(Base):
+    """review_queue.py list marks a package request whose configuration is revoked, so the
+    person who answers from the list sees what show would tell them (#517)."""
+    PACKAGE = {"name": "web-discovery", "version": "1.0.0"}
+
+    def request(self, present):
+        return self.engine.package_request(self.PACKAGE, "sha256:" + "c" * 64, "Discover the outcome", "shared",
+                                           "the web team", present)
+
+    def test_a_revoked_package_request_is_marked_and_an_ordinary_one_is_not(self):
+        import review_queue
+        revoked = self.request({"owner": "usr_owner", "revoked": {
+            "at": "2026-12-13T10:00:00Z", "by": "usr_owner", "reason": "leaks the token",
+            "note": "a revoked configuration can't be approved again"}})
+        ordinary = self.request({"owner": "usr_owner"})
+        marker = ", revoked: can't be released"
+        self.assertTrue(review_queue.summary(revoked).endswith(
+            "package     open      package web-discovery 1.0.0 for 'Discover the outcome', shared the web team"
+            + marker))
+        self.assertTrue(review_queue.summary(ordinary).endswith(
+            "package     open      package web-discovery 1.0.0 for 'Discover the outcome', shared the web team"))
+        drift = self.engine.drift(Drift.AGENT, "eval_2026-12-13", {"baseline": 12, "runs": [9]})
+        drift["present"]["revoked"] = {"at": "2026-12-13T10:00:00Z"}  # only a package item carries the marker
+        self.assertNotIn(marker, review_queue.summary(drift))
+
+
 class Refusals(Base):
     def test_a_step_runs_marked_as_inside_its_run(self):
         seen = []

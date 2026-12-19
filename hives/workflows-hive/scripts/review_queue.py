@@ -53,6 +53,8 @@ def summary(item):
     elif item["kind"] == "package":
         where = (f"package {source['package']} {source['version']} for {source['use']!r}, "
                  f"{source['scope']} {source['audience']}")
+        if item["present"].get("revoked"):  # approving it releases nothing; show has the revocation
+            where += ", revoked: can't be released"
     else:
         where = f"passport {source['passport']} v{source['version']}: {source['finding']}"
     until = f", expires {item['expiresAt']}" if item["status"] == "open" and item["expiresAt"] else ""
