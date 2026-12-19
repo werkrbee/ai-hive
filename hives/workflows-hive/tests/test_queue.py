@@ -3,6 +3,9 @@ the refusals to answer from an agent's seat, the command and the MCP server.
 
 Run from the repo root: python3 -B -m unittest discover -s hives/workflows-hive/tests
 """
+import argparse
+import contextlib
+import io
 import json
 import os
 import shutil
@@ -17,6 +20,7 @@ from unittest import mock
 SCRIPTS = Path(__file__).resolve().parent.parent / "scripts"
 sys.path.insert(0, str(SCRIPTS))
 import run as engine  # noqa: E402
+import review_queue  # noqa: E402
 
 LINEUP = "hives/rules-hive/examples/lineup-etiquette/policy.json"
 BLAST = {"action": "message.send", "scope": {"channel": "sms", "audience": "group"},
@@ -366,7 +370,6 @@ class Listing(Base):
                                            "the web team", present)
 
     def test_a_revoked_package_request_is_marked_and_an_ordinary_one_is_not(self):
-        import review_queue
         revoked = self.request({"owner": "usr_owner", "revoked": {
             "at": "2026-12-13T10:00:00Z", "by": "usr_owner", "reason": "leaks the token",
             "note": "a revoked configuration can't be approved again"}})
@@ -380,6 +383,48 @@ class Listing(Base):
         drift = self.engine.drift(Drift.AGENT, "eval_2026-12-13", {"baseline": 12, "runs": [9]})
         drift["present"]["revoked"] = {"at": "2026-12-13T10:00:00Z"}  # only a package item carries the marker
         self.assertNotIn(marker, review_queue.summary(drift))
+
+
+class Malformed(Base):
+    """One malformed item, a queue file whose present is missing or null, can't stop list from
+    showing the rest; and no request puts one in the queue (#543)."""
+
+    def test_list_marks_an_item_without_a_presentation_and_prints_every_other_item(self):
+        run = self.paused([BLAST])
+        approval = run["pending"]["id"]
+        team = self.engine.team_request({"team": "triage", "version": 1}, "sha256:" + "d" * 64, "Triage bugs",
+                                        "acme", {"owner": "usr_owner"})
+        package = self.engine.package_request({"name": "web-discovery", "version": "1.0.0"}, "sha256:" + "c" * 64,
+                                              "Discover the outcome", "shared", "the web team", {"owner": "usr_owner"})
+        well_formed = {i["id"]: review_queue.summary(i) for i in self.engine.items()}
+        for broken, how in ((package, None), (team, "missing")):
+            path = self.engine.item_path(broken["id"])
+            item = json.loads(path.read_text())
+            if how == "missing":
+                del item["present"]
+            else:
+                item["present"] = how
+            path.write_text(json.dumps(item))
+        escalation = dict(package, kind="escalation", source={"runId": "run_x"}, present=None)
+        self.assertIn("asks: (no question recorded), malformed", review_queue.summary(escalation))
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out):
+            self.assertEqual(0, review_queue.cmd_list(argparse.Namespace(all=False), self.engine))
+        lines = out.getvalue().splitlines()
+        self.assertEqual(3, len(lines))
+        note = ", malformed: it presents nothing to judge; see show"
+        for item_id, line in well_formed.items():
+            if item_id == approval:
+                self.assertIn(line, lines)  # a well-formed item's line is unchanged
+            else:
+                self.assertIn(line + note, lines)
+
+    def test_a_request_must_present_an_object(self):
+        for present in (None, "owner usr_owner", ["usr_owner"]):
+            with self.subTest(present=present), self.assertRaisesRegex(engine.EngineError, "as an object"):
+                self.engine.package_request({"name": "web-discovery", "version": "1.0.0"}, "sha256:" + "c" * 64,
+                                            "Discover the outcome", "shared", "the web team", present)
+        self.assertEqual([], self.engine.items())
 
 
 class Refusals(Base):

@@ -1572,7 +1572,11 @@ class Engine:
         clock for each earlier same request made in that second. audit(item_id) writes the
         entry naming the item, before the item, so the log never falls behind the queue. A
         lock on queue/.lock is held while it picks the second and writes the entry and the
-        item, so two processes can't take the same second."""
+        item, so two processes can't take the same second. present must be a JSON object:
+        what a person needs to judge the item."""
+        if not isinstance(present, dict):
+            raise EngineError(f"a {kind} item presents what a person needs to judge it, as an object, "
+                              f"not {type(present).__name__}")
         with self.queue_locked():
             at = self.clock().replace(microsecond=0)
             while True:
