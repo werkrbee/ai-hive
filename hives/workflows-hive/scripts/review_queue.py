@@ -42,10 +42,14 @@ import run as engine  # noqa: E402
 
 def summary(item):
     source = item["source"]
+    # present is what a person needs to judge the item. An item whose file lacks it, or holds
+    # something else, still gets its line, marked, so one malformed item can't hide the rest.
+    present = item.get("present") if isinstance(item.get("present"), dict) else None
+    seen = present or {}
     if item["kind"] == "approval":
         where = f"run {source['runId']} step {source['step']}"
     elif item["kind"] == "escalation":
-        where = f"run {source['runId']} asks: {item['present']['question']}"
+        where = f"run {source['runId']} asks: {seen.get('question', '(no question recorded)')}"
     elif item["kind"] == "team":
         where = f"team {source['team']} v{source['version']} for {source['use']!r}, tenant {source['tenant']}"
     elif item["kind"] == "quality":
@@ -53,10 +57,12 @@ def summary(item):
     elif item["kind"] == "package":
         where = (f"package {source['package']} {source['version']} for {source['use']!r}, "
                  f"{source['scope']} {source['audience']}")
-        if item["present"].get("revoked"):  # approving it releases nothing; show has the revocation
+        if seen.get("revoked"):  # approving it releases nothing; show has the revocation
             where += ", revoked: can't be released"
     else:
         where = f"passport {source['passport']} v{source['version']}: {source['finding']}"
+    if present is None:
+        where += ", malformed: it presents nothing to judge; see show"
     until = f", expires {item['expiresAt']}" if item["status"] == "open" and item["expiresAt"] else ""
     return f"{item['id'][7:19]}  {item['kind']:<10}  {item['status']:<8}  {where}{until}"
 
