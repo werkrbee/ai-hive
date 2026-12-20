@@ -702,6 +702,40 @@ class Corrupt(Base):
         with self.assertRaisesRegex(engine.EngineError, "isn't valid JSON"):
             self.engine.answer_item("a" * 64, "approved")
 
+    def test_a_drift_item_from_before_findings_is_still_answered(self):
+        """Drift items written before findings (#136) have no finding: each was drift, and it
+        holds promotion until a person answers it (agents-hive's trust_eval.py)."""
+        drift = self.engine.drift({"passport": "barry", "version": 8, "sha256": "e" * 64}, "eval_2026-12-01",
+                                  {"baseline": 12, "runs": [9]})
+        self.edit(drift["id"], lambda item: item["source"].pop("finding"))
+        self.assertIn("passport barry v8: drift", review_queue.line(self.engine.item(drift["id"])))
+        self.assertIsNone(engine.malformed(self.engine.item(drift["id"])))
+        self.engine.answer_item(drift["id"], "denied", reason="still below its baseline")
+        self.assertEqual("answered", self.engine.item(drift["id"])["status"])
+
+    def test_list_marks_every_item_answering_would_refuse(self):
+        drift = self.engine.drift({"passport": "barry", "version": 8, "sha256": "e" * 64}, "eval_2026-12-01",
+                                  {"baseline": 12, "runs": [9]})
+        self.edit(drift["id"], lambda item: item.pop("agent"))
+        self.assertTrue(review_queue.line(self.engine.item(drift["id"])).endswith(
+            "passport barry v8: drift, malformed: it names no agent; see show"))
+        escalation = dict(self.engine.item(self.team["id"]), kind="escalation",
+                          source={"runId": "run_x", "ask": "a1"}, present={"values": {}})
+        self.assertTrue(review_queue.line(escalation).endswith(
+            "run run_x asks: (no question recorded), malformed: it presents no question; see show"))
+        for item in self.engine.readable_items(None)[0]:  # well formed: its line is its summary
+            if engine.malformed(item) is None:
+                self.assertEqual(review_queue.summary(item), review_queue.line(item))
+
+    def test_the_elicitation_shows_an_item_with_no_agent_key(self):
+        self.edit(self.team["id"], lambda item: item.pop("agent"))  # a team item needs no agent
+        self.start()
+        text, is_error = self.call("answer_item", id=self.team["id"], reply={"action": "decline"})
+        self.assertFalse(is_error)
+        self.assertEqual("not answered: the person chose decline", text)
+        self.assertIn('"agent": null', self.elicited["message"])
+        self.assertEqual("open", self.engine.item(self.team["id"])["status"])
+
 
 if __name__ == "__main__":
     unittest.main()

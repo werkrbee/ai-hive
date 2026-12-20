@@ -60,7 +60,7 @@ def summary(item):
         if seen.get("revoked"):  # approving it releases nothing; show has the revocation
             where += ", revoked: can't be released"
     else:
-        where = f"passport {source['passport']} v{source['version']}: {source['finding']}"
+        where = f"passport {source['passport']} v{source['version']}: {source.get('finding', 'drift')}"
     if present is None:
         where += ", malformed: it presents nothing to judge; see show"
     until = f", expires {item['expiresAt']}" if item["status"] == "open" and item["expiresAt"] else ""
@@ -68,13 +68,18 @@ def summary(item):
 
 
 def line(item):
-    """summary(item), or, for an item whose source lacks what its kind needs, a line that
-    says so, so one malformed item can't stop the list."""
+    """summary(item), marked when the item is malformed, as answering would refuse it; or,
+    for an item whose source lacks what its kind needs, a line that says so, so one
+    malformed item can't stop the list. A well-formed item's line is summary(item)."""
+    problem = engine.malformed(item)
     try:
-        return summary(item)
+        text = summary(item)
     except (KeyError, TypeError, AttributeError):
         return (f"{item['id'][7:19]}  {item['kind']:<10}  {item['status']:<8}  "
-                f"malformed: {engine.malformed(item) or 'its source is incomplete'}; see show")
+                f"malformed: {problem or 'its source is incomplete'}; see show")
+    if problem is not None and ", malformed: " not in text:
+        text += f", malformed: {problem}; see show"
+    return text
 
 
 def cmd_list(args, e):

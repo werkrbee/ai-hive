@@ -254,10 +254,11 @@ person answers it, and a denial holds it until a newer baseline is recorded (age
 `scripts/trust_eval.py`). Every answer, and every expiry, is written to the audit log
 before the run moves on, with how the answer came: `via` is `cli`, `mcp` or `a2a`.
 
-One corrupt file in the queue doesn't hide the rest of it. `list` marks an item whose
-source or presentation is missing what its kind needs ("malformed: …; see show"), names
-each file it couldn't read as an item, such as invalid JSON or one with no status, and
-then exits 1. A malformed item is never answered: fix or remove its file. What decides on
+One corrupt file in the queue doesn't hide the rest of it. `list` marks each item that
+answering would refuse, one whose source or presentation is missing what its kind needs
+("malformed: …; see show"), names each file it couldn't read as an item, such as invalid
+JSON or one with no status, and then exits 1. A malformed item is never answered: fix its
+file, since removing it drops what it holds with no answer on record. What decides on
 items, such as a package's or a team's approval, still stops at such a file, so a corrupt
 answer is never read as a missing one.
 

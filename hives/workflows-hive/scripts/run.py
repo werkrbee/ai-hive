@@ -188,7 +188,8 @@ class EngineError(Exception):
 # What a queue item holds: its fields, and what its source and presentation name, by kind.
 ITEM_FIELDS = ("id", "kind", "status", "createdAt", "source", "present")
 ITEM_SOURCE = {"approval": ("runId", "step"), "escalation": ("runId", "ask"),
-               "drift": ("passport", "version", "finding"), "team": ("team", "version", "config", "use", "tenant"),
+               "drift": ("passport", "version"),  # a drift item from before findings (#136) has none: it was drift
+               "team": ("team", "version", "config", "use", "tenant"),
                "quality": ("quality", "version", "config", "use"),
                "package": ("package", "version", "config", "use", "scope", "audience")}
 ITEM_PRESENT = {"escalation": ("question",)}
@@ -1789,7 +1790,8 @@ class Engine:
         item = self.item(ref)
         if (problem := malformed(item)) is not None:
             raise EngineError(f"item {item.get('id', ref)} is malformed ({problem}), so it can't be answered; "
-                              "fix or remove its file in the queue")
+                              "fix its file in the queue (removing it drops what it holds, "
+                              "with no answer on record)")
         if item["status"] != "open":
             raise EngineError(f"item {item['id']} is {item['status']}; only an open item can be answered")
         kind = item["kind"]
@@ -1808,7 +1810,7 @@ class Engine:
             self.append_anchored({"kind": f"{kind}.answered", kind: item["source"]["config"], "item": item["id"],
                                   "decision": decision, "by": by, "via": via})
         self.close_item(item["id"], "answered", answer)
-        what = item["source"]["finding"] if kind == "drift" else f"{kind} {item['source'][kind]}"
+        what = item["source"].get("finding", "drift") if kind == "drift" else f"{kind} {item['source'][kind]}"
         self.log(f"{'approve' if decision == 'approved' else 'deny'} {what} {item['id']}")
         return json.loads(self.item_path(item["id"]).read_text())
 

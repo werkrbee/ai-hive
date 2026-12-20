@@ -23,6 +23,7 @@ import argparse
 import json
 import os
 import sys
+import traceback
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
@@ -85,6 +86,7 @@ class Server:
         except RpcError as err:
             self.send({"jsonrpc": "2.0", "id": message["id"], "error": {"code": err.code, "message": str(err)}})
         except Exception as err:  # noqa: BLE001 - one bad request, such as a corrupt queue file, ends only itself
+            traceback.print_exc(file=sys.stderr)  # the operator's trace; the client gets the type and message
             self.send({"jsonrpc": "2.0", "id": message["id"],
                        "error": {"code": -32603, "message": f"internal error: {type(err).__name__}: {err}"}})
 
@@ -133,7 +135,11 @@ class Server:
         except engine.EngineError as err:
             return {"content": [{"type": "text", "text": str(err)}], "isError": True}
         except Exception as err:  # noqa: BLE001 - reported for this call; the server goes on serving
-            return {"content": [{"type": "text", "text": f"{type(err).__name__}: {err}"}], "isError": True}
+            traceback.print_exc(file=sys.stderr)  # the operator's trace; the client gets the type and message
+            text = f"{type(err).__name__}: {err}"
+            if name == "answer_item":  # it may have failed after the answer was written
+                text += "; the answer may have been recorded: check show_item before answering again"
+            return {"content": [{"type": "text", "text": text}], "isError": True}
         text = result if isinstance(result, str) else json.dumps(result, indent=2)
         content = [{"type": "text", "text": text}]
         if unreadable:  # the items listed are complete but for these, which a person should see
@@ -147,7 +153,8 @@ class Server:
         item = self.e.item(ref)
         if (problem := engine.malformed(item)) is not None:  # refused before the person is asked
             raise engine.EngineError(f"item {item.get('id', ref)} is malformed ({problem}), so it can't be "
-                                     "answered; fix or remove its file in the queue")
+                                     "answered; fix its file in the queue (removing it drops what it holds, "
+                                     "with no answer on record)")
         if item["status"] != "open":
             raise engine.EngineError(f"item {item['id']} is {item['status']}; only an open item can be answered")
         if item["kind"] == "escalation":
