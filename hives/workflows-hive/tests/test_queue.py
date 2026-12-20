@@ -704,18 +704,26 @@ class Corrupt(Base):
 
     def test_the_refusal_says_what_to_do_by_kind(self):
         """#547: an approval or an escalation is held by its run; a team, quality or package
-        item is named in the audit log, so only a restore clears it; a drift item is fixed in
-        place, and only a flag that holds nothing can be dropped."""
+        item is named in the audit log, so only a restore clears it, unless only its status
+        is broken (#549); a drift item is fixed in place, and only a flag that holds nothing
+        can be dropped."""
         def refusal(item_id):
             with self.assertRaises(engine.EngineError) as caught:
                 self.engine.answer_item(item_id, "approved")
             return str(caught.exception)
         approval, run_id = self.run_["pending"]["id"], self.run_["runId"]
         self.edit(approval, lambda item: item.update(present=None))
-        self.assertIn(f"answer it through its run, which holds what it waits on: see it with run.py status {run_id}, "
-                      f"then run.py approve {run_id} --id {approval} or run.py deny {run_id} --id {approval} --reason "
-                      f"TEXT (after run.py, add --state-dir DIR when the queue isn't in the default place); or cancel the run (run.py cancel {run_id}) or let it "
-                      "expire", refusal(approval))
+        open_advice = (f"answer it through its run, which holds what it waits on: see it with run.py status "
+                       f"{run_id}, then run.py approve {run_id} --id {approval} or run.py deny {run_id} --id "
+                       f"{approval} --reason TEXT, giving run.py the same --state-dir and --audit as the queue, "
+                       f"before the command; or cancel the run (run.py cancel {run_id}) or let it expire")
+        self.assertIn(open_advice, refusal(approval))
+        for status in (None, 5):  # #549: a status it can't read isn't settled: the run is still waiting
+            self.edit(approval, lambda item: item.update(status=status))
+            with self.subTest(status=status):
+                self.assertIn(open_advice, refusal(approval))
+                self.assertEqual("input_required", self.engine.load(run_id)["status"])
+        self.edit(approval, lambda item: item.update(status="open"))
         self.engine.approve(run_id, item_id=approval)  # the advice works: the run takes the answer
         self.assertEqual("approved", self.engine.load(run_id)["steps"]["send"]["approval"]["decision"])
         answered = json.loads(self.engine.item_path(approval).read_text())
@@ -727,11 +735,21 @@ class Corrupt(Base):
         self.assertIn(f"cancel its run (run.py cancel {run_id})", engine.advice(escalation))
         self.assertIn("removing the file drops nothing", engine.advice(escalation))
         self.assertIn("its run already holds its outcome", engine.advice(dict(escalation, status="expired")))
+        for status in (None, 5, ["answered"]):
+            self.assertIn("fix its file and answer it here", engine.advice(dict(escalation, status=status)))
+        team = self.engine.team_request({"team": "triage", "version": 1}, "sha256:" + "d" * 64,
+                                        "Triage more bugs", "acme", {"owner": "usr_owner"})
+        self.edit(team["id"], lambda item: item.update(status=5))  # #549: its ID still matches its contents
+        self.assertIn("so it can't be answered here: its ID still matches its contents, so only its status is "
+                      "broken: set it back in place, to \"answered\" if it carries an answer, or \"open\" if not",
+                      refusal(team["id"]))
         self.edit(self.team["id"], lambda item: item.update(present=None))
         self.assertIn("so it can't be answered here: restore it from a copy, written back unchanged",
                       refusal(self.team["id"]))
         self.assertIn("editing or removing it holds every use of its configuration, and asking again doesn't "
                       "clear that", refusal(self.team["id"]))
+        self.edit(self.team["id"], lambda item: item.update(present=self.team["present"], status=5, source={}))
+        self.assertEqual(engine.RESTORE, engine.advice(json.loads(self.engine.item_path(self.team["id"]).read_text())))
         for kind in ("quality", "package"):
             for status in ("open", "answered"):
                 self.assertEqual(engine.RESTORE, engine.advice({"kind": kind, "status": status, "source": {}}))

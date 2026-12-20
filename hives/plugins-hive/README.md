@@ -471,6 +471,11 @@ could restore the queue could as easily change it.
   an edited item still does against any log, since its contents don't give its ID. Then ask
   for the use again and have a person answer the new item.
 
+An item's status isn't part of its ID, so a status edited alone trips neither hold. A use is
+decided by the log's answer, not the status, so a broken status can hold a use but never
+grant one: a person sets it back in place, to `answered` if the item carries an answer or
+`open` if not, and the review queue's refusal says so.
+
 **What stays separate.** `status` lists seven states apart:
 - **discoverable:** the pack exists here;
 - **approved:** on these exact contents;
