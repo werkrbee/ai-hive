@@ -228,32 +228,41 @@ CAUTION = "fix it; removing it may drop a hold or a denial, with no answer on re
 RESTORE = ("restore it from a copy, written back unchanged (plugins-hive's README, \"When the queue no longer "
            "matches the log\"); editing or removing it holds every use of its configuration, and asking again "
            "doesn't clear that")
+# The statuses the engine settles an item with: a cancelled run's item is answered "cancelled".
+SETTLED = ("answered", "expired")
 
 
 def advice(item):
     """What a person can do about the malformed queue item item, by kind.
 
     An approval or an escalation is held by its run, the source of truth: an open one is
-    answered or ended there, and one no longer open already has its outcome on its run. A
-    team, quality or package item is named in the audit log, so the use stays held until
-    the item comes back byte for byte: only a restore from a copy clears it. A drift item
-    that holds promotion, or a not-run item that counts toward a streak, is fixed in place.
-    An open unconfirmed-miss or cost flag holds nothing, so it can be dropped. Anything it
-    can't tell gets the caution."""
+    answered or ended there, and a settled one already has its outcome on its run. A status
+    it can't read could be either, so it gets the open item's advice, which the run checks.
+    A team, quality or package item is named in the audit log, so the use stays held until
+    the item comes back byte for byte: only a restore from a copy clears it, unless its ID
+    still matches its contents, when only its status is broken and can be set back in place.
+    A drift item that holds promotion, or a not-run item that counts toward a streak, is
+    fixed in place. An open unconfirmed-miss or cost flag holds nothing, so it can be
+    dropped. Anything it can't tell gets the caution."""
     item = item if isinstance(item, dict) else {}
     kind, status, item_id = item.get("kind"), item.get("status"), item.get("id")
     source = item.get("source") if isinstance(item.get("source"), dict) else {}
     run_id = source.get("runId")
-    if kind in ("approval", "escalation") and isinstance(run_id, str) and status != "open":
+    if kind in ("approval", "escalation") and isinstance(run_id, str) and status in SETTLED:
         return (f"its run already holds its outcome (run.py status {run_id}), so its file can be fixed or left "
                 "as it is")
     if kind == "approval" and isinstance(run_id, str) and isinstance(item_id, str):
         return (f"answer it through its run, which holds what it waits on: see it with run.py status {run_id}, "
-                f"then run.py approve {run_id} --id {item_id} or run.py deny {run_id} --id {item_id} --reason TEXT "
-                f"(after run.py, add --state-dir DIR when the queue isn't in the default place); or cancel the run (run.py cancel {run_id}) or let it expire")
+                f"then run.py approve {run_id} --id {item_id} or run.py deny {run_id} --id {item_id} "
+                "--reason TEXT, giving run.py the same --state-dir and --audit as the queue, before the "
+                f"command; or cancel the run (run.py cancel {run_id}) or let it expire")
     if kind == "escalation" and isinstance(run_id, str):
         return (f"fix its file and answer it here, or cancel its run (run.py cancel {run_id}) or let it expire; "
                 "its run holds the question, so removing the file drops nothing")
+    if kind in ("team", "quality", "package") and check_audit.intact(item):
+        return ("its ID still matches its contents, so only its status is broken: set it back in place, to "
+                "\"answered\" if it carries an answer, or \"open\" if not; a use is decided by the audit "
+                "log's answer, not the status, and removing the file holds every use of its configuration")
     if kind in ("team", "quality", "package"):
         return RESTORE
     if kind == "drift" and source.get("finding") == "not-run":

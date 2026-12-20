@@ -421,6 +421,29 @@ class Approval(Base):
         held = self.held()
         self.assertTrue(any("the queue item alone isn't evidence a person answered" in h for h in held), held)
 
+    def test_a_broken_status_can_hold_a_use_but_never_grant_one(self):
+        """#549: an item's status isn't part of its ID, and the log's answer decides, not the
+        status. A logged acceptance whose status is broken still counts; one set back to open
+        waits again; and a broken status on a request nobody answered grants nothing. team.py
+        and package_approval.py decide on the status the same way."""
+        self.record(self.judge().evaluate({t["id"]: good(t) for t in self.heldout}))
+        a = self.accept()
+        self.assertEqual([], self.held())
+        path = self.e.item_path(a["id"])
+        written = json.loads(path.read_text())
+        for status in (5, None):
+            path.write_text(json.dumps(dict(written, status=status)))
+            with self.subTest(status=status):
+                self.assertEqual([], self.held())  # the log backs the answer: nothing is forged
+        path.write_text(json.dumps(dict(written, status="open")))
+        self.assertTrue(any(f"its acceptance {a['id']} is waiting for an adopter" in h for h in self.held()))
+        path.write_text(json.dumps(written))
+        b = self.e.quality_request(self.q, self.config(), USE, {"evidence": []})
+        self.e.item_path(b["id"]).write_text(json.dumps(dict(json.loads(self.e.item_path(b["id"]).read_text()),
+                                                             status=5)))
+        held = self.held()
+        self.assertTrue(any(f"its acceptance {b['id']} was " in h for h in held), held)
+
     def test_an_acceptance_moved_to_another_use_in_the_queue_holds_it(self):
         self.record(self.judge().evaluate({t["id"]: good(t) for t in self.heldout}))
         a = self.accept()
