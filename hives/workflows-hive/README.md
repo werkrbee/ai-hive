@@ -254,6 +254,14 @@ person answers it, and a denial holds it until a newer baseline is recorded (age
 `scripts/trust_eval.py`). Every answer, and every expiry, is written to the audit log
 before the run moves on, with how the answer came: `via` is `cli`, `mcp` or `a2a`.
 
+One corrupt file in the queue doesn't hide the rest of it. `list` marks each item that
+answering would refuse, one whose source or presentation is missing what its kind needs
+("malformed: …; see show"), names each file it couldn't read as an item, such as invalid
+JSON or one with no status, and then exits 1. A malformed item is never answered: fix its
+file, since removing it drops what it holds with no answer on record. What decides on
+items, such as a package's or a team's approval, still stops at such a file, so a corrupt
+answer is never read as a missing one.
+
 An agent must never answer its own queue. So `review_queue.py` refuses to answer when it
 isn't attached to an interactive terminal, which harness shells usually aren't, and when
 it runs inside an engine run, which the engine marks in each step's and turn's environment
@@ -270,9 +278,11 @@ reach the queue with.
 `show_item` and each open item as a resource. Its answering tool, `answer_item`, takes
 only an item's ID: it asks the person through an MCP elicitation, which their client shows
 to them, and records their reply, never a decision from the tool's arguments. A client
-without elicitation gets the queue read-only. It answers as the `WORKFLOWS_HIVE_ACTOR` set
-in its environment. A client that fills in elicitations without showing them to a person
-defeats the point, so add it only to a client that asks you.
+without elicitation gets the queue read-only. `list_items` names the queue files it
+couldn't read after the items it could, and a request that fails unexpectedly gets an
+error naming why, while the server goes on serving. It answers as the
+`WORKFLOWS_HIVE_ACTOR` set in its environment. A client that fills in elicitations without
+showing them to a person defeats the point, so add it only to a client that asks you.
 
 ```json
 { "mcpServers": { "review-queue": {
