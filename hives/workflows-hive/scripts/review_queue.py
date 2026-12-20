@@ -67,13 +67,27 @@ def summary(item):
     return f"{item['id'][7:19]}  {item['kind']:<10}  {item['status']:<8}  {where}{until}"
 
 
+def line(item):
+    """summary(item), or, for an item whose source lacks what its kind needs, a line that
+    says so, so one malformed item can't stop the list."""
+    try:
+        return summary(item)
+    except (KeyError, TypeError, AttributeError):
+        return (f"{item['id'][7:19]}  {item['kind']:<10}  {item['status']:<8}  "
+                f"malformed: {engine.malformed(item) or 'its source is incomplete'}; see show")
+
+
 def cmd_list(args, e):
-    items = e.items(None if args.all else "open")
+    """Print each item's line, then each file that couldn't be read as an item. Exits 1 when
+    there was such a file, after listing everything else."""
+    items, unreadable = e.readable_items(None if args.all else "open")
     for item in items:
-        print(summary(item))
-    if not items:
+        print(line(item))
+    for bad in unreadable:
+        print(f"unreadable queue file {bad['file']}: {bad['problem']}; fix or remove it")
+    if not items and not unreadable:
         print("the queue is empty" if args.all else "nothing is waiting for a person")
-    return 0
+    return 1 if unreadable else 0
 
 
 def cmd_show(args, e):

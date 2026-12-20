@@ -185,6 +185,43 @@ class EngineError(Exception):
     """A plan, policy, input or command the engine refuses. The CLI prints it and exits 1."""
 
 
+# What a queue item holds: its fields, and what its source and presentation name, by kind.
+ITEM_FIELDS = ("id", "kind", "status", "createdAt", "source", "present")
+ITEM_SOURCE = {"approval": ("runId", "step"), "escalation": ("runId", "ask"),
+               "drift": ("passport", "version", "finding"), "team": ("team", "version", "config", "use", "tenant"),
+               "quality": ("quality", "version", "config", "use"),
+               "package": ("package", "version", "config", "use", "scope", "audience")}
+ITEM_PRESENT = {"escalation": ("question",)}
+
+
+def malformed(item):
+    """What's wrong with a queue item, as a short phrase, or None when it's well formed: an
+    object with its fields, a kind the queue knows, and the source and presentation that
+    kind needs. A malformed item is shown, marked, but never answered."""
+    if not isinstance(item, dict):
+        return "it isn't a JSON object"
+    missing = [k for k in ITEM_FIELDS if k not in item]
+    if missing:
+        return f"it has no {', '.join(missing)}"
+    if not all(isinstance(item[k], str) for k in ("id", "kind", "status", "createdAt")):
+        return "its id, kind, status and createdAt aren't all text"
+    if item["kind"] not in ITEM_SOURCE:
+        return f"its kind {item['kind']!r} isn't one the queue knows"
+    if not isinstance(item["source"], dict):
+        return "its source isn't an object"
+    missing = [k for k in ITEM_SOURCE[item["kind"]] if k not in item["source"]]
+    if missing:
+        return f"its source has no {', '.join(missing)}"
+    if not isinstance(item["present"], dict):
+        return "it presents nothing to judge"
+    missing = [k for k in ITEM_PRESENT.get(item["kind"], ()) if k not in item["present"]]
+    if missing:
+        return f"it presents no {', '.join(missing)}"
+    if item["kind"] == "drift" and "agent" not in item:
+        return "it names no agent"
+    return None
+
+
 class Stopped(Exception):
     """A model turn couldn't go ahead because its run failed or was cancelled; .run is the
     run record."""
@@ -1706,6 +1743,28 @@ class Engine:
                 found.append(item)
         return sorted(found, key=lambda i: i["createdAt"])
 
+    def readable_items(self, status="open"):
+        """The queue as a person reads it: (items, unreadable). Like items(), but a file that
+        can't be read as an item, such as invalid JSON or one missing its status, doesn't stop
+        the rest: it goes in unreadable, as {file, problem}, for the caller to show. Only for
+        showing the queue; what decides on items (held(), approvals) reads items(), which
+        stops at such a file, so a corrupt answer is never read as a missing one."""
+        found, unreadable = [], []
+        for path in sorted(self.queue_dir.glob("*.json")):
+            try:
+                item = json.loads(path.read_text())
+                if not isinstance(item, dict) or not all(
+                        isinstance(item.get(k), str) for k in ("id", "kind", "status", "createdAt")):
+                    raise ValueError("it has no id, kind, status or createdAt as text")
+                item = self.settle(item)
+            except (OSError, ValueError, KeyError, TypeError, AttributeError) as err:
+                problem = str(err) if isinstance(err, ValueError) else f"{type(err).__name__}: {err}"
+                unreadable.append({"file": path.name, "problem": problem})
+                continue
+            if status is None or item["status"] == status:
+                found.append(item)
+        return sorted(found, key=lambda i: i["createdAt"]), unreadable
+
     def item(self, ref):
         """The item whose ID is ref: in full, or the start of its hex digits (8 at least)."""
         hexes = ref.split(":", 1)[1] if ref.startswith("sha256:") else ref
@@ -1714,7 +1773,13 @@ class Engine:
         paths = sorted(self.queue_dir.glob(f"{hexes}*.json"))
         if len(paths) != 1:
             raise EngineError(f"no item {ref} in the queue" if not paths else f"{ref} names more than one item")
-        return self.settle(json.loads(paths[0].read_text()))
+        try:
+            item = json.loads(paths[0].read_text())
+        except ValueError as err:
+            raise EngineError(f"queue file {paths[0].name} isn't valid JSON: {err}") from None
+        if not isinstance(item, dict):
+            raise EngineError(f"queue file {paths[0].name} isn't a queue item: it isn't a JSON object")
+        return self.settle(item) if malformed(item) is None else item  # show prints a malformed one as it is
 
     def answer_item(self, ref, decision, by=None, reason=None, text=None, via="cli", direction=None):
         """Answer the queue item ref. decision is approved or denied for an approval or
@@ -1722,6 +1787,9 @@ class Engine:
         carry direction (see answer)."""
         outside_runs()
         item = self.item(ref)
+        if (problem := malformed(item)) is not None:
+            raise EngineError(f"item {item.get('id', ref)} is malformed ({problem}), so it can't be answered; "
+                              "fix or remove its file in the queue")
         if item["status"] != "open":
             raise EngineError(f"item {item['id']} is {item['status']}; only an open item can be answered")
         kind = item["kind"]

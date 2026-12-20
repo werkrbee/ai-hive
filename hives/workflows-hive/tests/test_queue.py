@@ -620,5 +620,88 @@ class Mcp(Base):
         self.assertEqual(self.engine.items()[0]["status"], "open")
 
 
+class Corrupt(Base):
+    """One corrupt file in the queue can't hide the rest of it, in the command or over MCP,
+    can't end the MCP server, and is never answered; what decides on items still stops at
+    it (#545)."""
+    start, send, read, request, call = Mcp.start, Mcp.send, Mcp.read, Mcp.request, Mcp.call
+
+    def setUp(self):
+        super().setUp()
+        self.run_ = self.paused([BLAST])
+        self.team = self.engine.team_request({"team": "triage", "version": 1}, "sha256:" + "d" * 64,
+                                             "Triage bugs", "acme", {"owner": "usr_owner"})
+        package = self.engine.package_request({"name": "web-discovery", "version": "1.0.0"}, "sha256:" + "c" * 64,
+                                              "Discover the outcome", "shared", "the web team", {"owner": "usr_owner"})
+        self.good = [self.run_["pending"]["id"], self.team["id"]]
+        self.bad_source = package["id"]
+        self.edit(package["id"], lambda item: item.update(source={}))
+        (self.engine.queue_dir / ("a" * 64 + ".json")).write_text("{not json")
+        no_status = dict(self.team, id="sha256:" + "b" * 64)
+        del no_status["status"]
+        (self.engine.queue_dir / ("b" * 64 + ".json")).write_text(json.dumps(no_status))
+
+    def edit(self, item_id, change):
+        path = self.engine.item_path(item_id)
+        item = json.loads(path.read_text())
+        change(item)
+        path.write_text(json.dumps(item))
+
+    def test_list_shows_every_other_item_and_names_the_files_it_couldnt_read(self):
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out):
+            self.assertEqual(1, review_queue.cmd_list(argparse.Namespace(all=False), self.engine))
+        text = out.getvalue()
+        for item_id in self.good:
+            self.assertIn(review_queue.summary(self.engine.item(item_id)), text.splitlines())
+        self.assertIn(f"{self.bad_source[7:19]}  package     open      malformed: its source has no package, "
+                      "version, config, use, scope, audience; see show", text)
+        self.assertIn(f"unreadable queue file {'a' * 64}.json: ", text)
+        self.assertIn(f"unreadable queue file {'b' * 64}.json: it has no id, kind, status or createdAt as text", text)
+        with self.assertRaises(ValueError):  # what decides on items stops at a corrupt file
+            self.engine.items(None)
+
+    def test_the_mcp_lists_survive_a_corrupt_file(self):
+        self.start()
+        result = self.request("tools/call", {"name": "list_items", "arguments": {}})
+        self.assertFalse(result.get("isError", False))
+        listed = [i["id"] for i in json.loads(result["content"][0]["text"])]
+        self.assertEqual(sorted(self.good + [self.bad_source]), sorted(listed))
+        self.assertIn(f"unreadable queue file {'a' * 64}.json", result["content"][1]["text"])
+        self.assertIn(f"unreadable queue file {'b' * 64}.json", result["content"][1]["text"])
+        uris = [r["uri"] for r in self.request("resources/list")["resources"]]
+        self.assertEqual(3, len(uris))
+        error = self.request("resources/read", {"uri": "queue://items/" + "a" * 64})
+        self.assertIn("isn't valid JSON", error["message"])
+        self.assertEqual({}, self.request("ping"))
+
+    def test_the_mcp_server_survives_an_item_it_cant_answer_and_serves_the_next_request(self):
+        self.edit(self.team["id"], lambda item: (item.pop("present"), item.pop("agent")))
+        self.start()
+        self.elicited = None
+        text, is_error = self.call("answer_item", id=self.team["id"], reply={"action": "accept"})
+        self.assertTrue(is_error)
+        self.assertIn("is malformed (it has no present), so it can't be answered", text)
+        self.assertIsNone(self.elicited)  # refused before the person was asked
+        record = self.engine.record_path(self.run_["runId"])
+        record.write_text("{not json")  # an unexpected failure: the approval's run record is corrupt
+        text, is_error = self.call("show_item", id=self.run_["pending"]["id"])
+        self.assertTrue(is_error)
+        self.assertIn("JSONDecodeError", text)
+        self.assertEqual({}, self.request("ping"))
+        self.assertIn(self.team["id"], self.call("show_item", id=self.team["id"])[0])
+
+    def test_a_malformed_item_is_never_answered(self):
+        for change in (lambda item: item.update(present=None), lambda item: item["source"].pop("config")):
+            self.edit(self.team["id"], change)
+            with self.assertRaisesRegex(engine.EngineError, "is malformed .*, so it can't be answered"):
+                self.engine.answer_item(self.team["id"], "approved")
+            self.assertEqual("open", json.loads(self.engine.item_path(self.team["id"]).read_text())["status"])
+            self.edit(self.team["id"], lambda item: item.update(present={"owner": "usr_owner"},
+                                                                 source=self.team["source"]))
+        with self.assertRaisesRegex(engine.EngineError, "isn't valid JSON"):
+            self.engine.answer_item("a" * 64, "approved")
+
+
 if __name__ == "__main__":
     unittest.main()

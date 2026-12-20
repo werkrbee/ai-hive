@@ -84,6 +84,9 @@ class Server:
             self.send({"jsonrpc": "2.0", "id": message["id"], "result": result})
         except RpcError as err:
             self.send({"jsonrpc": "2.0", "id": message["id"], "error": {"code": err.code, "message": str(err)}})
+        except Exception as err:  # noqa: BLE001 - one bad request, such as a corrupt queue file, ends only itself
+            self.send({"jsonrpc": "2.0", "id": message["id"],
+                       "error": {"code": -32603, "message": f"internal error: {type(err).__name__}: {err}"}})
 
     def dispatch(self, method, params):
         if method == "initialize":
@@ -102,8 +105,9 @@ class Server:
         if method == "tools/call":
             return self.call(params.get("name"), params.get("arguments") or {})
         if method == "resources/list":
+            items, _ = self.e.readable_items()  # list_items names the files it couldn't read
             return {"resources": [{"uri": URI + i["id"][7:], "name": f"{i['kind']} {i['id'][7:19]}",
-                                   "mimeType": "application/json"} for i in self.e.items()]}
+                                   "mimeType": "application/json"} for i in items]}
         if method == "resources/read":
             uri = params.get("uri", "")
             if not uri.startswith(URI):
@@ -118,22 +122,32 @@ class Server:
     def call(self, name, args):
         if name not in TOOLS or (name == "answer_item" and not self.elicits):
             raise RpcError(-32602, f"no tool {name}")
+        unreadable = []
         try:
             if name == "list_items":
-                result = self.e.items(None if args.get("all") else "open")
+                result, unreadable = self.e.readable_items(None if args.get("all") else "open")
             elif name == "show_item":
                 result = self.e.item(str(args.get("id", "")))
             else:
                 result = self.answer(str(args.get("id", "")))
         except engine.EngineError as err:
             return {"content": [{"type": "text", "text": str(err)}], "isError": True}
+        except Exception as err:  # noqa: BLE001 - reported for this call; the server goes on serving
+            return {"content": [{"type": "text", "text": f"{type(err).__name__}: {err}"}], "isError": True}
         text = result if isinstance(result, str) else json.dumps(result, indent=2)
-        return {"content": [{"type": "text", "text": text}]}
+        content = [{"type": "text", "text": text}]
+        if unreadable:  # the items listed are complete but for these, which a person should see
+            content.append({"type": "text", "text": "\n".join(
+                f"unreadable queue file {bad['file']}: {bad['problem']}; fix or remove it" for bad in unreadable)})
+        return {"content": content}
 
     def answer(self, ref):
         engine.answering_here("mcp")
         engine.actor_id(self.e.actor)  # refused before the person is asked, not after
         item = self.e.item(ref)
+        if (problem := engine.malformed(item)) is not None:  # refused before the person is asked
+            raise engine.EngineError(f"item {item.get('id', ref)} is malformed ({problem}), so it can't be "
+                                     "answered; fix or remove its file in the queue")
         if item["status"] != "open":
             raise engine.EngineError(f"item {item['id']} is {item['status']}; only an open item can be answered")
         if item["kind"] == "escalation":
@@ -148,7 +162,7 @@ class Server:
                     "type": "string", "title": "Direction (optional): what the agent should do next. "
                                                "With deny, the call is declined and the run carries on"}
         reply = self.elicit(f"The review queue asks you to answer this {item['kind']}:\n\n"
-                            f"{json.dumps({k: item[k] for k in ('id', 'source', 'agent', 'present')}, indent=2)}",
+                            f"{json.dumps({k: item.get(k) for k in ('id', 'source', 'agent', 'present')}, indent=2)}",
                             schema)
         if reply.get("action") != "accept":
             return f"not answered: the person chose {reply.get('action', 'nothing')}"
