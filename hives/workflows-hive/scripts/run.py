@@ -223,6 +223,47 @@ def malformed(item):
     return None
 
 
+# What to do about a queue file the queue can't answer or read, when it can't tell more.
+CAUTION = "fix it; removing it may drop a hold or a denial, with no answer on record"
+RESTORE = ("restore it from a copy, written back unchanged (plugins-hive's README, \"When the queue no longer "
+           "matches the log\"); editing or removing it holds every use of its configuration, and asking again "
+           "doesn't clear that")
+
+
+def advice(item):
+    """What a person can do about the malformed queue item item, by kind.
+
+    An approval or an escalation is held by its run, the source of truth: an open one is
+    answered or ended there, and one no longer open already has its outcome on its run. A
+    team, quality or package item is named in the audit log, so the use stays held until
+    the item comes back byte for byte: only a restore from a copy clears it. A drift item
+    that holds promotion, or a not-run item that counts toward a streak, is fixed in place.
+    An open unconfirmed-miss or cost flag holds nothing, so it can be dropped. Anything it
+    can't tell gets the caution."""
+    item = item if isinstance(item, dict) else {}
+    kind, status, item_id = item.get("kind"), item.get("status"), item.get("id")
+    source = item.get("source") if isinstance(item.get("source"), dict) else {}
+    run_id = source.get("runId")
+    if kind in ("approval", "escalation") and isinstance(run_id, str) and status != "open":
+        return (f"its run already holds its outcome (run.py status {run_id}), so its file can be fixed or left "
+                "as it is")
+    if kind == "approval" and isinstance(run_id, str) and isinstance(item_id, str):
+        return (f"answer it through its run, which holds what it waits on: see it with run.py status {run_id}, "
+                f"then run.py approve {run_id} --id {item_id} or run.py deny {run_id} --id {item_id} --reason TEXT "
+                f"(after run.py, add --state-dir DIR when the queue isn't in the default place); or cancel the run (run.py cancel {run_id}) or let it expire")
+    if kind == "escalation" and isinstance(run_id, str):
+        return (f"fix its file and answer it here, or cancel its run (run.py cancel {run_id}) or let it expire; "
+                "its run holds the question, so removing the file drops nothing")
+    if kind in ("team", "quality", "package"):
+        return RESTORE
+    if kind == "drift" and source.get("finding") == "not-run":
+        return ("fix its file; removing it leaves that not-run result unanswerable, so a streak of them goes on "
+                "holding promotion")
+    if kind == "drift" and status == "open" and source.get("finding") in ("unconfirmed-miss", "cost"):
+        return "fix its file, or remove it to drop the flag, which holds nothing back"
+    return CAUTION
+
+
 class Stopped(Exception):
     """A model turn couldn't go ahead because its run failed or was cancelled; .run is the
     run record."""
@@ -1789,9 +1830,8 @@ class Engine:
         outside_runs()
         item = self.item(ref)
         if (problem := malformed(item)) is not None:
-            raise EngineError(f"item {item.get('id', ref)} is malformed ({problem}), so it can't be answered; "
-                              "fix its file in the queue (removing it drops what it holds, "
-                              "with no answer on record)")
+            raise EngineError(f"item {item.get('id', ref)} is malformed ({problem}), so it can't be answered "
+                              f"here: {advice(item)}")
         if item["status"] != "open":
             raise EngineError(f"item {item['id']} is {item['status']}; only an open item can be answered")
         kind = item["kind"]

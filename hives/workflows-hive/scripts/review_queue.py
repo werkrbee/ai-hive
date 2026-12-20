@@ -89,7 +89,7 @@ def cmd_list(args, e):
     for item in items:
         print(line(item))
     for bad in unreadable:
-        print(f"unreadable queue file {bad['file']}: {bad['problem']}; fix or remove it")
+        print(f"unreadable queue file {bad['file']}: {bad['problem']}; {engine.CAUTION}")
     if not items and not unreadable:
         print("the queue is empty" if args.all else "nothing is waiting for a person")
     return 1 if unreadable else 0
