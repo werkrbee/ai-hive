@@ -144,7 +144,7 @@ class Server:
         content = [{"type": "text", "text": text}]
         if unreadable:  # the items listed are complete but for these, which a person should see
             content.append({"type": "text", "text": "\n".join(
-                f"unreadable queue file {bad['file']}: {bad['problem']}; fix or remove it" for bad in unreadable)})
+                f"unreadable queue file {bad['file']}: {bad['problem']}; {engine.CAUTION}" for bad in unreadable)})
         return {"content": content}
 
     def answer(self, ref):
@@ -153,8 +153,7 @@ class Server:
         item = self.e.item(ref)
         if (problem := engine.malformed(item)) is not None:  # refused before the person is asked
             raise engine.EngineError(f"item {item.get('id', ref)} is malformed ({problem}), so it can't be "
-                                     "answered; fix its file in the queue (removing it drops what it holds, "
-                                     "with no answer on record)")
+                                     f"answered here: {engine.advice(item)}")
         if item["status"] != "open":
             raise engine.EngineError(f"item {item['id']} is {item['status']}; only an open item can be answered")
         if item["kind"] == "escalation":

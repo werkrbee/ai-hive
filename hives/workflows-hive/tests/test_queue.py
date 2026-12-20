@@ -702,6 +702,49 @@ class Corrupt(Base):
         with self.assertRaisesRegex(engine.EngineError, "isn't valid JSON"):
             self.engine.answer_item("a" * 64, "approved")
 
+    def test_the_refusal_says_what_to_do_by_kind(self):
+        """#547: an approval or an escalation is held by its run, an open request or a flag
+        can be dropped, and what holds something back, or can't be told, gets the caution."""
+        def refusal(item_id):
+            with self.assertRaises(engine.EngineError) as caught:
+                self.engine.answer_item(item_id, "approved")
+            return str(caught.exception)
+        approval, run_id = self.run_["pending"]["id"], self.run_["runId"]
+        self.edit(approval, lambda item: item.update(present=None))
+        self.assertIn(f"answer it through its run, which holds what it waits on: run.py approve {run_id} "
+                      f"--id {approval}, or run.py deny {run_id} --id {approval} --reason TEXT; or cancel the run "
+                      f"(run.py cancel {run_id}) or let it expire", refusal(approval))
+        self.engine.approve(run_id, item_id=approval)  # the advice works: the run takes the answer
+        self.assertEqual("approved", self.engine.load(run_id)["steps"]["send"]["approval"]["decision"])
+        self.assertEqual("answered", json.loads(self.engine.item_path(approval).read_text())["status"])
+        escalation = dict(self.engine.item(approval), kind="escalation", source={"runId": run_id, "ask": "a1"},
+                          present={"values": {}})
+        self.assertIn(f"cancel its run (run.py cancel {run_id})", engine.advice(escalation))
+        self.assertIn("removing the file drops nothing", engine.advice(escalation))
+        self.edit(self.team["id"], lambda item: item.update(present=None))
+        self.assertIn("so it can't be answered here: fix its file, or remove it to drop the request, which holds "
+                      "nothing back", refusal(self.team["id"]))
+        caution = "fix its file in the queue; removing it may drop a hold or a denial, with no answer on record"
+        for finding, expected in (("drift", caution), ("not-run", caution), (None, caution),
+                                  ("cost", "remove it to drop the request")):
+            drift = self.engine.drift({"passport": "barry", "version": 8, "sha256": "e" * 64}, "eval_2026-12-01",
+                                      {"baseline": 12, "runs": [9]}, finding=finding or "drift")
+            self.edit(drift["id"], lambda item: (item.update(present=None),
+                                                 finding is None and item["source"].pop("finding")))
+            with self.subTest(finding=finding):
+                self.assertIn(expected, refusal(drift["id"]))
+        denied = dict(self.engine.item(self.team["id"]), status="answered", answer={"decision": "denied"})
+        self.assertEqual(caution, engine.advice(denied))
+        for broken in ({}, {"kind": "approval"}, {"kind": "approval", "source": {"runId": "run_x"}}, None):
+            self.assertEqual(caution, engine.advice(broken))
+
+    def test_an_unreadable_file_gets_the_caution(self):
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out):
+            review_queue.cmd_list(argparse.Namespace(all=False), self.engine)
+        self.assertIn(f"unreadable queue file {'a' * 64}.json: ", out.getvalue())
+        self.assertIn("; fix it; removing it may drop a hold or a denial, with no answer on record", out.getvalue())
+
     def test_a_drift_item_from_before_findings_is_still_answered(self):
         """Drift items written before findings (#136) have no finding: each was drift, and it
         holds promotion until a person answers it (agents-hive's trust_eval.py)."""

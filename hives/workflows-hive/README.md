@@ -257,10 +257,15 @@ before the run moves on, with how the answer came: `via` is `cli`, `mcp` or `a2a
 One corrupt file in the queue doesn't hide the rest of it. `list` marks each item that
 answering would refuse, one whose source or presentation is missing what its kind needs
 ("malformed: …; see show"), names each file it couldn't read as an item, such as invalid
-JSON or one with no status, and then exits 1. A malformed item is never answered: fix its
-file, since removing it drops what it holds with no answer on record. What decides on
-items, such as a package's or a team's approval, still stops at such a file, so a corrupt
-answer is never read as a missing one.
+JSON or one with no status, and then exits 1. A malformed item is never answered from the
+queue, and the refusal says what to do by kind. An approval or an escalation is held by
+its run, so removing its file drops nothing: answer an approval through its run (`run.py
+approve RUN --id ID`, or `deny`), fix an escalation's file and answer it, or cancel the
+run or let it expire. An open request, or a drift flag that holds nothing back, can be
+dropped by removing its file. Otherwise fix the file: removing a drift item or a denial
+drops a hold or a denial with no answer on record, and an unreadable file gets the same
+caution. What decides on items, such as a package's or a team's approval, still stops at
+such a file, so a corrupt answer is never read as a missing one.
 
 An agent must never answer its own queue. So `review_queue.py` refuses to answer when it
 isn't attached to an interactive terminal, which harness shells usually aren't, and when

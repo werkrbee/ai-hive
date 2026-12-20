@@ -223,6 +223,34 @@ def malformed(item):
     return None
 
 
+# What to do about a queue file the queue can't answer or read, when it can't tell more.
+CAUTION = "fix it; removing it may drop a hold or a denial, with no answer on record"
+
+
+def advice(item):
+    """What a person can do about the malformed queue item item, by kind. An approval or an
+    escalation is held by its run, the source of truth, so it is answered or ended there. A
+    drift item, or an answered denial, holds something back, so removing its file would
+    drop that with no answer on record. An open request, or a drift flag that holds nothing,
+    can be dropped. Anything it can't tell gets the cautious advice."""
+    item = item if isinstance(item, dict) else {}
+    kind, status, item_id = item.get("kind"), item.get("status"), item.get("id")
+    source = item.get("source") if isinstance(item.get("source"), dict) else {}
+    run_id = source.get("runId")
+    if kind == "approval" and isinstance(run_id, str) and isinstance(item_id, str):
+        return (f"answer it through its run, which holds what it waits on: run.py approve {run_id} --id {item_id}, "
+                f"or run.py deny {run_id} --id {item_id} --reason TEXT; or cancel the run (run.py cancel "
+                f"{run_id}) or let it expire")
+    if kind == "escalation" and isinstance(run_id, str):
+        return (f"fix its file and answer it here, or cancel its run (run.py cancel {run_id}) or let it expire; "
+                "its run holds the question, so removing the file drops nothing")
+    open_request = status == "open" and (kind in ("team", "quality", "package") or (
+        kind == "drift" and source.get("finding") in ("unconfirmed-miss", "cost")))
+    if open_request:
+        return "fix its file, or remove it to drop the request, which holds nothing back"
+    return "fix its file in the queue; removing it may drop a hold or a denial, with no answer on record"
+
+
 class Stopped(Exception):
     """A model turn couldn't go ahead because its run failed or was cancelled; .run is the
     run record."""
@@ -1789,9 +1817,8 @@ class Engine:
         outside_runs()
         item = self.item(ref)
         if (problem := malformed(item)) is not None:
-            raise EngineError(f"item {item.get('id', ref)} is malformed ({problem}), so it can't be answered; "
-                              "fix its file in the queue (removing it drops what it holds, "
-                              "with no answer on record)")
+            raise EngineError(f"item {item.get('id', ref)} is malformed ({problem}), so it can't be answered "
+                              f"here: {advice(item)}")
         if item["status"] != "open":
             raise EngineError(f"item {item['id']} is {item['status']}; only an open item can be answered")
         kind = item["kind"]
