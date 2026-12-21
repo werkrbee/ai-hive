@@ -1739,6 +1739,35 @@ class Engine:
         self.log(f"revoke package {config}")
         return by
 
+    def revocations(self):
+        """{configuration: its latest package.revoked entry} from the unbroken part of the audit
+        log, read live, for showing the queue (#542). The log is the source of truth held()
+        reads; a package item presents a revocation only as it stood when it was asked. Only
+        for showing: it never raises, and an unreadable log gives {}, since what decides
+        (held()) reads the log itself and holds on it."""
+        try:
+            entries, _ = check_audit.chained_entries(self.audit_path)
+        except Exception:  # noqa: BLE001 - showing the queue mustn't stop at the log
+            return {}
+        return {e["package"]: e for e in entries or []
+                if e.get("kind") == "package.revoked" and isinstance(e.get("package"), str)}
+
+    @staticmethod
+    def revocation(item, revoked):
+        """What the audit log says about the open package item item's configuration, from
+        revoked (revocations()), as a sentence, or None. A revocation is of a release for one
+        use, scope and audience, and the log names only the configuration, so it says which
+        command tells whether it holds this one."""
+        source = item.get("source") if isinstance(item, dict) else None
+        if not isinstance(source, dict) or item.get("kind") != "package" or item.get("status") != "open":
+            return None
+        entry = revoked.get(source.get("config")) if isinstance(source.get("config"), str) else None
+        if entry is None:
+            return None
+        return (f"the audit log records that {entry.get('by')} revoked a release of this configuration at "
+                f"{entry.get('at')} (entry {entry.get('seq')}); package_approval.py status says whether that "
+                "holds this use, scope and audience, and a revoked one is never released, whatever the answer")
+
     def close_item(self, item_id, status, answer=None):
         path = self.item_path(item_id)
         if path.is_file():
