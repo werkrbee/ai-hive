@@ -702,6 +702,30 @@ class OrchestrateTest(unittest.TestCase):
         self.assertEqual(len(self.servers.reviews), 2, "one for the first publish, one for both of these")
         self.assertEqual(o.reviewing, {})
 
+    def test_a_run_whose_expiry_cant_be_read_is_skipped_by_the_sweep_and_refused_an_answer(self):
+        """#560: one run whose expiry time can't be read neither stops the server starting nor
+        the sweep of the rest, and an answer to it is refused as a request, not a server error."""
+        config = write_config(self.root)
+        model = Scripted(call("lineup__send_message", self.BLAST), call("lineup__send_message", self.BLAST))
+        with self.client(config, model) as c:
+            bad, good = self.paused(c), self.paused(c)
+        path = self.root / f"data/runs/{bad['id']}.json"
+        record = json.loads(path.read_text())
+        record["pending"]["expiresAt"] = "tomorrow"
+        path.write_text(json.dumps(record))
+        self.now[0] += datetime.timedelta(days=8)  # the good run's approval expired while the server was down
+        with self.client(config, Scripted()) as c:  # startup's sweep goes past the bad run
+            self.wait(c, good["id"], until=("TASK_STATE_FAILED",))
+            self.assertEqual(self.record(bad["id"])["status"], "input_required")
+            with self.assertLogs("hive_a2a", level="ERROR") as logs:
+                c.portal.call(self.app.state.orchestrator.sweep)
+            self.assertIn(f"the expiry sweep skipped run {bad['id']}", "\n".join(logs.output))
+            reply = self.answer(c, bad, id=self.request(bad)["id"], decision="approve", by="usr_7f3a")
+            self.assertIn("error", reply, reply)
+            self.assertIn("has an expiry time that can't be read ('tomorrow')", reply["error"]["message"])
+            self.assertEqual(self.record(bad["id"])["status"], "input_required")
+        self.assertEqual(self.servers.sent("send_message"), [], "neither run's call ran")
+
     def test_approve_runs_the_recorded_call_and_the_loop_goes_on(self):
         model = Scripted(call("lineup__send_message", self.BLAST), final())
         with self.client(write_config(self.root, reviewer="patricia"), model) as c:

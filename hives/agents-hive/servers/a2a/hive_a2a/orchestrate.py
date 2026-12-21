@@ -1076,10 +1076,18 @@ class Orchestrator:
     async def sweep(self, wait=True):
         """Fail each paused run whose approval has waited past its expiry. The periodic sweep
         awaits each push, since nothing waits on it, so pushes don't pile up behind a hung
-        service; startup's passes wait=False."""
+        service; startup's passes wait=False. A run it can't settle, such as one whose expiry
+        time can't be read, is reported and skipped, so one bad run neither stops the server
+        starting nor the rest of the pass (#560)."""
         for run in await asyncio.to_thread(self.runs):
-            if run.get("open") and run["status"] == "input_required" \
-                    and await asyncio.to_thread(self.engine.expire_if_due, run):
+            if not (run.get("open") and run["status"] == "input_required"):
+                continue
+            try:
+                due = await asyncio.to_thread(self.engine.expire_if_due, run)
+            except Exception as e:  # noqa: BLE001 - one run's problem is reported, not the pass's end
+                log.error("the expiry sweep skipped run %s: %s", run.get("runId"), e)
+                continue
+            if due:
                 await self.settle(run["runId"], wait=wait)
 
     @staticmethod
@@ -1109,7 +1117,11 @@ class Orchestrator:
         run = await asyncio.to_thread(self.engine.load, run_id) if self.has_run(run_id) else None
         if run is None or run["inputs"]["owner"] != owner:
             raise TaskNotFoundError()
-        if await asyncio.to_thread(self.engine.expire_if_due, run):
+        try:
+            due = await asyncio.to_thread(self.engine.expire_if_due, run)
+        except engine.ExpiryUnreadable as e:  # refused, as a request, not a server error (#560)
+            raise InvalidParamsError(message=str(e))
+        if due:
             await self.settle(run_id, wait=False)
             raise InvalidParamsError(message=f"too late: {run['error']['message']}")
         pending = run.get("pending") or {}
