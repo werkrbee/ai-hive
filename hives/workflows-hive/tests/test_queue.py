@@ -620,6 +620,82 @@ class Mcp(Base):
         self.assertEqual(self.engine.items()[0]["status"], "open")
 
 
+class LiveRevocation(Base):
+    """list, show and the MCP server mark an open package request whose configuration the
+    audit log records as revoked, read live, so a revocation after the request was queued
+    shows too; the queued item isn't rewritten (#542)."""
+    PACKAGE = Listing.PACKAGE
+    CONFIG = "sha256:" + "c" * 64
+    start, send, read, request, call = Mcp.start, Mcp.send, Mcp.read, Mcp.request, Mcp.call
+
+    def ask(self, config, present=None):
+        return self.engine.package_request(self.PACKAGE, config, "Discover the outcome", "shared", "the web team",
+                                           present or {"owner": "usr_owner"})
+
+    def listed(self, all_=False):
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out):
+            review_queue.cmd_list(argparse.Namespace(all=all_), self.engine)
+        return out.getvalue().splitlines()
+
+    def shown(self, item_id):
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out):
+            review_queue.cmd_show(argparse.Namespace(id=item_id), self.engine)
+        return out.getvalue()
+
+    def test_a_revocation_after_the_request_is_marked_live(self):
+        asked = self.ask(self.CONFIG)
+        other = self.ask("sha256:" + "e" * 64)
+        before = {i: self.engine.item_path(i).read_bytes() for i in (asked["id"], other["id"])}
+        self.assertFalse(any("revoked" in line for line in self.listed()))
+        self.assertNotIn("note:", self.shown(asked["id"]))
+        self.engine.package_revoke(self.CONFIG, "sha256:" + "f" * 64, by="usr_owner")
+        lines = self.listed()
+        self.assertTrue(any(line.startswith(asked["id"][7:19]) and line.endswith(", revoked in the audit log: see show")
+                            for line in lines), lines)
+        self.assertFalse(any(line.startswith(other["id"][7:19]) and "revoked" in line for line in lines), lines)
+        shown = self.shown(asked["id"])
+        self.assertIn("note: the audit log records that usr_owner revoked a release of this configuration at ", shown)
+        self.assertIn("package_approval.py status says whether that holds this use, scope and audience", shown)
+        self.assertNotIn("note:", self.shown(other["id"]))
+        self.assertEqual(before, {i: self.engine.item_path(i).read_bytes() for i in before})  # nothing rewritten
+        self.start()
+        text = self.request("tools/call", {"name": "list_items", "arguments": {}})["content"]
+        self.assertEqual(2, len(text))
+        self.assertIn(f"{asked['id']}: the audit log records that usr_owner revoked", text[1]["text"])
+        self.assertNotIn(other["id"], text[1]["text"])
+        shown = self.request("tools/call", {"name": "show_item", "arguments": {"id": asked["id"]}})["content"]
+        self.assertIn("revoked a release of this configuration", shown[1]["text"])
+        self.call("answer_item", reply={"action": "decline"}, id=asked["id"])
+        self.assertIn("\n\nNote: the audit log records that usr_owner revoked", self.elicited["message"])
+        self.assertEqual(before, {i: self.engine.item_path(i).read_bytes() for i in before})
+
+    def test_a_revocation_before_the_request_keeps_its_marker_and_is_shown_live_too(self):
+        self.engine.package_revoke(self.CONFIG, "sha256:" + "f" * 64, by="usr_owner")
+        asked = self.ask(self.CONFIG, {"owner": "usr_owner", "revoked": {
+            "at": "2026-12-13T10:00:00Z", "by": "usr_owner", "reason": "leaks the token",
+            "note": "a revoked configuration can't be approved again"}})
+        [line] = self.listed()
+        self.assertTrue(line.endswith(", revoked: can't be released"), line)  # one marker, not two
+        self.assertIn("note: the audit log records that usr_owner revoked", self.shown(asked["id"]))
+
+    def test_only_an_open_package_request_is_marked(self):
+        asked = self.ask(self.CONFIG)
+        self.engine.package_revoke(self.CONFIG, "sha256:" + "f" * 64, by="usr_owner")
+        self.engine.answer_item(asked["id"], "denied", by="usr_owner", reason="revoked")
+        self.assertFalse(any("revoked in the audit log" in line for line in self.listed(all_=True)))
+        self.assertNotIn("note:", self.shown(asked["id"]))
+        self.assertIsNone(engine.Engine.revocation(dict(asked, kind="team"), self.engine.revocations()))
+
+    def test_an_unreadable_log_marks_nothing_and_stops_nothing(self):
+        self.ask(self.CONFIG)
+        self.engine.package_revoke(self.CONFIG, "sha256:" + "f" * 64, by="usr_owner")
+        self.engine.audit_path.write_bytes(b"\xff\xfe not a log")
+        self.assertEqual({}, self.engine.revocations())
+        self.assertEqual(1, len(self.listed()))
+
+
 class Corrupt(Base):
     """One corrupt file in the queue can't hide the rest of it, in the command or over MCP,
     can't end the MCP server, and is never answered; what decides on items still stops at

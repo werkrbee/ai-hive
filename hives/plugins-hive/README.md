@@ -349,17 +349,26 @@ harness's own tools, and roll back runs with workflows-hive's rollback, under it
 approvals. A version approved before, and not itself revoked, stays approved, so returning
 to it needs no new review.
 
-A revocation is permanent. A revoked configuration can't be approved again, even by the same
-person with the same contents, use, scope and audience: `status` and `record` go on holding
-it, and `request` warns before putting it in the queue and shows the revocation in the queue
-item, so the person who answers sees it too: `review_queue.py show` prints it, and
-`review_queue.py list` marks the item's line "revoked: can't be released". If you revoked by
-mistake, or the concern is resolved, make a new configuration and ask for its approval
-through the queue like any change. Any change to the pack file that gives contents not
-revoked before does it, and bumping its `version` to one not used before is enough, because
-a configuration's digest covers the pack file's bytes. Going back to a revoked version's
-exact contents brings the revocation back with it. That keeps the revocation in the history
-and puts the way back through review.
+A revocation is permanent. A revoked configuration can't be approved again, even by the
+same person with the same contents, use, scope and audience: `status` and `record` go on
+holding it, and `request` warns before putting it in the queue and shows the revocation in
+the queue item, so the person who answers sees it too: `review_queue.py show` prints it,
+and `review_queue.py list` marks the item's line "revoked: can't be released". A
+revocation after the request was queued shows too, since the queue also reads the audit
+log live: `list` marks an open package request whose configuration has a `package.revoked`
+entry "revoked in the audit log: see show", and `show`, the queue MCP server's
+`list_items` and `show_item`, and the question `answer_item` asks add a note naming the
+entry. The entry names only the configuration, while a revocation is of one use, scope and
+audience, so the note says `status` tells whether it holds this one. The queued item isn't
+rewritten, and the marker only informs: `status` and `record` decide, from the same log.
+workflows-hive reads the log itself, through knowledge-hive's `check_audit`, rather than
+importing plugins-hive, since its engine writes the `package.revoked` entry. If you
+revoked by mistake, or the concern is resolved, make a new configuration and ask for its
+approval through the queue like any change. Any change to the pack file that gives
+contents not revoked before does it, and bumping its `version` to one not used before is
+enough, because a configuration's digest covers the pack file's bytes. Going back to a
+revoked version's exact contents brings the revocation back with it. That keeps the
+revocation in the history and puts the way back through review.
 
 **When the audit log fails its check.** While knowledge-hive's `check_audit.py` finds a
 problem in the audit log, `status` and `install.py` hold every package's use, and the
