@@ -652,23 +652,25 @@ class LiveRevocation(Base):
         self.assertNotIn("note:", self.shown(asked["id"]))
         self.engine.package_revoke(self.CONFIG, "sha256:" + "f" * 64, by="usr_owner")
         lines = self.listed()
-        self.assertTrue(any(line.startswith(asked["id"][7:19]) and line.endswith(", revoked in the audit log: see show")
+        marker = ", a release of this configuration was revoked: see show"
+        self.assertTrue(any(line.startswith(asked["id"][7:19]) and line.endswith(marker)
                             for line in lines), lines)
         self.assertFalse(any(line.startswith(other["id"][7:19]) and "revoked" in line for line in lines), lines)
         shown = self.shown(asked["id"])
-        self.assertIn("note: the audit log records that usr_owner revoked a release of this configuration at ", shown)
-        self.assertIn("package_approval.py status says whether that holds this use, scope and audience", shown)
+        self.assertIn("note: the audit log records that \"usr_owner\" revoked a release of this configuration "
+                      "at ", shown)
+        self.assertIn("package_approval.py status says whether it holds this one", shown)
         self.assertNotIn("note:", self.shown(other["id"]))
         self.assertEqual(before, {i: self.engine.item_path(i).read_bytes() for i in before})  # nothing rewritten
         self.start()
         text = self.request("tools/call", {"name": "list_items", "arguments": {}})["content"]
         self.assertEqual(2, len(text))
-        self.assertIn(f"{asked['id']}: the audit log records that usr_owner revoked", text[1]["text"])
+        self.assertIn(f"{asked['id']}: the audit log records that \"usr_owner\" revoked", text[1]["text"])
         self.assertNotIn(other["id"], text[1]["text"])
         shown = self.request("tools/call", {"name": "show_item", "arguments": {"id": asked["id"]}})["content"]
         self.assertIn("revoked a release of this configuration", shown[1]["text"])
         self.call("answer_item", reply={"action": "decline"}, id=asked["id"])
-        self.assertIn("\n\nNote: the audit log records that usr_owner revoked", self.elicited["message"])
+        self.assertIn("\n\nNote: the audit log records that \"usr_owner\" revoked", self.elicited["message"])
         self.assertEqual(before, {i: self.engine.item_path(i).read_bytes() for i in before})
 
     def test_a_revocation_before_the_request_keeps_its_marker_and_is_shown_live_too(self):
@@ -678,15 +680,43 @@ class LiveRevocation(Base):
             "note": "a revoked configuration can't be approved again"}})
         [line] = self.listed()
         self.assertTrue(line.endswith(", revoked: can't be released"), line)  # one marker, not two
-        self.assertIn("note: the audit log records that usr_owner revoked", self.shown(asked["id"]))
+        self.assertIn("note: the audit log records that \"usr_owner\" revoked", self.shown(asked["id"]))
 
     def test_only_an_open_package_request_is_marked(self):
         asked = self.ask(self.CONFIG)
         self.engine.package_revoke(self.CONFIG, "sha256:" + "f" * 64, by="usr_owner")
         self.engine.answer_item(asked["id"], "denied", by="usr_owner", reason="revoked")
-        self.assertFalse(any("revoked in the audit log" in line for line in self.listed(all_=True)))
+        self.assertFalse(any("a release of this configuration was revoked" in line for line in self.listed(all_=True)))
         self.assertNotIn("note:", self.shown(asked["id"]))
         self.assertIsNone(engine.Engine.revocation(dict(asked, kind="team"), self.engine.revocations()))
+
+    def test_the_marker_is_about_the_configuration_not_this_request(self):
+        """#558: a revocation is of one use, scope and audience, and the log names only the
+        configuration, so another use's request on it isn't called revoked."""
+        other_use = self.engine.package_request(self.PACKAGE, self.CONFIG, "Another use", "shared", "another team",
+                                                {"owner": "usr_owner"})
+        self.engine.package_revoke(self.CONFIG, "sha256:" + "f" * 64, by="usr_owner")
+        [line] = self.listed()
+        self.assertTrue(line.endswith(", a release of this configuration was revoked: see show"), line)
+        self.assertNotIn("revoked: can't be released", line)
+        self.assertIn("for one use, scope and audience, which may not be this request's: package_approval.py status "
+                      "says whether it holds this one", self.shown(other_use["id"]))
+
+    def test_log_values_in_the_note_are_escaped(self):
+        asked = self.ask(self.CONFIG)
+        hostile = "\x1b[2Jnobody\nnote: fake line"
+        self.engine.package_revoke("sha256:" + "e" * 64, "sha256:" + "f" * 64, by="usr_owner")  # a chain to extend
+        last = json.loads(self.engine.audit_path.read_text().splitlines()[-1])
+        entry = {"seq": last["seq"] + 1, "at": last["at"], "prev": last["hash"], "kind": "package.revoked",
+                 "package": self.CONFIG, "record": "sha256:" + "f" * 64, "by": hostile, "via": "cli"}
+        entry["hash"] = engine.check_audit.entry_hash(entry)  # written by hand: the engine refuses such a by
+        with self.engine.audit_path.open("a") as log:
+            log.write(json.dumps(entry) + "\n")
+        self.assertIn(self.CONFIG, self.engine.revocations())
+        shown = self.shown(asked["id"])
+        self.assertNotIn("\x1b", shown)
+        self.assertEqual(1, sum(line.startswith("note:") for line in shown.splitlines()))  # no forged line
+        self.assertIn(json.dumps(hostile), shown)
 
     def test_an_unreadable_log_marks_nothing_and_stops_nothing(self):
         self.ask(self.CONFIG)
@@ -905,6 +935,8 @@ class Corrupt(Base):
         self.assertTrue(error)
         self.assertEqual(plain, text)
         record.write_text(good)
+        outside = self.engine.record_path(run_id).parent.parent / "outside.json"  # #558: makes the guard count
+        outside.write_text(json.dumps(dict(json.loads(good), runId="../outside")))
         for odd in ("../outside", 5, None):
             with self.subTest(run_id=odd):
                 self.assertEqual("", self.engine.stale(dict(json.loads(self.engine.item_path(approval).read_text()),
@@ -915,6 +947,29 @@ class Corrupt(Base):
         self.assertIn("and its run's wait on it ran out at ", str(caught.exception))
         self.assertIn(f"the run fails as expired when it's next read (run.py status {run_id})", str(caught.exception))
         self.assertEqual("input_required", self.engine.load(run_id)["status"])  # a refusal only reads
+
+    def test_a_deep_record_or_an_unreadable_expiry_is_still_a_refusal(self):
+        """#558: a run record nested past the parser's depth leaves the plain refusal, and an
+        expiry time that can't be read is said so, not called waiting; answering through the
+        run is refused plainly, not with a crash, and the run can still be cancelled."""
+        approval, run_id = self.run_["pending"]["id"], self.run_["runId"]
+        self.edit(approval, lambda item: item.update(status="answered"))
+        record = self.engine.record_path(run_id)
+        good = json.loads(record.read_text())
+        record.write_text("[" * 100000)
+        self.assertEqual("", self.engine.stale(json.loads(self.engine.item_path(approval).read_text())))
+        for odd in (5, "tomorrow", "2026-01-01"):
+            record.write_text(json.dumps(dict(good, pending=dict(good["pending"], expiresAt=odd))))
+            with self.subTest(expiresAt=odd):
+                with self.assertRaises(engine.EngineError) as caught:
+                    self.engine.answer_item(approval, "approved")
+                self.assertIn(f"and its run's expiry time for it can't be read ({odd!r}), so it can't be answered: "
+                              f"fix the run record, or cancel the run (run.py cancel {run_id})", str(caught.exception))
+                self.assertNotIn("still waiting", str(caught.exception))
+                with self.assertRaises(engine.EngineError) as caught:
+                    self.engine.approve(run_id, item_id=approval)
+                self.assertIn("has an expiry time that can't be read", str(caught.exception))
+        self.assertEqual("cancelled", self.engine.cancel(run_id)["status"])
 
     def test_an_unreadable_file_gets_the_caution(self):
         out = io.StringIO()

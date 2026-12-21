@@ -1764,9 +1764,10 @@ class Engine:
         entry = revoked.get(source.get("config")) if isinstance(source.get("config"), str) else None
         if entry is None:
             return None
-        return (f"the audit log records that {entry.get('by')} revoked a release of this configuration at "
-                f"{entry.get('at')} (entry {entry.get('seq')}); package_approval.py status says whether that "
-                "holds this use, scope and audience, and a revoked one is never released, whatever the answer")
+        by, at, seq = (json.dumps(entry.get(k)) for k in ("by", "at", "seq"))  # #558: log values, escaped
+        return (f"the audit log records that {by} revoked a release of this configuration at {at} (entry {seq}), "
+                "for one use, scope and audience, which may not be this request's: package_approval.py status "
+                "says whether it holds this one, and a revoked one is never released, whatever the answer")
 
     def close_item(self, item_id, status, answer=None):
         path = self.item_path(item_id)
@@ -1779,8 +1780,15 @@ class Engine:
         """Fail the run if its approval or escalation has waited past its expiry. Returns
         whether it did."""
         pending = run.get("pending") or {}
-        if run["status"] != "input_required" or not pending.get("expiresAt") \
-                or self.clock() < parse_time(pending["expiresAt"]):
+        if run["status"] != "input_required" or not pending.get("expiresAt"):
+            return False
+        try:
+            due = parse_time(pending["expiresAt"])
+        except (TypeError, ValueError):  # #558: refused, not a crash; cancel doesn't read it
+            raise EngineError(f"run {run['runId']}'s pending {pending.get('kind', 'item')} has an expiry time that "
+                              f"can't be read ({pending['expiresAt']!r}), so it can't be answered: fix the run "
+                              f"record, or cancel the run (run.py cancel {run['runId']})") from None
+        if self.clock() < due:
             return False
         run.update(status="failed", pending=None, error={
             "step": pending.get("step"), "message": f"the {pending['kind']} expired unanswered at {pending['expiresAt']}"})
@@ -1839,8 +1847,8 @@ class Engine:
                         isinstance(item.get(k), str) for k in ("id", "kind", "status", "createdAt")):
                     raise ValueError("it has no id, kind, status or createdAt as text")
                 item = self.settle(item)
-            except (OSError, ValueError, KeyError, TypeError, AttributeError) as err:
-                problem = str(err) if isinstance(err, ValueError) else f"{type(err).__name__}: {err}"
+            except (OSError, ValueError, KeyError, TypeError, AttributeError, EngineError) as err:
+                problem = str(err) if isinstance(err, (ValueError, EngineError)) else f"{type(err).__name__}: {err}"
                 unreadable.append({"file": path.name, "problem": problem})
                 continue
             if status is None or item["status"] == status:
@@ -1907,15 +1915,16 @@ class Engine:
             return ""
         try:
             run = json.loads(self.record_path(run_id).read_text())
-        except (OSError, ValueError):
+        except (OSError, ValueError, RecursionError):  # RecursionError: a record nested past the parser's depth
             return ""
         pending = run.get("pending") if isinstance(run, dict) else None
         if not isinstance(pending, dict) or pending.get("id") != item.get("id"):
             return f"; its run already holds its outcome (run.py status {run_id})" if isinstance(run, dict) else ""
         try:
             expired = bool(pending.get("expiresAt")) and self.clock() >= parse_time(pending["expiresAt"])
-        except (TypeError, ValueError):
-            expired = False
+        except (TypeError, ValueError):  # #558: not "still waiting": the run can't say when it stops waiting
+            return (f", and its run's expiry time for it can't be read ({pending['expiresAt']!r}), so it can't be "
+                    f"answered: fix the run record, or cancel the run (run.py cancel {run_id})")
         if expired:  # expire_if_due writes; a refusal only reads, so the run fails when it's next read
             return (f", and its run's wait on it ran out at {pending['expiresAt']}, so it can't be answered: the "
                     f"run fails as expired when it's next read (run.py status {run_id})")
