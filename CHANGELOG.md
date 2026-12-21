@@ -1,5 +1,18 @@
 # Changelog
 
+## [0.37.0](https://github.com/werkrbee/ai-hive/compare/v0.36.0...v0.37.0) (2026-12-21)
+
+
+### Features
+
+* **workflows-hive:** mark a package request revoked after it was queued ([#557](https://github.com/werkrbee/ai-hive/issues/557)) ([bd60e2a](https://github.com/werkrbee/ai-hive/commit/bd60e2a0cfbdc7ab1b24bf0cd2d10f683490941c)), refs [#542](https://github.com/werkrbee/ai-hive/issues/542)
+
+
+### Bug fixes
+
+* **workflows-hive:** direct an item with a stale status and drop "only" from the fix-in-place advice ([#553](https://github.com/werkrbee/ai-hive/issues/553)) ([214754f](https://github.com/werkrbee/ai-hive/commit/214754f2e94f55fb628b7c588a6ee321d7603daf)), refs [#551](https://github.com/werkrbee/ai-hive/issues/551)
+* **workflows-hive:** don't over-warn on a revoked configuration, escape log values, and harden stale-status edges ([#559](https://github.com/werkrbee/ai-hive/issues/559)) ([7fa0120](https://github.com/werkrbee/ai-hive/commit/7fa012060de7ccb239a6cb78e16fdcd7a7937b42)), refs [#558](https://github.com/werkrbee/ai-hive/issues/558)
+
 ## [0.36.0](https://github.com/werkrbee/ai-hive/compare/v0.35.0...v0.36.0) (2026-12-20)
 
 
