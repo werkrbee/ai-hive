@@ -1869,17 +1869,28 @@ class Engine:
     def stale(self, item):
         """What to do about an approval or an escalation that isn't open, from its run, the
         source of truth, as a clause to add to the refusal: its run may still be waiting on it,
-        when its status is stale (#551), or hold its outcome. "" for any other kind, or with
-        no run record to ask."""
-        if item["kind"] not in ("approval", "escalation"):
+        when its status is stale (#551), or hold its outcome. It only reads, and never raises:
+        "" for any other kind, a run ID that isn't one, or a run record it can't read, so the
+        refusal stays a refusal."""
+        run_id = (item.get("source") or {}).get("runId") if isinstance(item.get("source"), dict) else None
+        if item.get("kind") not in ("approval", "escalation") or not isinstance(run_id, str) \
+                or not RUN_ID.fullmatch(run_id):
             return ""
-        run_id = item["source"]["runId"]
-        path = self.record_path(run_id)
-        if not path.is_file():
+        try:
+            run = json.loads(self.record_path(run_id).read_text())
+        except (OSError, ValueError):
             return ""
-        if (json.loads(path.read_text()).get("pending") or {}).get("id") == item["id"]:
-            return f", but its run is still waiting on it, so its status is stale: {advice(dict(item, status='open'))}"
-        return f"; {advice(dict(item, status='answered'))}"
+        pending = run.get("pending") if isinstance(run, dict) else None
+        if not isinstance(pending, dict) or pending.get("id") != item.get("id"):
+            return f"; its run already holds its outcome (run.py status {run_id})" if isinstance(run, dict) else ""
+        try:
+            expired = bool(pending.get("expiresAt")) and self.clock() >= parse_time(pending["expiresAt"])
+        except (TypeError, ValueError):
+            expired = False
+        if expired:  # expire_if_due writes; a refusal only reads, so the run fails when it's next read
+            return (f", and its run's wait on it ran out at {pending['expiresAt']}, so it can't be answered: the "
+                    f"run fails as expired when it's next read (run.py status {run_id})")
+        return f", but its run is still waiting on it, so its status is stale: {advice(dict(item, status='open'))}"
 
     @staticmethod
     def reason_for(decision, reason):

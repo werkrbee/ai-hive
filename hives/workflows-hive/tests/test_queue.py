@@ -795,8 +795,8 @@ class Corrupt(Base):
         self.assertIn("but its run is still waiting on it, so its status is stale: answer it through its run", text)
         self.engine.approve(run_id, item_id=approval)  # the advice works on a stale item too
         self.assertEqual("approved", self.engine.load(run_id)["steps"]["send"]["approval"]["decision"])
-        self.assertIn(f"only an open item can be answered; its run already holds its outcome (run.py status "
-                      f"{run_id})", refusal(approval))
+        self.assertTrue(refusal(approval).endswith(f"only an open item can be answered; its run already holds its "
+                                                   f"outcome (run.py status {run_id})"))
         run = self.engine.open("loop")
         self.engine.escalate(run, "q", "Go ahead?")
         escalation = next(i for i in self.engine.readable_items()[0] if i["kind"] == "escalation")
@@ -805,6 +805,40 @@ class Corrupt(Base):
                       refusal(escalation["id"]))
         self.edit(self.team["id"], lambda item: item.update(status="answered"))
         self.assertTrue(refusal(self.team["id"]).endswith("only an open item can be answered"))
+
+    def test_a_stale_status_with_a_broken_run_is_still_a_refusal(self):
+        """#551, Patricia: asking the run never turns the refusal into a crash. A run record
+        it can't read, a pending that isn't an object, or a run ID that isn't one leaves the
+        plain refusal; a wait that ran out says so rather than calling the run waiting."""
+        approval, run_id = self.run_["pending"]["id"], self.run_["runId"]
+        self.edit(approval, lambda item: item.update(status="answered"))
+        record = self.engine.record_path(run_id)
+        good = record.read_text()
+        plain = f"item {approval} is answered; only an open item can be answered"
+        for broken in ("{not json", "[]", json.dumps(dict(json.loads(good), pending="x")),
+                       json.dumps(dict(json.loads(good), pending=[1]))):
+            record.write_text(broken)
+            with self.subTest(record=broken[:12]):
+                with self.assertRaises(engine.EngineError) as caught:
+                    self.engine.answer_item(approval, "approved")
+                self.assertTrue(str(caught.exception).startswith(plain), str(caught.exception))
+                self.assertNotIn("its status is stale", str(caught.exception))
+        record.write_text("{not json")
+        self.start()
+        text, error = self.call("answer_item", id=approval)  # over MCP: a refusal, not "may have been recorded"
+        self.assertTrue(error)
+        self.assertEqual(plain, text)
+        record.write_text(good)
+        for odd in ("../outside", 5, None):
+            with self.subTest(run_id=odd):
+                self.assertEqual("", self.engine.stale(dict(json.loads(self.engine.item_path(approval).read_text()),
+                                                            source={"runId": odd, "step": "send"})))
+        self.later = timedelta(days=8)
+        with self.assertRaises(engine.EngineError) as caught:
+            self.engine.answer_item(approval, "approved")
+        self.assertIn("and its run's wait on it ran out at ", str(caught.exception))
+        self.assertIn(f"the run fails as expired when it's next read (run.py status {run_id})", str(caught.exception))
+        self.assertEqual("input_required", self.engine.load(run_id)["status"])  # a refusal only reads
 
     def test_an_unreadable_file_gets_the_caution(self):
         out = io.StringIO()
