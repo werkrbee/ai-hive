@@ -90,7 +90,7 @@ def cmd_list(args, e):
     for item in items:
         text = line(item)
         if e.revocation(item, revoked) and ", revoked: " not in text:
-            text += ", revoked in the audit log: see show"
+            text += ", a release of this configuration was revoked: see show"  # maybe not for this use
         print(text)
     for bad in unreadable:
         print(f"unreadable queue file {bad['file']}: {bad['problem']}; {engine.CAUTION}")

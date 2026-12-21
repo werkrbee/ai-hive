@@ -356,11 +356,16 @@ the queue item, so the person who answers sees it too: `review_queue.py show` pr
 and `review_queue.py list` marks the item's line "revoked: can't be released". A
 revocation after the request was queued shows too, since the queue also reads the audit
 log live: `list` marks an open package request whose configuration has a `package.revoked`
-entry "revoked in the audit log: see show", and `show`, the queue MCP server's
-`list_items` and `show_item`, and the question `answer_item` asks add a note naming the
-entry. The entry names only the configuration, while a revocation is of one use, scope and
-audience, so the note says `status` tells whether it holds this one. The queued item isn't
-rewritten, and the marker only informs: `status` and `record` decide, from the same log.
+entry "a release of this configuration was revoked: see show", and `show`, the queue MCP
+server's `list_items` and `show_item`, and the question `answer_item` asks add a note
+naming the entry. The entry names only the configuration, while a revocation is of one
+use, scope and audience, so the marker speaks of the configuration, not the request, and
+the note says the revocation may not be for this request's use and that `status` tells
+whether it holds this one. The note prints the entry's values escaped, as `show` prints
+the rest. The marker shows only what the unbroken part of the log holds: with a log that
+fails its check, a revocation past a break, or an archived log, it can be absent while
+`status` holds, so `status` decides, never the marker. The queued item isn't rewritten,
+and the marker only informs: `status` and `record` decide, from the same log.
 workflows-hive reads the log itself, through knowledge-hive's `check_audit`, rather than
 importing plugins-hive, since its engine writes the `package.revoked` entry. If you
 revoked by mistake, or the concern is resolved, make a new configuration and ask for its
