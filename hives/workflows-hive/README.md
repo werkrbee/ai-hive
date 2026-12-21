@@ -281,8 +281,11 @@ drift item in place: removing one that holds promotion lifts the hold with no an
 record, and removing a not-run result leaves it unanswerable. Only an open
 `unconfirmed-miss` or `cost` flag, which holds nothing, can be dropped by removing its
 file. An unreadable file gets the caution: fix it, since removing it may drop a hold or a
-denial. What decides on items, such as a package's or a team's approval, still stops at
-such a file, so a corrupt answer is never read as a missing one.
+denial. A run whose expiry time can't be read lists its item as an unreadable file, but an
+audit log that can't take the entry expiring a due item stops `list`, naming the log,
+since the problem is the log's, not the queue file's. What decides on items, such as a
+package's or a team's approval, still stops at such a file, so a corrupt answer is never
+read as a missing one.
 
 An agent must never answer its own queue. So `review_queue.py` refuses to answer when it
 isn't attached to an interactive terminal, which harness shells usually aren't, and when

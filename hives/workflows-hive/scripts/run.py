@@ -185,6 +185,12 @@ class EngineError(Exception):
     """A plan, policy, input or command the engine refuses. The CLI prints it and exits 1."""
 
 
+class ExpiryUnreadable(EngineError):
+    """A paused run whose expiry time can't be read (expire_if_due). Showing the queue lists
+    its item as unreadable and goes on; any other refusal, such as an audit log that can't be
+    written, stops it (#560)."""
+
+
 # What a queue item holds: its fields, and what its source and presentation name, by kind.
 ITEM_FIELDS = ("id", "kind", "status", "createdAt", "source", "present")
 ITEM_SOURCE = {"approval": ("runId", "step"), "escalation": ("runId", "ask"),
@@ -1785,9 +1791,9 @@ class Engine:
         try:
             due = parse_time(pending["expiresAt"])
         except (TypeError, ValueError):  # #558: refused, not a crash; cancel doesn't read it
-            raise EngineError(f"run {run['runId']}'s pending {pending.get('kind', 'item')} has an expiry time that "
-                              f"can't be read ({pending['expiresAt']!r}), so it can't be answered: fix the run "
-                              f"record, or cancel the run (run.py cancel {run['runId']})") from None
+            raise ExpiryUnreadable(f"run {run['runId']}'s pending {pending.get('kind', 'item')} has an expiry time "
+                                   f"that can't be read ({pending['expiresAt']!r}), so it can't be answered: fix "
+                                   f"the run record, or cancel the run (run.py cancel {run['runId']})") from None
         if self.clock() < due:
             return False
         run.update(status="failed", pending=None, error={
@@ -1847,7 +1853,7 @@ class Engine:
                         isinstance(item.get(k), str) for k in ("id", "kind", "status", "createdAt")):
                     raise ValueError("it has no id, kind, status or createdAt as text")
                 item = self.settle(item)
-            except (OSError, ValueError, KeyError, TypeError, AttributeError, EngineError) as err:
+            except (OSError, ValueError, KeyError, TypeError, AttributeError, ExpiryUnreadable) as err:
                 problem = str(err) if isinstance(err, (ValueError, EngineError)) else f"{type(err).__name__}: {err}"
                 unreadable.append({"file": path.name, "problem": problem})
                 continue

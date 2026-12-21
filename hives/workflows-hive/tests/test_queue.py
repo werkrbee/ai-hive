@@ -726,6 +726,49 @@ class LiveRevocation(Base):
         self.assertEqual(1, len(self.listed()))
 
 
+class AuditFailure(Base):
+    """An audit log that can't take the entry expiring a due item stops list and list_items,
+    naming the log, rather than showing a well-formed queue file as unreadable (#560); only
+    an expiry time that can't be read is listed as an unreadable file."""
+    start, send, read, request, call = Mcp.start, Mcp.send, Mcp.read, Mcp.request, Mcp.call
+
+    def test_a_log_that_cant_be_written_stops_the_list(self):
+        run = self.paused([BLAST])
+        self.later = timedelta(days=8)  # due: listing expires it, which writes to the log
+        with self.engine.audit_path.open("a") as log:
+            log.write("{not an entry}\n")  # the log fails its check, so nothing more is written to it
+        with self.assertRaises(engine.EngineError) as caught:
+            review_queue.cmd_list(argparse.Namespace(all=False), self.engine)
+        self.assertNotIsInstance(caught.exception, engine.ExpiryUnreadable)
+        self.assertIn(f"audit log {self.engine.audit_path}", str(caught.exception))
+        self.assertEqual("input_required", self.engine.load(run["runId"])["status"])  # nothing written
+
+    def test_list_items_reports_it_over_mcp(self):
+        self.paused([BLAST])
+        with self.engine.audit_path.open("a") as log:
+            log.write("{not an entry}\n")
+        record = self.engine.record_path(self.engine.items()[0]["source"]["runId"])
+        stale = json.loads(record.read_text())
+        stale["pending"]["expiresAt"] = "2020-01-01T00:00:00Z"  # due now, in the server's own clock
+        record.write_text(json.dumps(stale))
+        self.start()
+        text, error = self.call("list_items")
+        self.assertTrue(error)
+        self.assertIn("audit log ", text)
+        self.assertNotIn("unreadable queue file", text)
+
+    def test_only_an_unreadable_expiry_is_listed_as_an_unreadable_file(self):
+        run = self.paused([BLAST])
+        record = self.engine.record_path(run["runId"])
+        odd = json.loads(record.read_text())
+        odd["pending"]["expiresAt"] = "tomorrow"
+        record.write_text(json.dumps(odd))
+        items, unreadable = self.engine.readable_items()
+        self.assertEqual([], items)
+        self.assertEqual(1, len(unreadable))
+        self.assertIn("has an expiry time that can't be read ('tomorrow')", unreadable[0]["problem"])
+
+
 class Corrupt(Base):
     """One corrupt file in the queue can't hide the rest of it, in the command or over MCP,
     can't end the MCP server, and is never answered; what decides on items still stops at
