@@ -740,9 +740,11 @@ class Corrupt(Base):
         team = self.engine.team_request({"team": "triage", "version": 1}, "sha256:" + "d" * 64,
                                         "Triage more bugs", "acme", {"owner": "usr_owner"})
         self.edit(team["id"], lambda item: item.update(status=5))  # #549: its ID still matches its contents
-        self.assertIn("so it can't be answered here: its ID still matches its contents, so only its status is "
-                      "broken: set it back in place, to \"answered\" if it carries an answer, or \"open\" if not",
-                      refusal(team["id"]))
+        self.assertIn("so it can't be answered here: its ID still matches its contents, so its status can be set "
+                      "back in place, to \"answered\" if it carries an answer, or \"open\" if not; if its answer "
+                      "was changed too, restore it from a copy", refusal(team["id"]))
+        self.edit(team["id"], lambda item: item.update(answer={"decision": "approved"}))  # #551: answer edited too
+        self.assertIn("if its answer was changed too, restore it from a copy", refusal(team["id"]))
         self.edit(self.team["id"], lambda item: item.update(present=None))
         self.assertIn("so it can't be answered here: restore it from a copy, written back unchanged",
                       refusal(self.team["id"]))
@@ -768,6 +770,41 @@ class Corrupt(Base):
         for broken in ({}, {"kind": "approval"}, {"kind": "approval", "status": "open", "source": {"runId": "run_x"}},
                        None, [], "x"):
             self.assertEqual(engine.CAUTION, engine.advice(broken))
+
+    def test_a_stale_status_is_directed_by_its_run(self):
+        """#551: an approval or an escalation whose status is text but not open is refused as
+        not open, and the refusal asks its run: one still waiting gets the open item's advice,
+        and any other is told it holds the outcome."""
+        def refusal(item_id):
+            with self.assertRaises(engine.EngineError) as caught:
+                self.engine.answer_item(item_id, "approved")
+            return str(caught.exception)
+        approval, run_id = self.run_["pending"]["id"], self.run_["runId"]
+        for status in ("answered", "expired", "bogus", ""):
+            self.edit(approval, lambda item: item.update(status=status))
+            with self.subTest(status=status):
+                message = refusal(approval)
+                self.assertIn(f"only an open item can be answered, but its run is still waiting on it, so its "
+                              f"status is stale: answer it through its run, which holds what it waits on: see it "
+                              f"with run.py status {run_id}", message)
+                self.assertEqual("input_required", self.engine.load(run_id)["status"])
+        self.edit(approval, lambda item: item.update(status="answered"))
+        self.start()
+        text, error = self.call("answer_item", id=approval)  # the MCP server says the same
+        self.assertTrue(error)
+        self.assertIn("but its run is still waiting on it, so its status is stale: answer it through its run", text)
+        self.engine.approve(run_id, item_id=approval)  # the advice works on a stale item too
+        self.assertEqual("approved", self.engine.load(run_id)["steps"]["send"]["approval"]["decision"])
+        self.assertIn(f"only an open item can be answered; its run already holds its outcome (run.py status "
+                      f"{run_id})", refusal(approval))
+        run = self.engine.open("loop")
+        self.engine.escalate(run, "q", "Go ahead?")
+        escalation = next(i for i in self.engine.readable_items()[0] if i["kind"] == "escalation")
+        self.edit(escalation["id"], lambda item: item.update(status="answered"))
+        self.assertIn("but its run is still waiting on it, so its status is stale: fix its file and answer it here",
+                      refusal(escalation["id"]))
+        self.edit(self.team["id"], lambda item: item.update(status="answered"))
+        self.assertTrue(refusal(self.team["id"]).endswith("only an open item can be answered"))
 
     def test_an_unreadable_file_gets_the_caution(self):
         out = io.StringIO()

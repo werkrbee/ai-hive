@@ -264,18 +264,23 @@ its run, so removing its file drops nothing: answer an open approval through its
 same `--state-dir` and `--audit` as the queue), fix an open escalation's file and answer
 it, or cancel the run or let it expire. One answered or expired already has its outcome on
 its run, and one whose status can't be read gets the open item's advice, since the run
-says which it is. A team, quality or package item is named in the audit log, so restore it
-from a copy written back unchanged (plugins-hive's README, "When the queue no longer
-matches the log"): editing or removing it holds every use of its configuration, and asking
-again doesn't clear that. The exception is an item whose ID still matches its contents,
-since its status isn't part of its ID: only its status is broken, so set it back in place.
-A use is decided by the log's answer, not the status, so a broken status can hold a use
-but never grant one. Fix a drift item in place: removing one that holds promotion lifts
-the hold with no answer on record, and removing a not-run result leaves it unanswerable.
-Only an open `unconfirmed-miss` or `cost` flag, which holds nothing, can be dropped by
-removing its file. An unreadable file gets the caution: fix it, since removing it may drop
-a hold or a denial. What decides on items, such as a package's or a team's approval, still
-stops at such a file, so a corrupt answer is never read as a missing one.
+says which it is. One whose status is text but not open, such as a stale `answered` while
+its run still waits on it, is refused as not open, and the refusal asks its run: a run
+still waiting gets the open item's advice, and any other is told it holds the outcome.
+`list` shows items by the status written in them, so such an item appears only with
+`--all`. A team, quality or package item is named in the audit log, so restore it from a
+copy written back unchanged (plugins-hive's README, "When the queue no longer matches the
+log"): editing or removing it holds every use of its configuration, and asking again
+doesn't clear that. The exception is an item whose ID still matches its contents, since
+its status isn't part of its ID: set its status back in place, but restore it from a copy
+if its answer was changed too. A use is decided by the log's answer, not the status, so a
+broken status can hold a use but never grant one. Fix a drift item in place: removing one
+that holds promotion lifts the hold with no answer on record, and removing a not-run
+result leaves it unanswerable. Only an open `unconfirmed-miss` or `cost` flag, which holds
+nothing, can be dropped by removing its file. An unreadable file gets the caution: fix it,
+since removing it may drop a hold or a denial. What decides on items, such as a package's
+or a team's approval, still stops at such a file, so a corrupt answer is never read as a
+missing one.
 
 An agent must never answer its own queue. So `review_queue.py` refuses to answer when it
 isn't attached to an interactive terminal, which harness shells usually aren't, and when

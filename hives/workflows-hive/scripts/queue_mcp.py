@@ -155,7 +155,8 @@ class Server:
             raise engine.EngineError(f"item {item.get('id', ref)} is malformed ({problem}), so it can't be "
                                      f"answered here: {engine.advice(item)}")
         if item["status"] != "open":
-            raise engine.EngineError(f"item {item['id']} is {item['status']}; only an open item can be answered")
+            raise engine.EngineError(f"item {item['id']} is {item['status']}; only an open item can be answered"
+                                     + self.e.stale(item))
         if item["kind"] == "escalation":
             schema = {"type": "object", "properties": {"answer": {"type": "string", "title": "Your answer"}},
                       "required": ["answer"]}

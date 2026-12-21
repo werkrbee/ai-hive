@@ -240,7 +240,8 @@ def advice(item):
     it can't read could be either, so it gets the open item's advice, which the run checks.
     A team, quality or package item is named in the audit log, so the use stays held until
     the item comes back byte for byte: only a restore from a copy clears it, unless its ID
-    still matches its contents, when only its status is broken and can be set back in place.
+    still matches its contents, when its status can be set back in place (but an answer
+    changed with it still needs the copy, since the log's answer decides).
     A drift item that holds promotion, or a not-run item that counts toward a streak, is
     fixed in place. An open unconfirmed-miss or cost flag holds nothing, so it can be
     dropped. Anything it can't tell gets the caution."""
@@ -260,9 +261,10 @@ def advice(item):
         return (f"fix its file and answer it here, or cancel its run (run.py cancel {run_id}) or let it expire; "
                 "its run holds the question, so removing the file drops nothing")
     if kind in ("team", "quality", "package") and check_audit.intact(item):
-        return ("its ID still matches its contents, so only its status is broken: set it back in place, to "
-                "\"answered\" if it carries an answer, or \"open\" if not; a use is decided by the audit "
-                "log's answer, not the status, and removing the file holds every use of its configuration")
+        return ("its ID still matches its contents, so its status can be set back in place, to \"answered\" if "
+                "it carries an answer, or \"open\" if not; if its answer was changed too, restore it from a "
+                "copy, since a use is decided by the audit log's answer, not the queue's; removing the file "
+                "holds every use of its configuration")
     if kind in ("team", "quality", "package"):
         return RESTORE
     if kind == "drift" and source.get("finding") == "not-run":
@@ -1842,7 +1844,8 @@ class Engine:
             raise EngineError(f"item {item.get('id', ref)} is malformed ({problem}), so it can't be answered "
                               f"here: {advice(item)}")
         if item["status"] != "open":
-            raise EngineError(f"item {item['id']} is {item['status']}; only an open item can be answered")
+            raise EngineError(f"item {item['id']} is {item['status']}; only an open item can be answered"
+                              + self.stale(item))
         kind = item["kind"]
         if kind not in ("drift", "team", "quality", "package"):
             return self.answer(item["source"]["runId"], decision, by, reason, item["id"], via, text, direction)
@@ -1862,6 +1865,21 @@ class Engine:
         what = item["source"].get("finding", "drift") if kind == "drift" else f"{kind} {item['source'][kind]}"
         self.log(f"{'approve' if decision == 'approved' else 'deny'} {what} {item['id']}")
         return json.loads(self.item_path(item["id"]).read_text())
+
+    def stale(self, item):
+        """What to do about an approval or an escalation that isn't open, from its run, the
+        source of truth, as a clause to add to the refusal: its run may still be waiting on it,
+        when its status is stale (#551), or hold its outcome. "" for any other kind, or with
+        no run record to ask."""
+        if item["kind"] not in ("approval", "escalation"):
+            return ""
+        run_id = item["source"]["runId"]
+        path = self.record_path(run_id)
+        if not path.is_file():
+            return ""
+        if (json.loads(path.read_text()).get("pending") or {}).get("id") == item["id"]:
+            return f", but its run is still waiting on it, so its status is stale: {advice(dict(item, status='open'))}"
+        return f"; {advice(dict(item, status='answered'))}"
 
     @staticmethod
     def reason_for(decision, reason):
