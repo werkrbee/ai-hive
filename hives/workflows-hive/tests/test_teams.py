@@ -148,6 +148,23 @@ class Gate(TeamBase):
             run = self.lead()  # would raise FileNotFoundError reading a member from the empty folder
         self.assertEqual(run["agent"]["passport"], "barry")
 
+    def test_approval_evaluates_members_from_the_engines_passports_not_the_hives(self):
+        """#449: the trust evaluation of an evaluated member (barry) reads the engine's
+        passports too: trust_eval, as team.py loads it, finds none in the hive's folder."""
+        self.approved()
+        tm, empty = engine.team_module(), self.tmp / "no-hive"
+        (empty / "passports").mkdir(parents=True)
+        real = tm.load
+
+        def load(path, name):
+            module = real(path, name)
+            if name == "trust_eval":
+                module.HIVE = empty  # its default folder, empty/passports, has nobody
+            return module
+        with mock.patch.object(tm, "load", load):
+            run = self.lead()  # a default read would hold "member barry: no passport at ..."
+        self.assertEqual(run["agent"]["passport"], "barry")
+
     def test_the_latest_request_is_the_one_the_log_wrote_last_whatever_its_creation_time(self):
         """A request made three times in one second takes :00, :01 and :02; a different
         request made a real second later takes :01, so createdAt alone puts it second-last."""
