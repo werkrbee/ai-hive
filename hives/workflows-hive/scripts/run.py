@@ -939,7 +939,7 @@ class Engine:
             raise EngineError(str(e))
         config = tm.config(team, ENFORCED_LIMITS, self.passports_dir)
         held = tm.approval(team, config, use, tenant, self.items(None), ENFORCED_LIMITS, self.teams_dir,
-                           audit=self.audit_path)
+                           audit=self.audit_path, passports_dir=self.passports_dir)
         if held:
             raise EngineError(f"team {name} isn't approved for {use!r} for tenant {tenant}: " + "; ".join(held))
         return team, config

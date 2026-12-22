@@ -148,6 +148,15 @@ class Drift(unittest.TestCase):
             self.assertEqual(te.passport("patricia", to_evaluate=True)["passport"], "patricia")
             self.assertIn(f"but the suite has {len(shorter)} cases", te.promotion("patricia", None)[0])
 
+    def test_a_passport_is_read_from_the_folder_given(self):
+        """#449: a caller given its own passports reads those, not the hive's."""
+        tmp = Path(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, tmp, ignore_errors=True)
+        with self.assertRaisesRegex(te.EvalError, f"no passport at {tmp / 'patricia'}/passport.json"):
+            te.passport("patricia", passports_dir=tmp)
+        shutil.copytree(te.HIVE / "passports" / "patricia", tmp / "patricia")
+        self.assertEqual(te.passport("patricia", passports_dir=tmp), PATRICIA)
+
     def test_a_run_costing_more_than_twice_its_baseline_per_case_is_flagged_not_drift(self):
         base = te.baseline(PATRICIA)  # $0.1820 for 17 cases
         self.assertEqual(te.findings(PATRICIA, SUITE, [run(usd=0.02)], base), [])

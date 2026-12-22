@@ -547,7 +547,8 @@ def approval(q, cfg, use, items, adapter="checkout", qdir=QUALITY_DIR, passports
         p = json.loads((Path(passports_dir) / persona / "passport.json").read_text())
         if "eval" in p:
             try:
-                held += [f"candidate {persona}: {why}" for why in te.refusals(te.passport(persona), items)]
+                held += [f"candidate {persona}: {why}"
+                         for why in te.refusals(te.passport(persona, passports_dir=passports_dir), items)]
             except te.EvalError as e:
                 held.append(f"candidate {persona}: {e}")
     asked = [i for i in items if i["kind"] == "quality" and i["source"].get("quality") == q["quality"]
