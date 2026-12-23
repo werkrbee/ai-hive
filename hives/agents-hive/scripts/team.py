@@ -345,7 +345,8 @@ def approval(t, cfg, use, tenant, items, enforced, teams_dir=TEAMS_DIR, *, audit
             continue  # runs in a harness, which picks its model: nothing to promote
         try:
             held += [f"member {m['passport']}: {why}"
-                     for why in te.refusals(te.passport(m["passport"], passports_dir=passports_dir), items)]
+                     for why in te.refusals(te.passport(m["passport"], passports_dir=passports_dir), items,
+                                            audit=audit)]
         except te.EvalError as e:
             held.append(f"member {m['passport']}: {e}")
     asked = [i for i in items if i["kind"] == "team" and i["source"].get("team") == t["team"]

@@ -128,7 +128,7 @@ def entry_problems(e):
     bad = problems.append
     for key in sorted(set(e) - FIELDS):
         bad(f"unknown field '{key}'")
-    kind = e.get("kind")
+    kind = e.get("kind") if isinstance(e.get("kind"), str) else None  # a list or object can't be looked up
     if kind not in KINDS:
         bad(f"kind must be one of {', '.join(KINDS)}")
     for key in ("seq", "at", "prev", "hash", "kind") + KINDS.get(kind, ()):
@@ -144,7 +144,7 @@ def entry_problems(e):
     for key in ("runId", "step", "turn", "action", "result"):
         if key in e and (not isinstance(e[key], str) or not e[key]):
             bad(f"{key} must be a non-empty string")
-    if "decision" in e and e["decision"] not in DECISIONS.get(kind, ()):
+    if "decision" in e and not (isinstance(e["decision"], str) and e["decision"] in DECISIONS.get(kind, ())):
         allowed = DECISIONS.get(kind)
         bad(f"decision must be one of {', '.join(sorted(allowed))}" if allowed else f"a {kind} entry has no decision")
     if "rules" in e and (not isinstance(e["rules"], list) or not all(isinstance(r, str) and r for r in e["rules"])):

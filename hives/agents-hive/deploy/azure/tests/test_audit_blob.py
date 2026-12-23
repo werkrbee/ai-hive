@@ -3,11 +3,14 @@
 Standard library only. Run from the repo root:
   python3 -B -m unittest discover -s hives/agents-hive/deploy/azure/tests -p 'test_*.py'
 """
+import contextlib
 import importlib.util
+import io
 import json
 import shutil
 import tempfile
 import unittest
+from unittest import mock
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
@@ -104,6 +107,32 @@ class Blob(unittest.TestCase):
             ab.push(self.log, self.blob)
         self.assertEqual(ab.check(self.log, self.blob),
                          [f"{self.log} ends at entry 1, but its immutable copy goes on to entry 3: the log was cut short"])
+
+    def test_a_checked_push_refuses_a_damaged_log_so_the_copy_can_restore_one(self):
+        self.write(2)
+        ab.push(self.log, self.blob, checked=True)
+        good = self.log.read_bytes()
+        self.write(2)
+        whole, copy = self.log.read_text(), self.service.data
+        self.log.write_text(whole.replace('"seq": 3, ', '"seq": 3, "step": "s1", '))  # not pushed yet, then edited
+        with self.assertRaisesRegex(ab.BlobError, "fails its check, so nothing was pushed: .*entry 3 was edited"):
+            ab.push(self.log, self.blob, checked=True)
+        self.assertEqual(self.service.data, copy)
+        self.log.write_bytes(self.service.data)  # a person restores it from the copy
+        self.assertEqual((self.log.read_bytes(), audit.check(self.log)), (good, []))
+        self.write(1)
+        ab.push(self.log, self.blob, checked=True)
+        self.assertEqual(self.service.data, self.log.read_bytes())
+
+    def test_the_command_the_weekly_job_runs_checks_the_log_before_it_pushes(self):
+        self.write(1)
+        self.log.write_text(self.log.read_text().replace("run_1", "run_9"))
+        with mock.patch.object(ab, "Blob", lambda url: self.blob), \
+                mock.patch("sys.argv", ["audit_blob.py", "push", str(self.log), URL]), \
+                contextlib.redirect_stderr(io.StringIO()) as err:
+            self.assertEqual(ab.main(), 1)
+        self.assertIn("fails its check, so nothing was pushed", err.getvalue())
+        self.assertIsNone(self.service.data)
 
     def test_check_verifies_the_copys_own_chain(self):
         self.write(2)

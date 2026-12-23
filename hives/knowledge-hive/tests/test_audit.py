@@ -338,6 +338,17 @@ class Format(Log):
 
     ITEM, AGENT = "sha256:" + "a" * 64, {"passport": "patricia", "version": 4, "sha256": "a" * 64}
 
+    def test_a_kind_or_decision_that_isnt_text_is_refused_not_a_crash(self):
+        answered = {"kind": "drift.answered", "item": self.ITEM, "decision": "approved", "by": "usr_7f3a", "via": "cli"}
+        for key in ("kind", "decision"):
+            for value in (["approved"], {"approved": True}, None, 1):
+                with self.subTest(key=key, value=value):
+                    with self.assertRaisesRegex(audit.AuditError, f"{key} must be one of"):
+                        audit.append(self.log, dict(answered, **{key: value}))
+                    entry = {"seq": 1, "at": "2030-01-15T09:00:00Z", "prev": audit.GENESIS, **answered, key: value}
+                    problems = audit.check_text(json.dumps(dict(entry, hash=audit.entry_hash(entry))) + "\n")
+                    self.assertTrue(any(f"{key} must be one of" in str(p) for p in problems), problems)
+
     def test_a_refused_answer_says_who_gave_it_and_why(self):
         refused = {"kind": "answer.refused", "item": self.ITEM, "decision": "approved", "by": "usr_7f3a",
                    "via": "mcp", "why": "not-named"}
@@ -374,7 +385,9 @@ class Format(Log):
         for bad in ({k: v for k, v in proof.items() if k != "method"}, dict(proof, note="hello"),
                     dict(proof, method="password"), dict(proof, method=["ssh-key"]),
                     dict(proof, key="ssh-ed25519 AAAA jane@example.com"), dict(proof, key=proof["key"] + "="),
-                    dict(proof, signature="-----BEGIN SSH SIGNATURE-----"), "ssh-sk-touch", True, None):
+                    dict(proof, signature="-----BEGIN SSH SIGNATURE-----"), dict(proof, key=[proof["key"]]),
+                    dict(proof, key=None), dict(proof, signature=[proof["signature"]]), dict(proof, signature=None),
+                    "ssh-sk-touch", True, None):
             with self.subTest(bad=bad), self.assertRaisesRegex(audit.AuditError, "verified must be"):
                 audit.append(self.log, dict(drift, verified=bad))
         for kind, extra in (("approval.answered", {"runId": "run_9", "step": "s1"}),
@@ -383,7 +396,7 @@ class Format(Log):
                 audit.append(self.log, {**answered, "kind": kind, **extra, "verified": proof})
         with self.assertRaisesRegex(audit.AuditError, "carry verified"):
             audit.append_anchored(self.log, dict(answered, kind="package.answered", package=config, verified=proof))
-        for method in audit.METHODS:
+        for method in ("ssh-key", "ssh-sk-touch", "ssh-sk-pin"):  # spelled out, so dropping one fails here
             audit.append(self.log, dict(drift, verified=dict(proof, method=method)))
         for kind in ("team", "quality"):
             audit.append_anchored(self.log, {**answered, "kind": f"{kind}.answered", kind: config, "verified": proof})

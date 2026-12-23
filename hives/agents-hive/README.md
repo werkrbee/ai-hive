@@ -208,7 +208,9 @@ A run drifts when it meets fewer cases than the baseline minus the passport's `t
 or misses any critical case. Model output varies, so a run that drifts is run once more,
 and drift is recorded only when both runs drift. Drift goes to the workflows-hive review
 queue and holds promotion of any change to the agent until a person answers it; a denial
-holds it until a newer baseline is recorded. Three findings are flags that don't hold it
+holds it until a newer baseline is recorded. What holds is the finding in `results.jsonl`,
+which is written first, so losing or editing its queue item lifts nothing ("When an answer
+to drift stops counting", below). Three findings are flags that don't hold it
 on their own: a critical case missed in only one run (`unconfirmed-miss`), a run costing
 more than twice its baseline's per case (`cost`), and an eval that didn't answer every
 case (`not-run`), which is never a pass. An eval is `not-run` when the agent's monthly
@@ -261,6 +263,36 @@ deployment's file share, under its own result ids, and `deploy.sh` reads what it
 before it promotes a change: drift it recorded holds her as local drift does.
 `deploy/azure/assurance.sh` answers its queue (`deploy/azure/README.md`, "Weekly
 evaluation").
+
+### When an answer to drift stops counting
+
+An approval of drift counts only while three things agree: `results.jsonl` records the
+finding, the last item the audit log names for it is in the queue as it was written, and a
+`drift.answered` entry backs the answer. When an item was edited or lost, or the log that
+held its answer was archived, the finding holds again, and promotion says to ask again:
+
+```bash
+python3 scripts/trust_eval.py ask-again 2030-01-15-patricia-eval            # a new item, from the result
+python3 ../workflows-hive/scripts/review_queue.py approve <id>              # a person answers it
+```
+
+Asking is free, opens nothing by itself, and can be run again if a write fails. It replaces
+an open item for the same finding, and never a denial, which counts whether the log or the
+item shows it. The same rules decide whether an approved `not-run` item counts
+(`--finding not-run`). Each results file is checked with the queue its findings went to, so
+`--results` with `--queue-dir` checks a hosted schedule's drift, and a call without them the
+repo's; `deploy.sh` makes both calls, and evaluations that weren't run count across the two.
+Drift recorded in the repo and answered on one machine holds on another until it is
+answered there too.
+
+Some damage needs a person first. A log that fails its check holds promotion even with an
+empty queue: archive it as plugins-hive's README says, but leave the drift items in the
+queue, since they carry their denials, then ask again. A denial that only the archived log
+held is no longer seen once its item is gone or was reset, so look for one before asking. A
+line of `results.jsonl` that can't be read, or an id recorded twice, holds until it is put
+right, since it may be drift. An edited item the log can't match to a result is moved out of
+the queue. A checkout can't stop someone who deletes the result, its item and its log entry
+together ([`design/approvers.md`](design/approvers.md), "Out of scope here").
 
 ### How a suite grows
 

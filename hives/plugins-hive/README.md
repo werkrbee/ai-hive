@@ -447,8 +447,11 @@ To archive the log, move it and its anchor together into a dated folder, keeping
 names, since the check finds the anchor from the log's name. Keep them as the record of
 what happened; the engine starts a new log at its next entry. The anchor goes too, since a
 new log would never reach it. A new log is a new chain, so every package, team and quality
-approval has to be asked for again through the same queue, and every answer given again: an answer in the
-archived log no longer backs a queue item. Release records stay in `results.jsonl`, and a
+approval has to be asked for again through the same queue, and every answer given again: an
+answer in the archived log no longer backs a queue item. Leave the drift and not-run items
+in the queue, since a denied one still counts from there, and ask about them again with
+agents-hive's `trust_eval.py ask-again` ("When an answer to drift stops counting" in its
+README). Release records stay in `results.jsonl`, and a
 revoked release stays revoked, since its record says so. From then on that rests on the
 record and its git history alone, since the archived `package.revoked` entries are out of
 the check's sight. `package_approval.py --audit PATH check` against the new log reports

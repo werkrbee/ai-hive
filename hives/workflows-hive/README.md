@@ -251,8 +251,8 @@ changed by the time the step runs, the approval is void and the step waits again
 approval or an escalation unanswered for seven days expires, which fails its run. Drift
 doesn't expire: when its finding is `drift`, it holds promotion of the agent until a
 person answers it, and a denial holds it until a newer baseline is recorded (agents-hive's
-`scripts/trust_eval.py`). Every answer, and every expiry, is written to the audit log
-before the run moves on, with how the answer came: `via` is `cli`, `mcp` or `a2a`.
+`scripts/trust_eval.py`). One that was asked about again is closed as `expired`. Every
+answer, and every other expiry, is written to the audit log before the run moves on, with how the answer came: `via` is `cli`, `mcp` or `a2a`.
 
 One corrupt file in the queue doesn't hide the rest of it. `list` marks each item that
 answering would refuse, one whose source or presentation is missing what its kind needs
@@ -276,9 +276,10 @@ in the audit log, so restore it from a copy written back unchanged (plugins-hive
 configuration, and asking again doesn't clear that. The exception is an item whose ID
 still matches its contents, since its status isn't part of its ID: set its status back in
 place, but restore it from a copy if its answer was changed too. A use is decided by the
-log's answer, not the status, so a broken status can hold a use but never grant one. Fix a
-drift item in place: removing one that holds promotion lifts the hold with no answer on
-record, and removing a not-run result leaves it unanswerable. Only an open
+log's answer, not the status, so a broken status can hold a use but never grant one. Ask
+about a drift or not-run item again with agents-hive's `trust_eval.py ask-again`: what holds
+promotion is the finding in `results.jsonl`, so removing or fixing the item lifts nothing,
+and a changed item's answer doesn't count. Only an open
 `unconfirmed-miss` or `cost` flag, which holds nothing, can be dropped by removing its
 file. An unreadable file gets the caution: fix it, since removing it may drop a hold or a
 denial. A run whose expiry time can't be read lists its item as an unreadable file, but an

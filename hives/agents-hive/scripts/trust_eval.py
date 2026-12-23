@@ -13,16 +13,19 @@ answer every case, because the ceiling refused it or a case errored (not-run). E
 evaluation is an entry in results.jsonl and in the audit log.
 
 Promotion is what deploy.sh checks before it deploys: the passport is valid, its baseline
-was recorded against its exact pins, no drift for it holds promotion, and its latest
+was recorded against its exact pins, no drift recorded since holds promotion, and its latest
 evaluations on those pins haven't all gone unanswered: NOT_RUN_LIMIT not-run evaluations
 in a row, or CRITICAL_LIMIT when the same critical case errored in each, hold it until
-one meets its baseline or a person approves each. Design:
-docs/assurance-loop.md.
+one meets its baseline or a person approves each. It starts from what results.jsonl
+records, so a queue item that is lost or edited lifts nothing, and an answer counts only
+when the audit log backs it. ask-again sends a finding to the queue again when its item or
+its answer no longer counts. Design: docs/assurance-loop.md and design/approvers.md.
 
 Standard library only.
 
 Usage:
-  python3 scripts/trust_eval.py promotion PERSONA [--queue-dir DIR] [--results PATH ...]
+  python3 scripts/trust_eval.py promotion PERSONA [--queue-dir DIR] [--audit PATH] [--results PATH ...]
+  python3 scripts/trust_eval.py ask-again RESULT [--finding not-run] [same options]
   python3 scripts/trust_eval.py pins PERSONA      # print the digest of a passport's pins
 """
 import argparse
@@ -30,6 +33,7 @@ import hashlib
 import importlib.util
 import json
 import sys
+from datetime import datetime, timezone
 from pathlib import Path
 
 HIVE = Path(__file__).resolve().parent.parent
@@ -49,6 +53,7 @@ def load(path, name):
 
 vp = load(HIVE / "scripts" / "validate_passports.py", "validate_passports")
 engine = load(REPO_ROOT / "hives" / "workflows-hive" / "scripts" / "run.py", "workflows_engine")
+check_audit = engine.check_audit
 
 
 class EvalError(Exception):
@@ -232,52 +237,227 @@ def result(p, suite, runs, at, deployment, commit=None, refused=None, path=None,
             "evidence": [{"kind": "file", "path": p["eval"]["suite"]}], "eval": record}
 
 
+def presentation(p, entry, baseline_runs=None):
+    """What a queue item shows a person to judge a recorded evaluation by. baseline_runs are
+    the runs of the baseline it was judged against, when that isn't the passport's now."""
+    base = p["eval"]["baseline"]
+    runs = [r for r in baseline_runs or [] if isinstance(r, dict)]
+    scored = {"met": runs[0].get("met"), "of": runs[0].get("of")} if runs else {"met": base["met"], "of": base["of"]}
+    return {"summary": entry.get("summary"), "baseline": {"result": entry["eval"].get("baseline"), **scored},
+            "threshold": p["eval"]["threshold"], "runs": entry["eval"].get("runs")}
+
+
 def record(e, p, entry, path=None):
     """Append entry to the results file, audit it, and send each finding to the review
-    queue through the engine e. Returns the queue items."""
+    queue through the engine e. Returns the queue items. The results file comes first:
+    promotion holds on the finding it records, whatever becomes of the entries after it."""
     path = Path(path) if path else results_file(p)
     with open(path, "a", encoding="utf-8") as f:
         f.write(json.dumps(entry, ensure_ascii=False) + "\n")
     who = agent(p)
     e.append_audit({"kind": "eval.ran", "agent": who, "result": entry["id"]})
-    base = p["eval"]["baseline"]
-    present = {"summary": entry["summary"], "baseline": {"result": entry["eval"]["baseline"], "met": base["met"],
-                                                         "of": base["of"]},
-               "threshold": p["eval"]["threshold"], "runs": entry["eval"]["runs"]}
+    present = presentation(p, entry)
     return [e.drift(who, entry["id"], present, finding) for finding in entry["eval"]["findings"]]
+
+
+def moment(value, end=False):
+    """A results or queue time as a UTC datetime, a date alone as its first second, or its
+    last with end. None when it can't be read."""
+    try:
+        if len(value) == 10:
+            value += "T23:59:59Z" if end else "T00:00:00Z"
+        at = datetime.fromisoformat(value.replace("Z", "+00:00"))
+    except (AttributeError, TypeError, ValueError):
+        return None
+    return at if at.tzinfo else at.replace(tzinfo=timezone.utc)
+
+
+def recorded_since(at, since):
+    """Whether something recorded at at came at or after since. A time that can't be read
+    counts as after it, so it holds."""
+    at, since = moment(at, end=True), moment(since)
+    return at is None or since is None or at >= since
+
+
+def history(persona, path):
+    """(entries, problems) of the results file at path, strictly read: promotion starts from
+    what it records, so a line that can't be read, an id recorded twice, or an evaluation of
+    the persona's whose findings can't be read is a problem, since it may be drift."""
+    path, entries, problems, seen = Path(path), [], [], set()
+    try:
+        text = path.read_text(encoding="utf-8")
+    except (OSError, UnicodeDecodeError) as err:
+        return [], [f"{path.name} can't be read ({type(err).__name__}), so what its evaluations found isn't known"]
+    for n, line in enumerate(text.split("\n"), start=1):
+        if not line.strip():
+            continue
+        try:
+            entry = json.loads(line)
+        except (ValueError, RecursionError):
+            entry = None
+        if not isinstance(entry, dict) or not isinstance(entry.get("id"), str):
+            problems.append(f"{path.name}:{n} can't be read as a result, and it may record drift; a person puts the "
+                            "line right")
+            continue
+        if entry["id"] in seen:
+            problems.append(f"{path.name}:{n} records {entry['id']} again, so what it found can't be told; a person "
+                            "puts the file right")
+        seen.add(entry["id"])
+        ev = entry.get("eval")
+        if entry.get("kind") == "eval" or "eval" in entry:
+            found = ev.get("findings") if isinstance(ev, dict) else None
+            whose = ev.get("passport") if isinstance(ev, dict) else None
+            if isinstance(whose, str) and whose != persona:
+                continue
+            if not isinstance(whose, str) or not isinstance(found, list) or not all(f in engine.FINDINGS for f in found):
+                problems.append(f"{path.name}:{n}, {entry['id']}, has findings that can't be read, and one may be "
+                                "drift; a person puts the line right")
+                continue
+        entries.append(entry)
+    return entries, problems
+
+
+def again(result, finding="drift"):
+    """The command that asks a person about a recorded finding again."""
+    return f"trust_eval.py ask-again {result}" + ("" if finding == "drift" else f" --finding {finding}")
+
+
+class Answers:
+    """What people answered about one agent's findings: the review queue's items against the
+    audit log that backs them. A finding is named by its (result, finding). Its answer is the
+    one to the last item the log wrote for it, and counts only when that item still gives its
+    own ID and a drift.answered entry backs its approval (why). A denial counts whichever of
+    the two shows it, and asking again never replaces it."""
+
+    def __init__(self, persona, items, audit):
+        self.persona, self.path = persona, audit
+        self.items = [i for i in items if i.get("kind") == "drift" and isinstance(i.get("source"), dict)
+                      and i["source"].get("passport") == persona]
+        self.by_id = {i.get("id"): i for i in items}  # whatever an edited one now says it is
+        entries, problems = (None, []) if audit is None else check_audit.chained_entries(audit)
+        self.problems = []
+        if audit is not None and entries is None and Path(audit).exists():
+            problems = [f"{Path(audit).name}: can't be read"]
+        if problems:
+            self.problems = [f"the audit log fails its check ({problems[0]}), so it can't say what a person answered; "
+                             "a person puts it right (plugins-hive's README, \"When the audit log fails its check\")"]
+        self.entries = [] if problems else entries or []
+        self.keys = {i["id"]: self.claimed(i) for i in self.items if check_audit.intact(i)}
+        self.asked = {}     # (result, finding): its items' entries, oldest first
+        self.unmatched = {}  # item: the kind of its entry, when neither says which result it is about
+        others = set()
+        for e in self.entries:
+            if e["kind"] not in ("drift", "eval.flagged"):
+                continue
+            if e["agent"]["passport"] != persona:
+                others.add(e["item"])
+                continue
+            if "result" in e:
+                self.keys[e["item"]] = (e["result"], e["finding"])
+            key = self.keys.get(e["item"])
+            if key is None:
+                self.unmatched[e["item"]] = e["kind"]
+            else:
+                self.asked.setdefault(key, []).append(e)
+        self.denied, self.stray = {}, []  # stray: denials whose finding can't be told
+        for i in self.items:
+            answer = i.get("answer") if isinstance(i.get("answer"), dict) else {}
+            if answer.get("decision") == "denied":
+                self.denied.setdefault(self.keys.get(i.get("id")) or self.claimed(i), (i.get("id"), answer.get("reason")))
+        for e in self.entries:
+            if e["kind"] != "drift.answered" or e["decision"] != "denied" or e["item"] in others:
+                continue
+            key = self.keys.get(e["item"])
+            if key is not None:
+                self.denied.setdefault(key, (e["item"], "the audit log has the denial"))
+            elif (e.get("agent") or {}).get("passport", persona) == persona:
+                self.stray.append(e)
+
+    @staticmethod
+    def claimed(item):
+        """The finding an item says it is about. One from before findings (#136) was drift."""
+        result = item["source"].get("result")
+        return (result if isinstance(result, str) else item.get("id"), item["source"].get("finding", "drift"))
+
+    def why(self, key):
+        """Why the finding key still waits for an answer that counts, or None when a person
+        approved it."""
+        result, finding = key
+        if self.problems:
+            return f"{finding} found by {result} can't be shown to be answered while the audit log fails its check"
+        if key in self.denied:
+            item, reason = self.denied[key]
+            return f"{finding} {item} was denied ({reason}); a newer baseline must be recorded before promotion"
+        asked = self.asked.get(key)
+        if not asked:
+            return (f"{finding} found by {result} has no item the audit log names, so no answer to it counts; ask "
+                    f"about it with {again(*key)}")
+        item_id = asked[-1]["item"]
+        item = self.by_id.get(item_id)
+        if item is None:
+            return f"{finding} {item_id} is missing from the queue; ask about it again with {again(*key)}"
+        if item not in self.items or not check_audit.intact(item) or self.claimed(item) != key:
+            return (f"{finding} {item_id} was edited after it was written, so its answer doesn't count; ask about it "
+                    f"again with {again(*key)}")
+        if item.get("status") == "open":
+            return f"{finding} {item_id} holds promotion until a person answers it"
+        answer = item.get("answer") if isinstance(item.get("answer"), dict) else {}
+        want = {"kind": "drift.answered", "item": item_id, "decision": "approved", "by": answer.get("by"),
+                "via": answer.get("via")}
+        if answer.get("decision") == "approved" and any(all(e.get(k) == v for k, v in want.items()) for e in self.entries):
+            return None
+        return (f"{finding} {item_id} has no approval the audit log backs; the queue item alone isn't evidence a "
+                f"person answered, so ask about it again with {again(*key)}")
 
 
 def promotion(persona, e, results=()):
     """Why the persona's passport can't be promoted, or [] when it can: it must be valid,
-    its baseline recorded against its exact pins, and no drift may hold it in the queue of
-    the engine e. results are more results.jsonl files whose evaluations count after the
-    repo's, such as a hosted schedule's."""
+    its baseline recorded against its exact pins, and no drift recorded since may hold it,
+    given the queue and the audit log of the engine e. results are more results.jsonl files,
+    such as a hosted schedule's, recorded beside that queue (refusals)."""
     try:
         p = passport(persona)
     except EvalError as err:
         return [str(err)]
-    return refusals(p, e.items(None), results)
+    return refusals(p, e.items(None), results, audit=e.audit_path)
 
 
-def refusals(p, items, results=()):
+def refusals(p, items, results=(), *, audit):
     """What holds the checked passport p back from promotion, given the review queue's
-    items and more results files, as promotion decides. It reads only what it is given, so
-    a read-only view (roster.py) reaches the same answer without settling the queue."""
-    history = list(vp.read_results(results_file(p)).values())
+    items, more results files and the audit log, as promotion decides. It reads only what it
+    is given, so a read-only view (roster.py) reaches the same answer without settling the
+    queue.
+
+    A finding is looked up in the queue it was sent to. So with results, the drift checked is
+    theirs, and the repo's is checked by a call without them, with the local queue: deploy.sh
+    makes both. Evaluations that weren't run are counted across both (unanswered)."""
+    own, theirs, problems = gathered(p, results)
+    answers = Answers(p["passport"], items, audit)
+    return (answers.problems + problems + holds(p, baseline(p), items, theirs if results else own, answers)
+            + unanswered(p, critical(cases(p)), own + theirs, items, answers))
+
+
+def gathered(p, results=()):
+    """(the repo's entries, those of results, the problems reading them)."""
+    own, problems = history(p["passport"], results_file(p))
+    theirs = []
     for path in results:
-        if Path(path).is_file():
-            history += vp.read_results(Path(path)).values()
-    return holds(p, baseline(p), items) + unanswered(p, critical(cases(p)), history, items)
+        if Path(path).exists():  # a schedule that hasn't recorded yet has no file
+            entries, bad = history(p["passport"], path)
+            theirs, problems = theirs + entries, problems + bad
+    return own, theirs, problems
 
 
-def unanswered(p, crit, history, items):
+def unanswered(p, crit, history, items, answers=None):
     """What holds the passport p back when its trust evaluation keeps failing to answer:
     its latest evaluations on its current pins, in results.jsonl's order (history), were
     all not-run, NOT_RUN_LIMIT or more of them, or CRITICAL_LIMIT or more with the same
     critical case (one of crit) errored in every run, and a person hasn't approved the
-    not-run item each sent the review queue. Any other evaluation ends the streak. An
-    entry whose runs are missing, empty or not objects names no case as errored, so only
-    the NOT_RUN_LIMIT holds it."""
+    not-run item each sent the review queue, as the audit log must back (Answers; with none
+    given, no approval counts). Any other evaluation ends the streak. An entry whose runs
+    are missing, empty or not objects names no case as errored, so only the NOT_RUN_LIMIT
+    holds it."""
+    answers = answers or Answers(p["passport"], items, None)
     streak = []
     for entry in history:
         ev = entry.get("eval") or {}
@@ -290,41 +470,134 @@ def unanswered(p, crit, history, items):
             errored &= set(run.get("errored") or []) if isinstance(run, dict) else set()
     if len(streak) < NOT_RUN_LIMIT and not (len(streak) >= CRITICAL_LIMIT and errored):
         return []
-    approved = {item["source"].get("result") for item in items
-                if item["kind"] == "drift" and item["source"].get("finding") == "not-run"
-                and (item.get("answer") or {}).get("decision") == "approved"}
-    if all(entry["id"] in approved for entry in streak):
+    waiting = [w for w in (answers.why((entry["id"], "not-run")) for entry in streak) if w]
+    # A denial that can't be matched to its finding may be of one of these.
+    waiting += [f"the audit log has a denial of {e['item']}, whose item is gone" for e in answers.stray
+                if answers.unmatched.get(e["item"]) == "eval.flagged"
+                and recorded_since(e["at"], streak[0].get("at"))]
+    if not waiting:
         return []
     text = (f"its last {len(streak)} evaluations on these pins were not run, through "
             f"{streak[-1]['id']}; promotion waits until one meets its baseline or a person approves "
             "each one's not-run item")
+    # Said once above: an item that only waits for its answer. The rest need something else.
+    more = [w for w in waiting if not w.endswith("until a person answers it")]
     return [text + (f"; critical cases that errored in the last {CRITICAL_LIMIT}: {', '.join(sorted(errored))}"
-                    if errored else "")]
+                    if errored else "") + (f". {'; '.join(more)}" if more else "")]
 
 
-def holds(p, entry, items):
-    """What holds the passport p back, given its baseline's results.jsonl entry and the
-    review queue's items. Drift holds it while it is open, and, once denied, until a newer
-    baseline is recorded."""
+def drift_found(p, entry, found, answers):
+    """The drift findings that need an answer before p is promoted, as (result, finding),
+    given its baseline's entry: each one found (results entries) records since the baseline;
+    each the log names since then, though its result isn't in found; and each a queue item is
+    about that is open or was asked since then. The baseline's own result was accepted with
+    the baseline, so only an item about it can hold."""
+    since, keys = entry["at"], {}
+    for x in found:
+        ev = x.get("eval") or {}
+        if ev.get("passport") == p["passport"] and "drift" in ev["findings"] and x["id"] != entry["id"] \
+                and recorded_since(x.get("at"), since):
+            keys[x["id"], "drift"] = True
+    for key, asked in answers.asked.items():
+        if key[1] == "drift" and any(recorded_since(e["at"], since) for e in asked):
+            keys[key] = True
+    for item in answers.items:
+        key = answers.keys.get(item.get("id"))
+        if key and key[1] == "drift" and (item.get("status") == "open" or recorded_since(item.get("createdAt"), since)):
+            keys[key] = True
+    return list(keys)
+
+
+def holds(p, entry, items, found=(), answers=None):
+    """What holds the passport p back, given its baseline's results.jsonl entry, the review
+    queue's items, the results entries recorded beside that queue (found) and what the audit
+    log says of the answers (Answers; with none given, no approval counts). Drift recorded
+    since the baseline holds until an approval of it counts, whatever became of its item; a
+    denial holds it until a newer baseline is recorded."""
     problems = []
     persona = p["passport"]
+    answers = answers or Answers(persona, items, None)
     if entry["eval"]["pins"] != pins_digest(p):
         problems.append(f"passport {persona} v{p['version']}'s baseline, {entry['id']}, was recorded against other "
                         f"pins; run its trust evaluation against these ({pins_digest(p)}) and record the result "
                         "as its baseline")
-    since = str(entry["at"])
-    for item in items:
-        source = item["source"]
-        # An item with no finding predates findings, when every one was drift: it holds too.
-        if item["kind"] != "drift" or source.get("passport") != persona or source.get("finding", "drift") != "drift":
-            continue
-        answer = item.get("answer") or {}
-        if item["status"] == "open":
-            problems.append(f"drift {item['id']} holds promotion until a person answers it")
-        elif answer.get("decision") == "denied" and item["createdAt"][:len(since)] >= since:
-            problems.append(f"drift {item['id']} was denied ({answer.get('reason')}); "
-                            "a newer baseline must be recorded before promotion")
+    problems += [w for w in map(answers.why, drift_found(p, entry, found, answers)) if w]
+    problems += [f"the audit log has a denial of drift {e['item']}, whose item is gone; a newer baseline must be "
+                 "recorded before promotion" for e in answers.stray
+                 if answers.unmatched.get(e["item"]) != "eval.flagged" and recorded_since(e["at"], entry["at"])]
+    # An edited item the log can't match to a result: what it says of itself can't be trusted.
+    edited = {i.get("id") for i in answers.items if answers.claimed(i)[1] not in engine.FINDINGS[1:]}
+    edited |= {i for i, kind in answers.unmatched.items() if kind == "drift"}
+    problems += [f"queue item {i} was edited after it was written, and the audit log doesn't say which result it is "
+                 "about; a person moves it out of the queue, which opens nothing: what a result records still holds"
+                 for i in sorted(edited, key=str) if i in answers.by_id and i not in answers.keys]
     return problems
+
+
+def evaluated():
+    """The passports with a trust evaluation that are valid, for finding whose a result is."""
+    for path in sorted((HIVE / "passports").glob("*/passport.json")):
+        try:
+            yield passport(path.parent.name)
+        except EvalError:
+            continue
+
+
+def ask_again(e, result_id, finding="drift", results=()):
+    """Ask a person about a recorded finding again, through the engine e: a new item, made
+    from the results entry, that replaces any earlier one. The finding holds as before until
+    the new item is answered, so anyone may ask, and asking after a failed write is safe. A
+    result that is in no results file is asked about from its item, when that is intact.
+    Refused when the finding was denied or is approved already, when it holds nothing, and
+    while the log fails its check. Returns the new item."""
+    if finding not in ("drift", "not-run"):
+        raise EvalError(f"only drift and not-run are asked about again; {finding} holds nothing")
+    items, unreadable = e.readable_items(None)
+    if unreadable:
+        raise EvalError(f"queue file {unreadable[0]['file']} can't be read ({unreadable[0]['problem']}); a person puts "
+                        "it right or moves it out first, since it may hold a denial")
+    key = (result_id, finding)
+    for p in evaluated():
+        own, theirs, problems = gathered(p, results)
+        entry = next((x for x in theirs + own if x["id"] == result_id
+                      and (x.get("eval") or {}).get("passport") == p["passport"]), None)
+        answers = Answers(p["passport"], items, e.audit_path)
+        item = next((i for i in answers.items if answers.keys.get(i.get("id")) == key and check_audit.intact(i)), None)
+        if entry is not None or item is not None or key in answers.asked:
+            break
+    else:
+        raise EvalError(f"no evaluation {result_id} of a valid passport is in the results given, the queue or the "
+                        "audit log")
+    if answers.problems or problems:
+        raise EvalError((answers.problems + problems)[0])
+    if entry is not None and finding not in entry["eval"]["findings"]:
+        raise EvalError(f"{result_id} found no {finding}: it found {', '.join(entry['eval']['findings']) or 'nothing'}")
+    base = baseline(p)
+    if finding == "drift" and key not in drift_found(p, base, theirs + own, answers):
+        raise EvalError(f"{result_id} is from before the current baseline, {base['id']}, so it holds nothing")
+    why = answers.why(key)
+    if why is None:
+        raise EvalError(f"{finding} found by {result_id} is approved already")
+    if key in answers.denied:
+        raise EvalError(why)
+    if entry is None and item is None:
+        raise EvalError(f"{result_id} is in no results file given and its item is gone, so there is nothing to show a "
+                        "person: restore either from a copy, or record a newer baseline")
+    who = next((x["agent"] for x in reversed(answers.entries) if x["kind"] in ("eval.ran", "drift", "eval.flagged")
+                and x["agent"]["passport"] == p["passport"]
+                and (x.get("result") == result_id or x in answers.asked.get(key, []))), agent(p))
+    if entry is None:
+        present = item["present"]
+    else:
+        judged = entry["eval"].get("baseline")
+        other = next((x for x in own if x["id"] == judged), None) if judged != base["id"] else None
+        present = presentation(p, entry, (other or {}).get("eval", {}).get("runs"))
+    new = e.drift(who, result_id, present, finding)
+    for old in answers.items:  # by the finding the log gives it, not what an edited one says
+        if answers.keys.get(old.get("id")) == key and e.item_path(old["id"]).is_file() \
+                and json.loads(e.item_path(old["id"]).read_text()).get("status") == "open":
+            e.close_item(old["id"], "expired")
+    return new
 
 
 def main():
@@ -332,10 +605,17 @@ def main():
     sub = ap.add_subparsers(dest="command", required=True)
     pr = sub.add_parser("promotion", help="Check a passport may be promoted (deployed)")
     pr.add_argument("persona")
-    pr.add_argument("--state-dir", default=str(engine.DEFAULT_STATE_DIR), help="Where run records live")
-    pr.add_argument("--queue-dir", help="The review queue (default: queue/ beside --state-dir)")
-    pr.add_argument("--results", action="append", default=[], metavar="PATH",
-                    help="Another results.jsonl whose evaluations count after the repo's, e.g. a hosted schedule's")
+    ask = sub.add_parser("ask-again", help="Ask a person about a recorded finding again")
+    ask.add_argument("result", help="The id of the evaluation in results.jsonl")
+    ask.add_argument("--finding", default="drift", choices=("drift", "not-run"))
+    for c in (pr, ask):
+        c.add_argument("--state-dir", default=str(engine.DEFAULT_STATE_DIR), help="Where run records live")
+        c.add_argument("--queue-dir", help="The review queue (default: queue/ beside --state-dir)")
+        c.add_argument("--audit", metavar="PATH", help="The audit log that backs its answers (default: audit.jsonl "
+                                                       "beside the queue)")
+        c.add_argument("--results", action="append", default=[], metavar="PATH",
+                       help="Another results.jsonl, recorded beside this queue, e.g. a hosted schedule's: its drift "
+                            "is checked here, and the repo's by a call without this")
     sub.add_parser("pins", help="Print the digest of a passport's pins").add_argument("persona")
     args = ap.parse_args()
     if args.command == "pins":
@@ -344,7 +624,15 @@ def main():
         except EvalError as err:
             sys.exit(str(err))
         return 0
-    e = engine.Engine(args.state_dir, queue=args.queue_dir, log=lambda *a: None)
+    audit = args.audit or (Path(args.queue_dir).expanduser().parent / "audit.jsonl" if args.queue_dir else None)
+    e = engine.Engine(args.state_dir, queue=args.queue_dir, audit=audit, log=lambda *a: None)
+    if args.command == "ask-again":
+        try:
+            item = ask_again(e, args.result, args.finding, args.results)
+        except (EvalError, engine.EngineError) as err:
+            sys.exit(f"refused: {err}")
+        print(f"asked: {item['id']}; it holds until a person answers it with review_queue.py approve or deny")
+        return 0
     problems = promotion(args.persona, e, args.results)
     for problem in problems:
         print(f"refused: {problem}", file=sys.stderr)

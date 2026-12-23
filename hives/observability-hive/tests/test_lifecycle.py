@@ -9,6 +9,7 @@ import json
 import shutil
 import tempfile
 import unittest
+from unittest import mock
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
@@ -117,6 +118,22 @@ class Lifecycle(unittest.TestCase):
     def project(self, repo, signals=(), **scope):
         out = lifecycle.build(self.write(signals, **scope), "tenant-a", now=NOW, repo=repo)
         return {a["agent"]: a for a in out["agents"]}, out
+
+    def test_the_listing_reads_the_audit_log_the_scope_gives_and_no_other(self):
+        seen = {}
+
+        class Module:
+            @staticmethod
+            def roster(queue, results, now, audit):
+                seen["audit"] = audit
+                return []
+        queue, beside, other = self.tmp / "queue", self.tmp / "audit.jsonl", self.tmp / "b" / "audit.jsonl"
+        with mock.patch.object(lifecycle, "roster", lambda: Module):
+            for given, expected in (([other, beside], beside), ([other], other), ([], lifecycle.HERE / "no-audit"),
+                                    ([other, self.tmp / "c" / "audit.jsonl"], lifecycle.HERE / "no-audit")):
+                with self.subTest(given=given):
+                    lifecycle.Repo(queue, audit=given)
+                    self.assertEqual(seen["audit"], expected)
 
     @staticmethod
     def states(agent):

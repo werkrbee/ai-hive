@@ -367,10 +367,10 @@ model's output, message text and a denial's reason, none of which the log holds,
 escalation's question or answer. A trust evaluation writes `eval.ran`, with the `agent` it
 evaluated and the `result` id in `results.jsonl` that records it, and for each finding it
 sends the review queue, `drift` for drift and `eval.flagged` for a flag, each with the
-`agent` and the `item`. Either can also carry `result` and `finding`, always together, so the
-log alone says what an item was about: `finding` is `drift` on a `drift` entry, and
-`unconfirmed-miss`, `cost` or `not-run` on an `eval.flagged` one. A `rollback` carries `by`,
-`via` and `record`, the digest of a
+`agent` and the `item`. Each carries `result` and `finding`, together, so the log alone says
+what an item was about; an entry from before they were added has neither. `finding` is
+`drift` on a `drift` entry, and `unconfirmed-miss`, `cost` or `not-run` on an `eval.flagged`
+one. A `rollback` carries `by`, `via` and `record`, the digest of a
 rollback record that keeps the reason, which the log never holds. A run's rollback names
 the `runId` and the `step` it went back to, and its record is in the run record, under
 `rollbacks`. An agent's rollback to an earlier passport version (agents-hive's `deploy.sh
@@ -406,15 +406,16 @@ approval anchor doesn't cover it. A `team.answered`, `quality.answered` or `drif
 can carry `verified`, how the person was verified: `method` (`ssh-key`, `ssh-sk-touch` or
 `ssh-sk-pin`), `key`, the key's fingerprint as `ssh-keygen` prints it, and `signature`, the
 digest of the signature, which the queue item keeps. The check covers the form of `verified`,
-not whether the signature is good. An answer without it was recorded and not verified.
+not whether the signature is good. An answer without it was recorded and not verified. One
+with `ssh-key` records which key signed, and never counts where a use requires a verified
+person, since software can use a key in a file or an agent with nobody there.
 
 ```json
 {"method": "ssh-sk-touch", "key": "SHA256:…", "signature": "sha256:…"}
 ```
 
-Nothing writes `answer.refused`, `verified`, or a finding's `result` and `finding` yet. The log
-accepts them first because a checker from before them refuses a log that has them. What they
-are for is in agents-hive's
+Nothing writes `answer.refused` or `verified` yet. The log accepts them first because a
+checker from before them refuses a log that has them. What they are for is in agents-hive's
 [approver design](../agents-hive/design/approvers.md) (#448, #563).
 
 **Hash rules.** Each `hash` is `sha256:` followed by the SHA-256 of the entry without

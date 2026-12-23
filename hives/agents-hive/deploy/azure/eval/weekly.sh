@@ -14,7 +14,8 @@
 #
 # It exits as the evaluation does, 1 when it found drift or couldn't run, so a failed
 # execution shows in the job's history; and 1 when the audit log can't be pushed, which
-# means the log no longer starts with its immutable copy, or the blob can't be reached.
+# means the log fails its check or no longer starts with its immutable copy, or the blob
+# can't be reached.
 set -u
 state=${ASSURANCE_DIR:-/data/assurance}
 azure=/app/hives/agents-hive/deploy/azure

@@ -212,6 +212,8 @@ if os.environ.get("PROMOTION") == "refused":
     sys.exit("refused: passport patricia v4's baseline was recorded against other pins")
 if "--results" in sys.argv:
     results = sys.argv[sys.argv.index("--results") + 1]
+    if sys.argv[sys.argv.index("--audit") + 1] != os.path.join(os.path.dirname(results), "audit.jsonl"):
+        sys.exit("refused: the hosted queue's answers need the hosted audit log")
     if os.environ.get("HOSTED") == "drift" and os.path.isfile(results):
         sys.exit("refused: drift sha256:abc holds promotion until a person answers it")
     print(f"hosted: read {os.path.basename(results)}")
@@ -501,7 +503,7 @@ check "hosted: downloaded with the key in the environment only, checked, and it 
 hosted_setup hosteddrift "$data" && mkdir -p "$work/hosteddrift/hosted" && : > "$work/hosteddrift/hosted/results.jsonl"
 HOSTED=drift ANSWER=yes run hosteddrift "$bicep"
 check "hosted: drift the weekly evaluation found stops it before any change" \
-  eval '[ "$code" -ne 0 ] && has "drift sha256:abc holds promotion" && has "answer it with assurance.sh" \
+  eval '[ "$code" -ne 0 ] && has "drift sha256:abc holds promotion" && has "ask about it again, with assurance.sh" \
    && ! has "== 1/4" && ! grep -q "^role definition list" "$STUB/calls"'
 
 hosted_setup hostedfail "$data"
