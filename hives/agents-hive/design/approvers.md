@@ -89,7 +89,8 @@ the list on an intact item without knowing what a team or an evaluation is. An a
 anyone else, approval or denial, changes nothing: the item stays open for the right person,
 and the log gains an `answer.refused` entry with the item, `decision`, `by`, `via` and `why`
 (`not-named` or `not-verified`). The use is held while the item is open, so refusing a denial
-opens nothing.
+opens nothing. `review_queue.py` exits with an error on a refusal, and `assurance.sh` stops at
+one, so it has to upload the log first or the hosted queue would lose the entry.
 
 **When the use is checked.** `approval()` and the promotion check compare the logged `by`
 with the current definition and hold the use, saying why, when it isn't named. This is the
@@ -101,28 +102,59 @@ person's answer closes the item, an item can't be answered twice, and the right 
 be asked again. Checking only when answered would trust the queue. Quality items get both
 checks too.
 
+**What holds after drift is found.** The queue can lose an item: its file can be edited or
+deleted, or never written, since the log's entry comes first. A log can be archived. None of
+that may lift the hold. The evaluation's entry in `results.jsonl` is written before the log and
+the queue, and it lists what was found, so promotion starts from there. Each `drift` finding
+recorded since the baseline holds until an answer to it counts, whether or not the queue still
+has an item for it. An item still holds too, as today, when its result isn't in the file.
+
+An answer counts when the item is intact, is the last one the log wrote for that result and
+finding, and is approved in both the item and the log by someone the passport names. The log's
+`drift` and `eval.flagged` entries gain `result` and `finding`, so the log alone says which
+item is last, even when that item is gone.
+
 **Asking about drift again.** A team or quality use can always be requested again. Drift
-can't: today an item is written once, by the evaluation that found it. Without a way to ask
-again, an item could name one approver while the passport has come to name another, and
-nobody could clear it. The hosted weekly job makes that likely, since it evaluates the
-deployed passport, which can be older than the one being promoted.
+can't: today an item is written once, by the evaluation that found it. The approvers may have
+changed since. The hosted weekly job makes that likely, since it evaluates the deployed
+passport, which can be older than the one being promoted.
 
-So `trust_eval.py` gains `ask-again ITEM`. It writes a new item for the same result and
-finding, with the same presentation and the approvers and `identity` the passport names now,
-and logs it as the first was. Of the items for one result and finding, promotion reads the
-one the log wrote last, as a team's does. Three rules keep this from opening anything:
+So `trust_eval.py` gains `ask-again RESULT`. It writes a new item from the recorded result, with
+the approvers and `identity` the passport names now, and logs it as the first was. It needs no
+earlier item, so it recovers one that was edited, lost or never written. Its rules:
 
-- The new item is open, so it holds promotion where the old one did. Anyone may ask again.
-- A denial isn't replaced, whoever gave it and whether or not the log still backs it. It
-  holds until a newer baseline, as today.
-- An item whose contents no longer give its ID holds, so an old item can't be edited to
-  belong to another result, and so does one the log names and the queue has lost. Asking
-  again clears neither. As for a team, the item is restored from a copy.
+- The new item is open, and the finding holds until it is answered. Anyone may ask again.
+- Items it replaces are closed as `expired`, so they can't be answered, and a local rollback,
+  which runs an older commit's check, isn't held by them.
+- A denial isn't replaced, whoever gave it. It counts when either the log or the item shows it,
+  so resetting the item's status doesn't undo it, and it holds until a newer baseline, as today.
+  A denial in an older log entry that doesn't say which result it was for, and whose item is
+  gone, counts against all of that agent's drift since the baseline.
+- An edited item the log can't match to a result holds, since what it says can't be trusted. A
+  person moves it out of the queue. That opens nothing, because the finding still holds.
 
 Asking again is free, and it is the way out whenever an answer stops counting: the approvers
-or `identity` changed, a key was removed, or the log that held the answer was archived.
-`assurance.sh` gains the same command for the hosted queue. It only adds to the log, so the
-log still starts with what its immutable copy holds.
+or `identity` changed, a key was removed, an item was damaged or the log was archived. If one
+of its writes fails, the finding still holds and the command is run again.
+
+**The log itself.** With no drift to answer, promotion needs no log, so a new machine isn't
+held. A log that exists and fails its check holds promotion even when the queue is empty, since
+a denial may lie past the break. Locally, a person archives it, leaves the intact drift items in
+the queue, so their denials still count, and asks again. The hosted log can't be archived, since
+the weekly job stops when it no longer starts with its immutable copy. It is restored from that
+copy, and an answer the copy doesn't hold is asked for again.
+
+**Evaluations that didn't run.** A `not-run` finding is a drift item too, and approving each one
+lifts the hold for repeated unanswered evaluations (`trust_eval.py:293`). The same rules decide
+whether that approval counts, and `ask-again` takes `--finding not-run`. Two things stay as they
+are: one `not-run` holds nothing until there are several in a row, and the next evaluation that
+answers ends the hold, a denial included. The other two flags, `cost` and `unconfirmed-miss`,
+never hold.
+
+`assurance.sh` gains `ask-again` for the hosted queue, reading the results on the share. It only
+adds to the log, so the log still starts with what its immutable copy holds. Each results file is
+checked with the queue it was recorded beside: `deploy.sh` checks the repo's with the local
+queue, then the share's with the hosted one.
 
 ## How identity is verified
 
@@ -272,7 +304,11 @@ Old team and quality approvals are for old digests and no longer count. Drift ha
 so its existing answers go on being read, now with their log entry and the approvers' list.
 An approval that fails either holds promotion until the drift is asked about again and
 answered, unless the item is older than the current baseline. Naming the actor ID already
-used to answer drift avoids that. Archiving a log has the same effect and the same way out.
+used to answer drift avoids that. Drift recorded in the repo since the baseline and answered on
+one machine now holds on another until it is answered there too; today the second machine never
+learns of it. Neither `barry` nor `patricia` has drift recorded since its baseline, and a trial
+of this hold in a scratch copy passed the agents-hive, workflows-hive and observability-hive
+suites.
 
 **Products.** A product with its own teams or passports finds them invalid when it upgrades,
 until it names approvers. The change is marked breaking and `docs/product-adoption.md` gets
@@ -285,9 +321,9 @@ Each is offline, uses synthetic fixtures, and needs green CI and a Patricia revi
 
 | | Change | Tests | Meets |
 |-|--------|-------|-------|
-| 1 | knowledge-hive: the audit log accepts `answer.refused` and `verified` | Both accepted; a malformed one refused; an old log still valid | Groundwork |
-| 2 | agents-hive: a drift answer counts only when the log backs it, and `ask-again` clears one that doesn't. `trust_eval.py`, `roster.py`, `team.py` and `quality.py` pass the log, `deploy.sh` names the hosted one, and what shows drift (`roster.py`, observability-hive) shows a replaced item as replaced | An edited answer holds; one with no entry holds until asked again and answered; asking alone clears nothing; a denial survives it; an edited or lost item holds; no drift needs no log | Groundwork for #563 |
-| 3 | Named approvers: the schemas, both checks, `ask-again` presenting the current approvers, and the migration above. `identity: verified` is accepted and holds, since nothing can verify yet | A named approver opens; an unnamed actor is refused when answering and when used, and logged; no approvers is invalid; the same for drift. Drift raised for one approver is cleared by the next after `ask-again`. A `verified` team or evaluation over a `recorded` passport is invalid | All of #563 |
+| 1 | knowledge-hive: the audit log accepts `answer.refused`, `verified`, and `result` and `finding` on `drift` and `eval.flagged` | Each accepted; a malformed one refused; an old log still valid | Groundwork |
+| 2 | agents-hive: promotion holds on recorded findings, an answer counts only when the log backs it, and `ask-again` asks about one that doesn't, locally and through `assurance.sh`. `trust_eval.py`, `roster.py`, `team.py` and `quality.py` pass the log, `deploy.sh` names the hosted one, and what shows drift (`roster.py`, observability-hive) shows a replaced item as replaced. The READMEs say how a damaged item or log is recovered | An edited answer, one with no entry, and an edited, deleted or never-written item each hold until asked again and answered; so does an archived log, with an item missing as well. Asking alone clears nothing, and a failed write or second upload can be run again. A denial survives asking again, a reset status and a missing item. A log that fails its check holds; no drift needs no log. The same for `not-run` | Groundwork for #563 |
+| 3 | Named approvers: the schemas, both checks, `ask-again` presenting the current approvers, `assurance.sh` uploading a refusal, and the migration above. `identity: verified` is accepted and holds, since nothing can verify yet | A named approver opens; an unnamed actor is refused when answering and when used, and logged, on the hosted queue too; no approvers is invalid; the same for drift. Drift raised for one approver is cleared by the next after `ask-again`. A `verified` team or evaluation over a `recorded` passport is invalid | All of #563 |
 | 4 | workflows-hive: signing and verifying answers, the key file and its validator | A touched signature opens; an unsigned answer, a file key, an untouched key, another person's key, an edited decision and a removed key are each refused; after a removed key, asking again and signing with a listed one opens | #448, second item and the approver part of the third |
 | 5 | agents-hive: the adapter contract, signed results and a truthful `boundary`, with the stub | Reading held-out data is refused; an unsigned or forged result doesn't meet `independent`; overlapping tasks and a leaked answer are refused by the adapter; the checkout still says what it says | #448, first item and the rest of the third |
 
@@ -304,8 +340,9 @@ one attached. If either fails, 4 stops and this note is revised.
 A real evaluator adapter, and any credential, repository setting or deployment it needs.
 Verified answers through MCP or A2A. Protecting drift entries at the end of the log: team
 and quality entries have an anchor beside the log that shows when the last ones were cut
-off, and `drift` and `drift.answered` don't, so cutting off a final `drift` entry and
-deleting its item still lifts the hold on one machine. Adding them to the anchor needs a
+off, and `drift` and `drift.answered` don't. So on one machine, cutting off a final denial and
+resetting its item lets the drift be asked about again, and deleting a finding's result, its
+item and its log entry, or the whole log, still lifts its hold. Adding them to the anchor needs a
 migration for existing logs, whose drift entries it would otherwise report as unanchored,
 and for `assurance.sh`, which doesn't carry the anchor. That is its own issue. Packages,
 whose approvals have the team's gap (`package.answered` isn't compared with an approver
