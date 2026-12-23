@@ -140,12 +140,14 @@ class Gate(TeamBase):
 
     def test_approval_reads_members_from_the_engines_passports_not_the_hives(self):
         """#449: team.approval reads members' passports from the folder the engine was given,
-        the ones load_team and config checked, not team.py's module-level PASSPORTS_DIR."""
+        the ones load_team and config checked, not team.py's module-level PASSPORTS_DIR, nor
+        approval's own default, which was bound to that folder when team.py loaded."""
         self.approved()
-        empty = self.tmp / "no-passports"
+        tm, empty = engine.team_module(), self.tmp / "no-passports"
         empty.mkdir()
-        with mock.patch.object(engine.team_module(), "PASSPORTS_DIR", empty):
-            run = self.lead()  # would raise FileNotFoundError reading a member from the empty folder
+        with mock.patch.object(tm, "PASSPORTS_DIR", empty), \
+                mock.patch.dict(tm.approval.__kwdefaults__, passports_dir=empty):
+            run = self.lead()  # either read would raise FileNotFoundError: the folder has nobody
         self.assertEqual(run["agent"]["passport"], "barry")
 
     def test_approval_evaluates_members_from_the_engines_passports_not_the_hives(self):
