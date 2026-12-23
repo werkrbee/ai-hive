@@ -49,11 +49,12 @@ prove: `recorded` takes the `by` in the log, as today, and `verified` needs the 
 described below. A quality evaluation already names its adopters, so it keeps `roles.adopter`
 and gains only a required top-level `identity`.
 
-**What the schema checks.** One actor pattern, the audit log's, is used in all three schemas,
-so nobody can be named who couldn't answer. The validators also refuse an approver with the
-name of a passport, because an agent never answers its own queue, and an evaluation that
-`requires` `independent` separation with `identity` `recorded`. A judge nobody can reach is
-worth little if anyone can type the acceptance.
+**What the schema checks.** All three schemas use the audit log's actor pattern. The pattern
+alone still lets an email address through, so the validators also call the log's own
+`opaque()`, which the engine uses, and nobody can be named who couldn't answer. They refuse
+an approver with the name of a passport, because an agent never answers its own queue, and
+an evaluation that `requires` `independent` separation with `identity` `recorded`. A judge
+nobody can reach is worth little if anyone can type the acceptance.
 
 **When nobody is named.** The definition is invalid. `validate-artifacts.sh` fails in CI, and
 the engine refuses the team's job, since it loads only a valid team. The alternative, an
@@ -100,6 +101,29 @@ person's answer closes the item, an item can't be answered twice, and the right 
 be asked again. Checking only when answered would trust the queue. Quality items get both
 checks too.
 
+**Asking about drift again.** A team or quality use can always be requested again. Drift
+can't: today an item is written once, by the evaluation that found it. Without a way to ask
+again, an item could name one approver while the passport has come to name another, and
+nobody could clear it. The hosted weekly job makes that likely, since it evaluates the
+deployed passport, which can be older than the one being promoted.
+
+So `trust_eval.py` gains `ask-again ITEM`. It writes a new item for the same result and
+finding, with the same presentation and the approvers and `identity` the passport names now,
+and logs it as the first was. Of the items for one result and finding, promotion reads the
+one the log wrote last, as a team's does. Three rules keep this from opening anything:
+
+- The new item is open, so it holds promotion where the old one did. Anyone may ask again.
+- A denial isn't replaced, whoever gave it and whether or not the log still backs it. It
+  holds until a newer baseline, as today.
+- An item whose contents no longer give its ID holds, so an old item can't be edited to
+  belong to another result, and so does one the log names and the queue has lost. Asking
+  again clears neither. As for a team, the item is restored from a copy.
+
+Asking again is free, and it is the way out whenever an answer stops counting: the approvers
+or `identity` changed, a key was removed, or the log that held the answer was archived.
+`assurance.sh` gains the same command for the hosted queue. It only adds to the log, so the
+log still starts with what its immutable copy holds.
+
 ## How identity is verified
 
 **The method.** The approver signs the answer with an SSH key, and the gate verifies the
@@ -120,21 +144,29 @@ made for a git commit from being used here.
 **Touch has to be checked.** `ssh-keygen -Y verify` reports a good signature from a hardware
 key whether or not it was touched: OpenSSH 9.8 only prints the signature's flags when
 debugging (`sig_verify` in `ssh-keygen.c`), and a key can be made that needs no touch. The
-flags are part of what the hardware signs, so once the signature verifies, the gate reads
-them itself. The method is then one of:
+flags are part of what is signed, so once the signature verifies, the gate reads them
+itself. The method is then one of:
 
 | `method` | Meaning | Meets `verified` |
 |----------|---------|------------------|
 | `ssh-key` | A key in a file or an agent signed | No |
-| `ssh-sk-touch` | A hardware key signed, and was touched | Yes |
-| `ssh-sk-pin` | A hardware key signed after its PIN or a biometric | Yes |
+| `ssh-sk-touch` | A key of the hardware type signed, and reports a touch | Yes |
+| `ssh-sk-pin` | The same, and reports a PIN or a biometric | Yes |
 
 **The keys.** Approvers' public keys are in `hives/agents-hive/approvers`, in OpenSSH's own
 allowed-signers format: an actor ID, the namespaces it may sign in, and the key. That needs
 no new schema, and a product points the engine at its own file. A validator refuses wildcard
 IDs, IDs the log would refuse, keys with no namespace, and comments, which often hold a name
 or an email. The file isn't part of a configuration's digest. The signature is verified again
-at every check, so removing a key holds everything it approved until someone else is asked.
+at every check, so removing a key holds everything it approved until the use is requested, or
+the drift asked about, again and answered with a key that is still listed.
+
+**Registering a key.** The type and the flags don't prove hardware: a program can make a key
+of the hardware type and set the flags itself. They are only as good as the check made when
+the key was added. A key is added in a reviewed pull request, and whoever approves it confirms
+with its holder that it was made on a security key. `ssh-keygen` can save the device's
+attestation when the key is made, which supports that. Its manual calls the attestation
+potentially sensitive, so it stays out of the repository, and the gate doesn't read it.
 
 **What the records keep.** The queue item's answer gains `verified`, with the `method`, the
 key's fingerprint and the signature. The `team.answered`, `quality.answered` or
@@ -145,7 +177,8 @@ what every existing entry is. Both must agree, as `by` and `via` must today.
 **Who refuses an unverified answer.** Every use whose `identity` is `verified`, and so every
 evaluation that requires independent separation. For a team, that covers its members' drift
 as well: with `verified` on the team, each evaluated member's passport must say it too, or
-the team is invalid.
+the team is invalid. A quality evaluation whose candidate is an evaluated passport follows
+the same rule, since its acceptance rests on that agent's drift (`quality.py:551`).
 
 **Channels.** Only `review_queue.py` signs at first, at the person's terminal. An answer
 through the MCP server or A2A carries no signature, so it is refused for a `verified` use and
@@ -153,7 +186,8 @@ the item stays open. A product's attestation over A2A says which product called,
 person ([hosted Barry](hosted-barry.md), "Who may answer"), so it doesn't count either.
 
 **What a checkout can't prove.** The signature shows that a registered key signed this
-answer. It doesn't show that the right key is registered, or that the check ran unmodified.
+answer. It doesn't show that the right key is registered, that the key is in hardware, or
+that the check ran unmodified.
 Anything that can write the checkout can add its own key, edit `team.py` or start the work
 without asking. What changes is that forging an answer now takes a visible edit to a reviewed
 file instead of a typed name. The result can be relied on where the gate and the key file are
@@ -186,6 +220,14 @@ namespace `quality-result@ai-hive`. It is the same mechanism as an answer, with 
 evaluator's public key in the same file. A machine can't touch a key, so the method is
 `ssh-key`, and what that shows is that this evaluator produced the result, not that a person
 did. The namespaces keep an evaluator's key from approving anything.
+
+**Who checks the held-out files.** `quality.py validate` needs them beside `quality.json`
+today, to find tasks that overlap the practice ones, labels that name no task, and changes
+that carry an answer. An evaluation that requires `independent` marks them as held by its
+adapter instead, with no path. `validate` then checks the rest and says what it couldn't. The
+adapter makes the missing checks before it judges, and its signed result says they passed. A
+candidate's change that carries an answer is refused without saying which, and counts toward
+the limit on evaluations, so the refusal can't be used to guess.
 
 **What `boundary` says.** It reports `independent` only for a recorded result on this
 configuration with a verified signature from a registered evaluator that isn't the
@@ -228,10 +270,9 @@ another round, so it is worth deciding before step 2.
 **Existing records.** No audit entry or queue item is rewritten, and an old log stays valid.
 Old team and quality approvals are for old digests and no longer count. Drift has no digest,
 so its existing answers go on being read, now with their log entry and the approvers' list.
-An approval that fails either holds promotion as a denial does: until a newer baseline, and
-not at all if the item is older than the current one. Naming the actor ID already used to
-answer drift avoids that. A person who archives a log moves the drift items it settled with
-it.
+An approval that fails either holds promotion until the drift is asked about again and
+answered, unless the item is older than the current baseline. Naming the actor ID already
+used to answer drift avoids that. Archiving a log has the same effect and the same way out.
 
 **Products.** A product with its own teams or passports finds them invalid when it upgrades,
 until it names approvers. The change is marked breaking and `docs/product-adoption.md` gets
@@ -245,10 +286,10 @@ Each is offline, uses synthetic fixtures, and needs green CI and a Patricia revi
 | | Change | Tests | Meets |
 |-|--------|-------|-------|
 | 1 | knowledge-hive: the audit log accepts `answer.refused` and `verified` | Both accepted; a malformed one refused; an old log still valid | Groundwork |
-| 2 | agents-hive: a drift answer counts only when the log backs it. `trust_eval.py`, `roster.py`, `team.py` and `quality.py` pass the log, and `deploy.sh` names the hosted one | An edited answer holds; one with no entry holds; a drift item the log names and the queue has lost holds; no drift needs no log | Groundwork for #563 |
-| 3 | Named approvers: the schemas, both checks, and the migration above. `identity: verified` is accepted and holds, since nothing can verify yet | A named approver opens; an unnamed actor is refused when answering and when used, and logged; no approvers is invalid; the same for drift | All of #563 |
-| 4 | workflows-hive: signing and verifying answers, the key file and its validator | A touched signature opens; an unsigned answer, a file key, an untouched key, another person's key, an edited decision and a removed key are each refused | #448, second item and the approver part of the third |
-| 5 | agents-hive: the adapter contract, signed results and a truthful `boundary`, with the stub | Reading held-out data is refused; an unsigned or forged result doesn't meet `independent`; the checkout still says what it says | #448, first item and the rest of the third |
+| 2 | agents-hive: a drift answer counts only when the log backs it, and `ask-again` clears one that doesn't. `trust_eval.py`, `roster.py`, `team.py` and `quality.py` pass the log, `deploy.sh` names the hosted one, and what shows drift (`roster.py`, observability-hive) shows a replaced item as replaced | An edited answer holds; one with no entry holds until asked again and answered; asking alone clears nothing; a denial survives it; an edited or lost item holds; no drift needs no log | Groundwork for #563 |
+| 3 | Named approvers: the schemas, both checks, `ask-again` presenting the current approvers, and the migration above. `identity: verified` is accepted and holds, since nothing can verify yet | A named approver opens; an unnamed actor is refused when answering and when used, and logged; no approvers is invalid; the same for drift. Drift raised for one approver is cleared by the next after `ask-again`. A `verified` team or evaluation over a `recorded` passport is invalid | All of #563 |
+| 4 | workflows-hive: signing and verifying answers, the key file and its validator | A touched signature opens; an unsigned answer, a file key, an untouched key, another person's key, an edited decision and a removed key are each refused; after a removed key, asking again and signing with a listed one opens | #448, second item and the approver part of the third |
+| 5 | agents-hive: the adapter contract, signed results and a truthful `boundary`, with the stub | Reading held-out data is refused; an unsigned or forged result doesn't meet `independent`; overlapping tasks and a leaked answer are refused by the adapter; the checkout still says what it says | #448, first item and the rest of the third |
 
 #447 also changes what a quality configuration's digest covers. Landing it before 5 avoids
 re-recording the example twice.
@@ -261,7 +302,13 @@ one attached. If either fails, 4 stops and this note is revised.
 ## Out of scope here
 
 A real evaluator adapter, and any credential, repository setting or deployment it needs.
-Verified answers through MCP or A2A. Packages, whose approvals have the team's gap
-(`package.answered` isn't compared with an approver either) and can take the same `approval`
-object under #425. More than one approver for one use. Approvals and escalations inside a
-run, which the approval policy and the product already gate.
+Verified answers through MCP or A2A. Protecting drift entries at the end of the log: team
+and quality entries have an anchor beside the log that shows when the last ones were cut
+off, and `drift` and `drift.answered` don't, so cutting off a final `drift` entry and
+deleting its item still lifts the hold on one machine. Adding them to the anchor needs a
+migration for existing logs, whose drift entries it would otherwise report as unanchored,
+and for `assurance.sh`, which doesn't carry the anchor. That is its own issue. Packages,
+whose approvals have the team's gap (`package.answered` isn't compared with an approver
+either) and can take the same `approval` object under #425. More than one approver for one
+use. Approvals and escalations inside a run, which the approval policy and the product
+already gate.
