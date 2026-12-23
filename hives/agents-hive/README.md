@@ -570,6 +570,7 @@ agents-hive/
 │   └── brief-usefulness/         # quality.json, its pinned rubric, tasks and labels, and its results
 ├── lessons/                      # WHAT each has learned — plain-text lessons its passport pins
 ├── design/
+│   ├── approvers.md              # design note: who may approve, verified how, and a protected evaluator
 │   └── hosted-barry.md           # design note: hosting Barry over A2A
 ├── registrations/                # WHAT a caller's tools do — tool-to-action maps for hosted Barry
 │   ├── lineup/registration.json  # the worked example, with its cases.json
