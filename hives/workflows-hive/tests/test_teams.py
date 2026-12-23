@@ -138,6 +138,35 @@ class Gate(TeamBase):
         self.assertEqual(kinds.count("team.answered"), 2)
         self.assertEqual(engine.check_audit.check(log), [])
 
+    def test_approval_reads_members_from_the_engines_passports_not_the_hives(self):
+        """#449: team.approval reads members' passports from the folder the engine was given,
+        the ones load_team and config checked, not team.py's module-level PASSPORTS_DIR, nor
+        approval's own default, which was bound to that folder when team.py loaded."""
+        self.approved()
+        tm, empty = engine.team_module(), self.tmp / "no-passports"
+        empty.mkdir()
+        with mock.patch.object(tm, "PASSPORTS_DIR", empty), \
+                mock.patch.dict(tm.approval.__kwdefaults__, passports_dir=empty):
+            run = self.lead()  # either read would raise FileNotFoundError: the folder has nobody
+        self.assertEqual(run["agent"]["passport"], "barry")
+
+    def test_approval_evaluates_members_from_the_engines_passports_not_the_hives(self):
+        """#449: the trust evaluation of an evaluated member (barry) reads the engine's
+        passports too: trust_eval, as team.py loads it, finds none in the hive's folder."""
+        self.approved()
+        tm, empty = engine.team_module(), self.tmp / "no-hive"
+        (empty / "passports").mkdir(parents=True)
+        real = tm.load
+
+        def load(path, name):
+            module = real(path, name)
+            if name == "trust_eval":
+                module.HIVE = empty  # its default folder, empty/passports, has nobody
+            return module
+        with mock.patch.object(tm, "load", load):
+            run = self.lead()  # a default read would hold "member barry: no passport at ..."
+        self.assertEqual(run["agent"]["passport"], "barry")
+
     def test_the_latest_request_is_the_one_the_log_wrote_last_whatever_its_creation_time(self):
         """A request made three times in one second takes :00, :01 and :02; a different
         request made a real second later takes :01, so createdAt alone puts it second-last."""
@@ -157,6 +186,27 @@ class Gate(TeamBase):
         self.assertEqual(self.e.items(None)[-1]["id"], a[-1]["id"])  # createdAt order alone takes A's approval
         with self.assertRaisesRegex(engine.EngineError, f"its approval {b['id']} was denied"):
             self.lead()
+
+    def test_an_approve_and_a_deny_in_the_same_second_resolve_by_the_logs_order(self):
+        """#449: two different requests made in the same second share createdAt; the one the
+        audit log wrote last decides, whichever answer it carries and whatever the filenames."""
+        self.evidence()
+        at = datetime(2026, 12, 9, 15, 30, tzinfo=timezone.utc)
+        self.e.clock = lambda: at
+
+        def ask(review):
+            return self.e.team_request(self.team(), self.config(), USE, "tenant-a",
+                                       {"owner": "@werkrbee", "review": review})
+        first, second = ask("first"), ask("second")
+        self.assertEqual(first["createdAt"], second["createdAt"])
+        self.e.answer_item(second["id"], "denied", by="ci", reason="the later review")
+        self.e.answer_item(first["id"], "approved", by="ci")  # answered last, but asked first
+        with self.assertRaisesRegex(engine.EngineError, f"its approval {second['id']} was denied"):
+            self.lead()
+        third = ask("third")  # the same second again: now the latest
+        self.assertEqual(third["createdAt"], first["createdAt"])
+        self.e.answer_item(third["id"], "approved", by="ci")
+        self.assertEqual(self.lead()["agent"]["passport"], "barry")
 
     def denied_later(self):
         """A approved, then B, for the same use, denied: B's denial is what holds the job.

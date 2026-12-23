@@ -55,13 +55,17 @@ class EvalError(Exception):
     """A passport, suite or configuration the evaluation can't run against."""
 
 
-def passport(persona, to_evaluate=False):
-    """The persona's passport, checked, with an eval to run. to_evaluate allows the one
-    problem an evaluation fixes: a suite that has grown or shrunk since its baseline, which
-    then has to be met in full (see drifts). Promotion never allows it."""
-    path = HIVE / "passports" / persona / "passport.json"
+def passport(persona, to_evaluate=False, passports_dir=None):
+    """The persona's passport, checked, with an eval to run, from passports_dir (the hive's
+    passports/ by default), so a caller given its own passports reads the same ones (#449).
+    to_evaluate allows the one problem an evaluation fixes: a suite that has grown or shrunk
+    since its baseline, which then has to be met in full (see drifts). Promotion never
+    allows it."""
+    folder = Path(passports_dir) if passports_dir is not None else HIVE / "passports"
+    path = folder / persona / "passport.json"
     if not path.is_file():
-        raise EvalError(f"no passport at passports/{persona}/passport.json")
+        where = f"passports/{persona}" if passports_dir is None else str(folder / persona)
+        raise EvalError(f"no passport at {where}/passport.json")
     problems = vp.check(path)
     p = json.loads(path.read_text())
     if to_evaluate and problems and "eval" in p:

@@ -323,11 +323,12 @@ def evidence(t, cfg, teams_dir=TEAMS_DIR):
     return found
 
 
-def approval(t, cfg, use, tenant, items, enforced, teams_dir=TEAMS_DIR, *, audit):
+def approval(t, cfg, use, tenant, items, enforced, teams_dir=TEAMS_DIR, *, audit, passports_dir=PASSPORTS_DIR):
     """What holds the team's use back for tenant, given the review queue's items, or []
     when it is approved. Missing or stale evidence holds it; nothing here opens it. audit
     is the audit log, whose team.requested entries say which request is the latest; while
-    it can't say (check_audit.unordered), the use is held."""
+    it can't say (check_audit.unordered), the use is held. Members' passports are read
+    from passports_dir, the same ones load_team and config checked (#449)."""
     held = [f"it requires {k}, which the engine doesn't enforce; a limit only written in the team "
             "isn't a control" for k in limits(t, enforced)["unsupported"]]
     found = evidence(t, cfg, teams_dir)
@@ -339,11 +340,12 @@ def approval(t, cfg, use, tenant, items, enforced, teams_dir=TEAMS_DIR, *, audit
         held.append(f"its latest check on this configuration, {found['id']}, didn't pass ({missed})")
     te = load(HIVE / "scripts" / "trust_eval.py", "trust_eval")
     for m in t["members"]:
-        p = json.loads((PASSPORTS_DIR / m["passport"] / "passport.json").read_text())
+        p = json.loads((Path(passports_dir) / m["passport"] / "passport.json").read_text())
         if "eval" not in p:
             continue  # runs in a harness, which picks its model: nothing to promote
         try:
-            held += [f"member {m['passport']}: {why}" for why in te.refusals(te.passport(m["passport"]), items)]
+            held += [f"member {m['passport']}: {why}"
+                     for why in te.refusals(te.passport(m["passport"], passports_dir=passports_dir), items)]
         except te.EvalError as e:
             held.append(f"member {m['passport']}: {e}")
     asked = [i for i in items if i["kind"] == "team" and i["source"].get("team") == t["team"]

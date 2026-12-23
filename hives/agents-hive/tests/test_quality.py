@@ -15,6 +15,7 @@ import json
 import shutil
 import tempfile
 import unittest
+from unittest import mock
 from pathlib import Path
 
 HIVE = Path(__file__).resolve().parent.parent
@@ -564,6 +565,24 @@ class Approval(Base):
                  "source": {"passport": "barry", "version": 7, "result": "r", "finding": "drift"}, "answer": None}
         held = self.held(items=self.e.items(None) + [drift])
         self.assertTrue(any(h.startswith("candidate barry: drift") for h in held))
+
+    def test_the_candidate_is_evaluated_from_the_passports_given_not_the_hives(self):
+        """#449: approval reads the candidate's trust evaluation from passports_dir: trust_eval,
+        as quality.py loads it, finds no passport in the hive's folder."""
+        self.record(self.judge().evaluate({t["id"]: good(t) for t in self.heldout}))
+        self.accept()
+        empty, real = self.tmp / "no-hive", qm.load
+        (empty / "passports").mkdir(parents=True)
+
+        def load(path, name):
+            module = real(path, name)
+            if name == "trust_eval":
+                module.HIVE = empty
+            return module
+        with mock.patch.object(qm, "load", load):
+            held = self.held()
+        self.assertFalse([h for h in held if "no passport at" in h], held)
+        self.assertEqual(held, self.held())  # the same answer as reading the hive's own copy
 
 
 class Report(Base):
