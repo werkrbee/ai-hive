@@ -561,10 +561,14 @@ class Approval(Base):
     def test_the_candidates_trust_evaluation_holds_still_apply(self):
         self.record(self.judge().evaluate({t["id"]: good(t) for t in self.heldout}))
         self.accept()
-        drift = {"kind": "drift", "status": "open", "id": "sha256:" + "d" * 64, "createdAt": "2026-12-05T00:00:00Z",
-                 "source": {"passport": "barry", "version": 7, "result": "r", "finding": "drift"}, "answer": None}
-        held = self.held(items=self.e.items(None) + [drift])
-        self.assertTrue(any(h.startswith("candidate barry: drift") for h in held))
+        before = self.held()
+        drift = self.e.drift({"passport": "barry", "version": 7, "sha256": "a" * 64}, "r", {"summary": "synthetic"})
+        self.assertTrue(any(h.startswith(f"candidate barry: drift {drift['id']} holds") for h in self.held()))
+        self.e.close_item(drift["id"], "answered", {"decision": "approved", "by": OWNER, "via": "cli"})
+        self.assertTrue(any("no approval the audit log backs" in h for h in self.held()))
+        self.e.close_item(drift["id"], "open")
+        self.e.answer_item(drift["id"], "approved", by=OWNER)
+        self.assertEqual(self.held(), before)
 
     def test_the_candidate_is_evaluated_from_the_passports_given_not_the_hives(self):
         """#449: approval reads the candidate's trust evaluation from passports_dir: trust_eval,

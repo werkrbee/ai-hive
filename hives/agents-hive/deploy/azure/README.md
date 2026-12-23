@@ -403,6 +403,7 @@ needs it raised). The job's execution history says why it went quiet. Answer an 
 ./assurance.sh list <rg>
 ./assurance.sh approve <rg> <item-id> --by usr_7f3a
 ./assurance.sh deny <rg> <item-id> --reason "the provider changed the model" --by usr_7f3a
+./assurance.sh ask-again <rg> <result-id>    # when an item was lost, or its answer no longer counts
 ```
 
 It downloads `assurance/`, answers with workflows-hive's `review_queue.py`, which refuses
@@ -410,6 +411,10 @@ without an interactive terminal, and uploads the item and the audit log, unless 
 share's log changed after it was downloaded, in which case nothing is uploaded and you
 answer again. The log's etag is read before the download, so a run that finishes during
 or just after it is caught too. The job pushes your answer's audit entry to the immutable copy when it next runs.
+
+`ask-again` puts a finding back in the queue from its entry in the share's `results.jsonl`,
+for when promotion says its item is missing or edited, or its answer isn't backed. It needs
+no terminal, since it answers nothing: the finding holds until you approve the new item.
 
 ## The audit log's immutable copy
 
@@ -420,8 +425,11 @@ anyone who can write the share can rewrite the log whole. Its copy, the append b
 retention policy that allows protected append writes. The storage service lets blocks be
 appended and refuses to change or delete them, even for the subscription's owner, until
 the period ends. `audit_blob.py push` appends only while the log still starts with what
-the copy holds, so a rewritten log stops the job rather than going unnoticed. Check the
-copy, and the log against it, with:
+the copy holds, so a rewritten log stops the job rather than going unnoticed. It also
+refuses a log that fails its own check, so damage never reaches the copy. A person then
+restores the share's `assurance/audit.jsonl` from the blob, unchanged, and runs `ask-again`
+for any answer the copy didn't have yet. The hosted log is never archived, since a new one
+wouldn't start with its copy. Check the copy, and the log against it, with:
 
 ```bash
 ./assurance.sh check <rg>
@@ -814,7 +822,7 @@ deploy/azure/
 ├── entra.sh                   # an agent's API app and one client app per product; or grant an identity
 ├── deploy.sh                  # check, what-if, confirm, deploy, in four steps; or roll back
 ├── verify_barry.sh            # check deployed hosted Barry: card, refusal, a gated call approved
-├── assurance.sh               # answer the weekly evaluation's queue; check the audit log's copy
+├── assurance.sh               # answer the weekly evaluation's queue, or ask again; check the audit log's copy
 ├── audit_blob.py              # push the audit log to its immutable append blob, or check it
 ├── prices.sh                  # the models' list prices, from the Retail Prices API
 ├── Dockerfile                 # the image for the app and the weekly job, built from the repo root

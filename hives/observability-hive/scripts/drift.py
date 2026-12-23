@@ -337,7 +337,8 @@ def reviews(agent, items):
         if status == "open":
             meaning = "holds promotion until a person answers" if finding == "drift" else "waits on a person"
         else:
-            meaning = MEANING.get((finding, decision), {"expired": "expired unanswered",
+            # Drift items never expire on their own: one is closed so when it is asked about again.
+            meaning = MEANING.get((finding, decision), {"expired": "replaced: it was asked about again",
                                                         "answered": f"answered: {decision or 'no decision'}"}
                                   .get(status, "a status that can't be read"))
         out.append({"item": plain(i["id"]), "finding": finding, "result": plain(source.get("result")),
@@ -403,9 +404,11 @@ def table(out):
         moved = "-" if not between else (", ".join(between["pins"].get("parts") or [])
                                          or between["pins"]["state"]) + f"; {len(between['deployments'])} deployed"
         waiting = sum(r["status"] == "open" for r in a["reviews"])
+        replaced = sum(r["status"] == "expired" for r in a["reviews"])
         lines.append((a["agent"], a["promotion"]["state"] or "-", score(latest), score(base),
                       c["state"] + (" (drift)" if c.get("drift") else ""), moved,
-                      f"{waiting} open, {len(a['reviews']) - waiting} decided"))
+                      f"{waiting} open, {len(a['reviews']) - waiting - replaced} decided"
+                      + (f", {replaced} replaced" if replaced else "")))
     widths = [max(len(line[i]) for line in lines) for i in range(len(head))]
     text = ["  ".join(col.ljust(width) for col, width in zip(line, widths)).rstrip() for line in lines]
     return text + gaps(out["coverage"]) + [f"note  {out['note']}"]

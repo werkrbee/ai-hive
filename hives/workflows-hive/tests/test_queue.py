@@ -299,7 +299,8 @@ class Drift(Base):
     def test_a_flag_is_a_drift_item_with_its_finding_audited_as_a_flag(self):
         item = self.engine.drift(self.AGENT, "eval_2026-10-26", {"runs": [12]}, finding="cost")
         self.assertEqual((item["kind"], item["source"]["finding"]), ("drift", "cost"))
-        self.assertEqual(last_entry(self.audit, "eval.flagged")["item"], item["id"])
+        flagged = last_entry(self.audit, "eval.flagged")
+        self.assertEqual((flagged["item"], flagged["result"], flagged["finding"]), (item["id"], "eval_2026-10-26", "cost"))
         with self.assertRaisesRegex(engine.EngineError, "a trust evaluation finds one of"):
             self.engine.drift(self.AGENT, "eval_2026-10-26", {}, finding="slow")
 
@@ -854,7 +855,7 @@ class Corrupt(Base):
     def test_the_refusal_says_what_to_do_by_kind(self):
         """#547: an approval or an escalation is held by its run; a team, quality or package
         item is named in the audit log, so only a restore clears it, unless only its status
-        is broken (#549); a drift item is fixed in place, and only a flag that holds nothing
+        is broken (#549); a drift item is asked about again, and only a flag that holds nothing
         can be dropped."""
         def refusal(item_id):
             with self.assertRaises(engine.EngineError) as caught:
@@ -904,8 +905,9 @@ class Corrupt(Base):
         for kind in ("quality", "package"):
             for status in ("open", "answered"):
                 self.assertEqual(engine.RESTORE, engine.advice({"kind": kind, "status": status, "source": {}}))
-        for finding, expected in (("drift", engine.CAUTION), (None, engine.CAUTION),
-                                  ("not-run", "removing it leaves that not-run result unanswerable"),
+        for finding, expected in (("drift", "trust_eval.py ask-again eval_2026-12-01, which makes a new item"),
+                                  (None, "trust_eval.py ask-again eval_2026-12-01, which makes a new item"),
+                                  ("not-run", "trust_eval.py ask-again eval_2026-12-01 --finding not-run, which"),
                                   ("cost", "remove it to drop the flag, which holds nothing back"),
                                   ("unconfirmed-miss", "remove it to drop the flag")):
             drift = self.engine.drift({"passport": "barry", "version": 8, "sha256": "e" * 64}, "eval_2026-12-01",
@@ -914,6 +916,7 @@ class Corrupt(Base):
                                                  finding is None and item["source"].pop("finding")))
             with self.subTest(finding=finding):
                 self.assertIn(expected, refusal(drift["id"]))
+        self.assertEqual(engine.CAUTION, engine.advice({"kind": "drift", "status": "open", "source": {}}))
         answered_cost = {"kind": "drift", "status": "answered", "source": {"finding": "cost"}}
         self.assertEqual(engine.CAUTION, engine.advice(answered_cost))
         for broken in ({}, {"kind": "approval"}, {"kind": "approval", "status": "open", "source": {"runId": "run_x"}},

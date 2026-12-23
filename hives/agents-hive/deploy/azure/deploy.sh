@@ -414,9 +414,10 @@ hosted_check() {
     exit 1
   fi
   if ! python3 "$src/hives/agents-hive/scripts/trust_eval.py" promotion patricia \
-      --queue-dir "$hosted/assurance/queue" --results "$hosted/assurance/results.jsonl"; then
-    echo "error: what Patricia's weekly evaluation found holds her passport; answer it with" \
-      "assurance.sh; nothing was changed" >&2
+      --queue-dir "$hosted/assurance/queue" --audit "$hosted/assurance/audit.jsonl" \
+      --results "$hosted/assurance/results.jsonl"; then
+    echo "error: what Patricia's weekly evaluation found holds her passport; answer it, or ask about" \
+      "it again, with assurance.sh; nothing was changed" >&2
     exit 1
   fi
   # A job that stops recording, because its audit push fails, say, leaves nothing for the

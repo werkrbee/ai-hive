@@ -2,7 +2,8 @@
 # Exercise assurance.sh against a stubbed az whose file share is a local directory. The
 # hosted queue lists what the weekly evaluation found; an answer at a terminal goes back
 # to the share with its audit entry, the key only ever in the environment; an answer
-# without a terminal is refused and nothing is uploaded; and when the share's audit log
+# without a terminal is refused and nothing is uploaded; ask-again puts a finding whose item
+# was lost back in the queue, and can be run again when an upload fails; and when the share's audit log
 # changes while a person answers, or just after the download, before the answer began,
 # nothing is uploaded. check compares each audit log with its copy, Barry's too when he is
 # deployed; a missing log on his share is checked as empty, and any other failed download
@@ -54,6 +55,7 @@ case "$args" in
     fi
     cksum < "$log" | cut -d' ' -f1 ;;
   "storage file upload-batch"*)
+    if [ -f "$STUB/fail-queue-upload" ]; then echo "the network dropped" >&2; exit 1; fi
     cp -R "$(arg --source)/." "$STUB/share/$(arg --destination-path)/" ;;
   "storage file upload"*)
     cp "$(arg --source)" "$STUB/share/$(arg --path)" ;;
@@ -69,7 +71,7 @@ setup() {
   echo '{"dataAccount": {"value": "patriciasttest"}, "auditBlobUrl": {"value": "https://patricialogtest.blob.core.windows.net/audit/patricia.jsonl"}}' \
     > "$STUB/outputs"
   item=$(python3 - "$repo" "$STUB/share/assurance" <<'PY'
-import importlib.util, sys
+import importlib.util, json, sys
 from pathlib import Path
 repo, state = Path(sys.argv[1]), Path(sys.argv[2])
 spec = importlib.util.spec_from_file_location("engine", repo / "hives/workflows-hive/scripts/run.py")
@@ -77,8 +79,11 @@ engine = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(engine)
 e = engine.Engine(state / "runs", queue=state / "queue", audit=state / "audit.jsonl", log=lambda *a: None)
 agent = {"passport": "patricia", "version": 10, "sha256": "a" * 64}
-e.append_audit({"kind": "eval.ran", "agent": agent, "result": "2026-11-02-patricia-weekly-eval"})
-print(e.drift(agent, "2026-11-02-patricia-weekly-eval", {"summary": "met 15 of 17"}, "drift")["id"])
+e.append_audit({"kind": "eval.ran", "agent": agent, "result": "2030-11-02-patricia-weekly-eval"})
+(state / "results.jsonl").write_text(json.dumps({
+    "id": "2030-11-02-patricia-weekly-eval", "at": "2030-11-02T05:00:00Z", "kind": "eval", "summary": "met 15 of 17",
+    "eval": {"passport": "patricia", "pins": "sha256:x", "findings": ["drift"], "runs": [{"met": 15, "of": 17}] * 2}}) + "\n")
+print(e.drift(agent, "2030-11-02-patricia-weekly-eval", {"summary": "met 15 of 17"}, "drift")["id"])
 PY
 )
 }
@@ -134,6 +139,40 @@ assurance approve rg-test "$item" --by usr_test
 check "approve without a terminal: refused, and nothing is uploaded" \
   eval '[ "$code" -ne 0 ] && has "refusing to answer without an interactive terminal" \
    && [ "$(status)" = open ] && ! grep -q "^storage file upload" "$STUB/calls"'
+
+# promoted: the promotion check on the share as deploy.sh runs it, its refusal in $out.
+promoted() {
+  out=$(python3 "$repo/hives/agents-hive/scripts/trust_eval.py" promotion patricia --state-dir "$work/none/runs" \
+    --queue-dir "$STUB/share/assurance/queue" --audit "$STUB/share/assurance/audit.jsonl" \
+    --results "$STUB/share/assurance/results.jsonl" 2>&1)
+}
+setup
+rm "$STUB/share/assurance/queue/${item#sha256:}.json"
+check "a lost item: promotion still holds, and says how to ask again" \
+  eval '! promoted && has "is missing from the queue" && has "ask-again 2030-11-02-patricia-weekly-eval"'
+assurance ask-again rg-test 2030-11-02-patricia-weekly-eval
+check "ask-again: a new item and its audit entry go to the share, with no terminal needed" \
+  eval '[ "$code" -eq 0 ] && has "asked: sha256:" && has "asked on the share" \
+   && [ "$(ls "$STUB/share/assurance/queue" | grep -c json)" -eq 1 ] && ! promoted && has "until a person answers it"'
+item=$(printf '%s\n' "$out" | sed -n 's/.*drift \(sha256:[0-9a-f]*\) holds.*/\1/p')
+in_terminal approve rg-test "$item"
+check "ask-again, then approve: promotion goes on" eval '[ "$code" -eq 0 ] && promoted'
+
+setup
+rm "$STUB/share/assurance/queue/${item#sha256:}.json"
+touch "$STUB/fail-queue-upload"
+assurance ask-again rg-test 2030-11-02-patricia-weekly-eval
+check "ask-again when the item's upload fails after the log's: it fails, and promotion holds" \
+  eval '[ "$code" -ne 0 ] && ! promoted && has "is missing from the queue"'
+rm "$STUB/fail-queue-upload"
+assurance ask-again rg-test 2030-11-02-patricia-weekly-eval
+check "ask-again once more: it is asked" \
+  eval '[ "$code" -eq 0 ] && ! promoted && has "until a person answers it"'
+
+setup
+assurance ask-again rg-test 2030-11-02-nobody-weekly-eval
+check "ask-again about no evaluation: refused, and nothing is uploaded" \
+  eval '[ "$code" -ne 0 ] && has "refused: no evaluation" && ! grep -q "^storage file upload" "$STUB/calls"'
 
 setup
 touch "$STUB/race"

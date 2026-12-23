@@ -577,11 +577,12 @@ changed or the latest drifted, it lists:
 These are linked by agent and time; none is asserted to be the cause.
 
 **Decisions.** Drift items in the review queue are read as they are on disk, never
-settled. Open drift holds promotion; an approved drift is an override and a denied one
-confirmed it, and neither changes how the evaluation reads. Promotion is shown by its
-state and refusal count, because trust_eval's refusal text quotes a denial's reason. An
+settled. Open drift holds promotion; an approved drift is an override, a denied one
+confirmed it, and an expired one was replaced when it was asked about again. None changes
+how the evaluation reads. Promotion is shown by its state and refusal count, because trust_eval's refusal text quotes a denial's reason. An
 answer's `by` and reason are never shown, and a decision other than approved or denied
-reads unreadable.
+reads unreadable. Whether an approval counts is promotion's to say, from the audit log the
+scope gives.
 
 **Untrusted evidence.** Results files, queue items, signals and audit entries are data.
 Every ID, suite, finding, result, deployment, rollback record and client shown passes the

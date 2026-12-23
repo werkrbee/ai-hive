@@ -87,9 +87,19 @@ class Roster(unittest.TestCase):
 
     def test_an_answered_drift_no_longer_waits_on_a_person(self):
         item = self.engine.drift(te.agent(te.passport("patricia")), "2030-01-15-patricia-eval", {})
-        self.engine.close_item(item["id"], "answered", {"decision": "approved", "by": "usr_7f3a"})
+        self.engine.answer_item(item["id"], "approved", by="usr_7f3a")
         patricia = self.rows()["patricia"]
         self.assertEqual((patricia["promotion"]["state"], patricia["open"]), ("passes", []))
+
+    def test_an_answer_only_the_queue_shows_still_holds_as_promotion_says(self):
+        item = self.engine.drift(te.agent(te.passport("patricia")), "2030-01-15-patricia-eval", {})
+        self.engine.close_item(item["id"], "answered", {"decision": "approved", "by": "usr_7f3a", "via": "cli"})
+        patricia = self.rows()["patricia"]
+        self.assertEqual(patricia["promotion"], {"state": "held", "refusals": te.promotion("patricia", self.engine)})
+        self.engine.close_item(item["id"], "open")
+        self.engine.answer_item(item["id"], "approved", by="usr_7f3a")
+        self.assertEqual(self.rows()["patricia"]["promotion"]["state"], "passes")
+        self.assertEqual(self.rows(audit=self.tmp / "other.jsonl")["patricia"]["promotion"]["state"], "held")
 
     def test_it_changes_nothing_not_even_an_overdue_approval(self):
         self.queue.mkdir(exist_ok=True)

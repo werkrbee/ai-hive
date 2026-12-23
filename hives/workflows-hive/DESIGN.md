@@ -369,7 +369,8 @@ The finding is `drift`, or a flag that doesn't hold promotion: `unconfirmed-miss
 critical case missed in only one run), `cost` (a run that cost more than twice its
 baseline's per case) or `not-run` (an eval the ceiling refused). `status` is `open`,
 `answered` or `expired`, and `answer` is the answer as the run recorded it, or a cancel.
-Drift has no `expiresAt`.
+Drift has no `expiresAt`: it is `expired` only when it was asked about again and a newer
+item replaced it.
 
 An item no run waits on, drift or a team, quality or package request, takes its ID from
 the digest of its kind, source, presentation and `createdAt`, so an edit to any of them
@@ -391,7 +392,8 @@ answered some other way, such as by a cancel, is closed. An escalation's answer 
 the record under `answers`, keyed by its `ask` ID, with `text`, `by`, `at`, `via` and the
 item's `id`, and the run goes back to `working` for its loop. Answering drift writes a
 `drift.answered` entry to the audit log and closes the item; the promotion check that
-`deploy.sh` runs (agents-hive's `scripts/trust_eval.py`) reads it from the queue.
+`deploy.sh` runs (agents-hive's `scripts/trust_eval.py`) counts an approval only when both
+have it, and holds on the finding in `results.jsonl` until one does.
 
 A step's worker and a model turn run with `WORKFLOWS_HIVE_RUN` set to the run's ID in
 their environment, which processes they start inherit. The engine, and so the queue's

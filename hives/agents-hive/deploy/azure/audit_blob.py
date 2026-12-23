@@ -10,7 +10,9 @@ even for the subscription's owner, until the retention period ends (docs/assuran
 push appends whatever the local log has that the blob doesn't. It first reads the blob and
 refuses unless the local log starts with exactly what the blob holds: a local log that
 differs from its immutable copy was edited, cut short or rewritten, and pushing would hide
-that. Each append is conditioned on the blob's length, so two writers can't interleave.
+that. From the command line it also refuses a log that fails its own check, since what is
+pushed can't be taken back, and the copy is what a damaged log is restored from. Each append
+is conditioned on the blob's length, so two writers can't interleave.
 
 check reads the blob, verifies its chain, and compares it with a local log: the copy must
 be a prefix of the log, and a log shorter than its copy was cut short.
@@ -120,15 +122,28 @@ def blocks(data):
         data = data[len(piece):]
 
 
-def push(log, blob, whole_lines=False):
+def log_checker():
+    """knowledge-hive's check_audit.py, loaded by path."""
+    spec = importlib.util.spec_from_file_location("check_audit", CHECK_AUDIT)
+    audit = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(audit)
+    return audit
+
+
+def push(log, blob, whole_lines=False, checked=False):
     """Append what log has beyond the blob. Returns the number of bytes appended. A log whose
     last line is incomplete is refused, or, with whole_lines, pushed up to that line: for a
-    writer that keeps appending, as hosted Barry's server does, the rest goes next time."""
+    writer that keeps appending, as hosted Barry's server does, the rest goes next time. With
+    checked, a log whose chain or entries fail check_audit.py is refused and nothing is pushed."""
     local = Path(log).read_bytes() if Path(log).exists() else b""
     if local and not local.endswith(b"\n"):
         if not whole_lines:
             raise BlobError(f"{log}'s last line is incomplete; a writer may still be appending")
         local = local[:local.rfind(b"\n") + 1]
+    if checked:
+        problems = log_checker().check_text(local.decode("utf-8", "replace"), Path(log).name)[0]
+        if problems:
+            raise BlobError(f"{log} fails its check, so nothing was pushed: {problems[0]}")
     copy = blob.read()
     if copy is None:
         blob.create()
@@ -148,10 +163,7 @@ def check(log, blob):
     copy = blob.read()
     if copy is None:
         return [f"{blob.url} doesn't exist yet: nothing has been pushed"]
-    spec = importlib.util.spec_from_file_location("check_audit", CHECK_AUDIT)
-    audit = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(audit)
-    problems = audit.check_text(copy.decode("utf-8"), "the immutable copy")[0]
+    problems = log_checker().check_text(copy.decode("utf-8"), "the immutable copy")[0]
     local = Path(log).read_bytes() if Path(log).exists() else b""
     if not local.startswith(copy):
         lines, kept = copy.splitlines(), local.splitlines()
@@ -180,7 +192,7 @@ def main():
     try:
         blob = Blob(args.url)
         if args.command == "push":
-            n = push(args.log, blob)
+            n = push(args.log, blob, checked=True)
             print(f"appended {n} bytes to {args.url}" if n else f"{args.url} already holds all of {args.log}")
             return 0
         problems = check(args.log, blob)

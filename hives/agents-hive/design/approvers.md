@@ -130,6 +130,9 @@ earlier item, so it recovers one that was edited, lost or never written. Its rul
   so resetting the item's status doesn't undo it, and it holds until a newer baseline, as today.
   A denial in an older log entry that doesn't say which result it was for, and whose item is
   gone, counts against all of that agent's drift since the baseline.
+- A finding whose result isn't in the file follows the same rule, from its log entry or its
+  item, and is asked about from the item while that is intact. One with neither to show is
+  restored from a copy, or waits for a newer baseline.
 - An edited item the log can't match to a result holds, since what it says can't be trusted. A
   person moves it out of the queue. That opens nothing, because the finding still holds.
 
@@ -139,10 +142,12 @@ of its writes fails, the finding still holds and the command is run again.
 
 **The log itself.** With no drift to answer, promotion needs no log, so a new machine isn't
 held. A log that exists and fails its check holds promotion even when the queue is empty, since
-a denial may lie past the break. Locally, a person archives it, leaves the intact drift items in
+a denial may lie past the break. So does a line of the results file that can't be read, or an
+id it records twice, since either may hide drift. Locally, a person archives it, leaves the intact drift items in
 the queue, so their denials still count, and asks again. The hosted log can't be archived, since
 the weekly job stops when it no longer starts with its immutable copy. It is restored from that
-copy, and an answer the copy doesn't hold is asked for again.
+copy, and an answer the copy doesn't hold is asked for again. So that the copy stays good to
+restore from, the job checks the log before each push and pushes nothing that fails.
 
 **Evaluations that didn't run.** A `not-run` finding is a drift item too, and approving each one
 lifts the hold for repeated unanswered evaluations (`trust_eval.py:293`). The same rules decide
@@ -154,7 +159,8 @@ never hold.
 `assurance.sh` gains `ask-again` for the hosted queue, reading the results on the share. It only
 adds to the log, so the log still starts with what its immutable copy holds. Each results file is
 checked with the queue it was recorded beside: `deploy.sh` checks the repo's with the local
-queue, then the share's with the hosted one.
+queue, then the share's with the hosted one. Evaluations that didn't run are still counted
+across both files, with the answers in the queue being checked.
 
 ## How identity is verified
 

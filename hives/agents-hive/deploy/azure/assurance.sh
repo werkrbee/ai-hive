@@ -7,9 +7,12 @@
 # reads the queue before it deploys. This downloads assurance/ to a temporary directory
 # and runs workflows-hive's review_queue.py on it, so an answer is given the way a local
 # one is: by a person, at an interactive terminal, under their actor id (--by, or
-# WORKFLOWS_HIVE_ACTOR), recorded in the audit log with via "cli". The answered item and
-# the audit log then go back to the share, unless the share's log changed while you
-# answered (the job ran, say), in which case nothing is uploaded and you answer again. The
+# WORKFLOWS_HIVE_ACTOR), recorded in the audit log with via "cli". An answer counts only
+# while the audit log backs it and its item is as it was written; when one no longer does,
+# ask-again puts what an evaluation found back in the queue, from its results entry, with
+# agents-hive's trust_eval.py. The item and the audit log then go back to the share, unless
+# the share's log changed meanwhile (the job ran, say), in which case nothing is uploaded
+# and you answer or ask again. The
 # job pushes the new audit entries to the immutable copy when it next runs. Barry's server
 # pushes his own log to his copy after each run settles; check compares it with the log on
 # his share.
@@ -19,6 +22,7 @@
 #   ./assurance.sh show    <resource-group> ID
 #   ./assurance.sh approve <resource-group> ID [--by ACTOR-ID]
 #   ./assurance.sh deny    <resource-group> ID --reason TEXT [--by ACTOR-ID]
+#   ./assurance.sh ask-again <resource-group> RESULT-ID [--finding not-run]
 #   ./assurance.sh check   <resource-group>    # each audit log against its immutable copy
 # Needs: az login, as someone who can read the data account's key; check also needs
 # Storage Blob Data Reader on the audit container (main.bicep's auditReaders).
@@ -31,11 +35,12 @@ usage() {
 [ "$#" -ge 2 ] || usage
 command=$1 rg=$2
 shift 2
-case "$command" in list|show|approve|deny|check) ;; *) usage ;; esac
+case "$command" in list|show|approve|deny|ask-again|check) ;; *) usage ;; esac
 
 here=$(cd "$(dirname "$0")" && pwd)
 root=$(git -C "$here" rev-parse --show-toplevel)
 queue_py=$root/hives/workflows-hive/scripts/review_queue.py
+eval_py=$root/hives/agents-hive/scripts/trust_eval.py
 share=hive-a2a-data
 
 outputs=$(az deployment group show --resource-group "$rg" --name main --query properties.outputs -o json) || {
@@ -57,6 +62,8 @@ work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT
 state=$work/assurance
 queue() { python3 "$queue_py" --state-dir "$state/runs" --queue-dir "$state/queue" --audit "$state/audit.jsonl" "$@"; }
+ask_again() { python3 "$eval_py" ask-again --state-dir "$state/runs" --queue-dir "$state/queue" \
+  --audit "$state/audit.jsonl" --results "$state/results.jsonl" "$@"; }
 
 # The share's audit log's etag, or "none" before the job has written one.
 etag() {
@@ -66,7 +73,7 @@ etag() {
 
 # An answer's etag is read before the download, so a log the job wrote at any point after
 # it, during the download included, stops the upload rather than being overwritten.
-case "$command" in approve|deny) before=$(etag) ;; esac
+case "$command" in approve|deny|ask-again) before=$(etag) ;; esac
 az storage file download-batch --account-name "$account" --source "$share" --pattern 'assurance/*' \
   --destination "$work" -o none
 mkdir -p "$state/queue" "$state/runs"
@@ -74,20 +81,23 @@ mkdir -p "$state/queue" "$state/runs"
 case "$command" in
   list|show)
     queue "$command" "$@" ;;
-  approve|deny)
-    queue "$command" "$@"
+  approve|deny|ask-again)
+    if [ "$command" = ask-again ]; then ask_again "$@"; else queue "$command" "$@"; fi
     if [ "$(etag)" != "$before" ]; then
       echo "error: the share's audit log changed while you answered (the weekly job may be running);" \
         "nothing was uploaded, so answer again once it is done" >&2
       exit 1
     fi
     # The audit entry first: an answer the log records but the queue doesn't show is safer
-    # than the other way round.
+    # than the other way round. If the second upload fails after ask-again, the finding still
+    # holds, and it can be asked about again.
     az storage file upload --account-name "$account" --share-name "$share" \
       --source "$state/audit.jsonl" --path assurance/audit.jsonl -o none
     az storage file upload-batch --account-name "$account" --destination "$share" \
       --destination-path assurance/queue --source "$state/queue" -o none
-    echo "answered on the share; the weekly job pushes the audit entry to its immutable copy when it next runs" ;;
+    did=answered
+    [ "$command" != ask-again ] || did=asked
+    echo "$did on the share; the weekly job pushes the audit entry to its immutable copy when it next runs" ;;
   check)
     status=0
     python3 "$here/audit_blob.py" check "$state/audit.jsonl" "$blob" || status=1

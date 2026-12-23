@@ -249,8 +249,9 @@ def advice(item):
     still matches its contents, when its status can be set back in place (but an answer
     changed with it still needs the copy, since the log's answer decides).
     A drift item that holds promotion, or a not-run item that counts toward a streak, is
-    fixed in place. An open unconfirmed-miss or cost flag holds nothing, so it can be
-    dropped. Anything it can't tell gets the caution."""
+    asked about again, since what holds is the result's finding, not the item. An open
+    unconfirmed-miss or cost flag holds nothing, so it can be dropped. Anything it can't
+    tell gets the caution."""
     item = item if isinstance(item, dict) else {}
     kind, status, item_id = item.get("kind"), item.get("status"), item.get("id")
     source = item.get("source") if isinstance(item.get("source"), dict) else {}
@@ -273,9 +274,10 @@ def advice(item):
                 "holds every use of its configuration")
     if kind in ("team", "quality", "package"):
         return RESTORE
-    if kind == "drift" and source.get("finding") == "not-run":
-        return ("fix its file; removing it leaves that not-run result unanswerable, so a streak of them goes on "
-                "holding promotion")
+    if kind == "drift" and source.get("finding", "drift") in ("drift", "not-run") and isinstance(source.get("result"), str):
+        flag = " --finding not-run" if source.get("finding") == "not-run" else ""
+        return (f"ask about it again with agents-hive's trust_eval.py ask-again {source['result']}{flag}, which makes "
+                "a new item from the recorded result; the finding holds until that is answered, and a denial stands")
     if kind == "drift" and status == "open" and source.get("finding") in ("unconfirmed-miss", "cost"):
         return "fix its file, or remove it to drop the flag, which holds nothing back"
     return CAUTION
@@ -1700,7 +1702,8 @@ class Engine:
             raise EngineError(f"a trust evaluation finds one of {', '.join(FINDINGS)}, not {finding!r}")
         source = {"passport": agent["passport"], "version": agent["version"], "result": result, "finding": finding}
         return self.new_item("drift", source, present, agent, lambda item_id: self.append_audit(
-            {"kind": "drift" if finding == "drift" else "eval.flagged", "agent": agent, "item": item_id}))
+            {"kind": "drift" if finding == "drift" else "eval.flagged", "agent": agent, "item": item_id,
+             "result": result, "finding": finding}))
 
     def team_request(self, team, config, use, tenant, present):
         """Ask a person to approve team's use for tenant on configuration config, through the

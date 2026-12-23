@@ -197,6 +197,15 @@ class Drift(unittest.TestCase):
         self.assertNotIn("usr_", text)
         self.assertNotIn("private note", text)
 
+    def test_an_item_asked_about_again_reads_as_replaced_not_decided(self):
+        barry, out = self.build([result("base", "2030-03-01T12:00:00Z", 3)],
+                                [item("old", "drift", "expired"), item("new", "drift"),
+                                 item("done", "drift", "answered", "approved")])
+        self.assertEqual([r["meaning"] for r in barry["reviews"] if r["status"] == "expired"],
+                         ["replaced: it was asked about again"])
+        self.assertIn("1 open, 1 decided, 1 replaced", "\n".join(drift.table(out)))
+        self.assertEqual(len(barry["proposals"]["candidates"]), 1)
+
     def test_reading_writes_nothing_and_runs_nothing(self):
         def snapshot():
             return {str(p): p.read_bytes() for p in sorted(self.tmp.rglob("*")) if p.is_file()}

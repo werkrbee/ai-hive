@@ -219,9 +219,14 @@ class Repo:
     """What the projection reads from this repository: the listing, each passport and its
     contract, and a passport's history. A test gives its own."""
 
-    def __init__(self, queue=None, results=(), now=None):
-        # No queue given is none read: never the engine's default queue, which the scope didn't declare.
-        self.rows = {row["passport"]: row for row in roster().roster(queue or HERE / "no-queue", results, now=now)}
+    def __init__(self, queue=None, results=(), now=None, audit=()):
+        # No queue given is none read: never the engine's default queue, which the scope didn't
+        # declare. The same goes for the audit log that backs its answers: the one beside it, or
+        # the only one given.
+        log = next((a for a in audit if queue and Path(a).parent == Path(queue).parent),
+                   audit[0] if len(audit) == 1 else HERE / "no-audit")
+        self.rows = {row["passport"]: row
+                     for row in roster().roster(queue or HERE / "no-queue", results, now=now, audit=log)}
 
     def passport(self, name):
         try:
@@ -477,7 +482,7 @@ def gather(scope_path, tenant, now, stale_after, repo=None):
         raise ScopeError("a scope limited to callers reads health.py only: the audit log names no caller, so this "
                          "view can't be limited to one")
     src = scope["sources"]
-    repo = repo or Repo(src.get("queue"), src.get("results", []), now)
+    repo = repo or Repo(src.get("queue"), src.get("results", []), now, src.get("audit", []))
     coverage = {"passports": len(scope["agents"]), "productFiles": "pending #65: only this repository's passports",
                 "queue": "read" if "queue" in src else "not given",
                 "results": len(src.get("results", [])),
