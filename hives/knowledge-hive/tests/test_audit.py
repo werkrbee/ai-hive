@@ -336,6 +336,91 @@ class Format(Log):
         audit.append(self.log, {"kind": "eval.ran", "agent": agent, "result": "2026-10-27-patricia-eval"})
         self.assertEqual(self.errors(), [])
 
+    ITEM, AGENT = "sha256:" + "a" * 64, {"passport": "patricia", "version": 4, "sha256": "a" * 64}
+
+    def test_a_refused_answer_says_who_gave_it_and_why(self):
+        refused = {"kind": "answer.refused", "item": self.ITEM, "decision": "approved", "by": "usr_7f3a",
+                   "via": "mcp", "why": "not-named"}
+        for key in ("item", "decision", "by", "via", "why"):
+            with self.subTest(missing=key), self.assertRaisesRegex(audit.AuditError, f"missing '{key}'"):
+                audit.append(self.log, {k: v for k, v in refused.items() if k != key})
+        for key, value, why in (("decision", "answered", "decision must be one of approved, denied"),
+                                ("by", "jane@example.com", "by must be an opaque identifier"),
+                                ("why", "Jane isn't an approver", "why must be one of not-named, not-verified"),
+                                ("why", ["not-named"], "why must be one of")):
+            with self.subTest(bad=key, value=value), self.assertRaisesRegex(audit.AuditError, why):
+                audit.append(self.log, dict(refused, **{key: value}))
+        with self.assertRaisesRegex(audit.AuditError, "only an answer.refused carries why"):
+            audit.append(self.log, dict(refused, kind="drift.answered"))
+        audit.append(self.log, refused)
+        audit.append(self.log, dict(refused, decision="denied", why="not-verified"))
+        self.assertEqual(self.errors(), [])
+
+    def test_a_refused_answer_backs_no_answer(self):
+        config = "sha256:" + "c" * 64
+        entry = {"kind": "answer.refused", "team": config, "item": self.ITEM, "decision": "approved",
+                 "by": "usr_7f3a", "via": "cli", "why": "not-named"}
+        item = {"id": self.ITEM, "source": {"config": config},
+                "answer": {"decision": "approved", "by": "usr_7f3a", "via": "cli"}}
+        self.assertFalse(audit.answer_logged([entry], "team", item))
+        self.assertTrue(audit.answer_logged([dict(entry, kind="team.answered")], "team", item))
+
+    def test_an_answer_can_say_how_it_was_verified(self):
+        # A fingerprint as ssh-keygen prints one: 43 base64 characters, unpadded.
+        proof = {"method": "ssh-sk-touch", "key": "SHA256:" + "aB3+/" * 8 + "xyz", "signature": "sha256:" + "b" * 64}
+        config = "sha256:" + "c" * 64
+        answered = {"item": self.ITEM, "decision": "approved", "by": "usr_7f3a", "via": "cli"}
+        drift = dict(answered, kind="drift.answered", agent=self.AGENT)
+        for bad in ({k: v for k, v in proof.items() if k != "method"}, dict(proof, note="hello"),
+                    dict(proof, method="password"), dict(proof, method=["ssh-key"]),
+                    dict(proof, key="ssh-ed25519 AAAA jane@example.com"), dict(proof, key=proof["key"] + "="),
+                    dict(proof, signature="-----BEGIN SSH SIGNATURE-----"), "ssh-sk-touch", True, None):
+            with self.subTest(bad=bad), self.assertRaisesRegex(audit.AuditError, "verified must be"):
+                audit.append(self.log, dict(drift, verified=bad))
+        for kind, extra in (("approval.answered", {"runId": "run_9", "step": "s1"}),
+                            ("answer.refused", {"why": "not-verified"})):
+            with self.subTest(kind=kind), self.assertRaisesRegex(audit.AuditError, "carry verified"):
+                audit.append(self.log, {**answered, "kind": kind, **extra, "verified": proof})
+        with self.assertRaisesRegex(audit.AuditError, "carry verified"):
+            audit.append_anchored(self.log, dict(answered, kind="package.answered", package=config, verified=proof))
+        for method in audit.METHODS:
+            audit.append(self.log, dict(drift, verified=dict(proof, method=method)))
+        for kind in ("team", "quality"):
+            audit.append_anchored(self.log, {**answered, "kind": f"{kind}.answered", kind: config, "verified": proof})
+        self.assertEqual(self.errors(), [])
+
+    def test_a_finding_goes_with_its_result_on_the_entry_that_sends_it(self):
+        found = {"agent": self.AGENT, "item": self.ITEM, "result": "2026-10-27-patricia-eval"}
+        for kind, finding in (("drift", "cost"), ("eval.flagged", "drift"), ("eval.flagged", "slow"),
+                              ("drift", ["drift"])):
+            with self.subTest(kind=kind, finding=finding), self.assertRaisesRegex(audit.AuditError, "finding must be"):
+                audit.append(self.log, dict(found, kind=kind, finding=finding))
+        for kind, findings in audit.FINDINGS.items():
+            entry = dict(found, kind=kind, finding=findings[0])
+            for key in ("result", "finding"):
+                with self.subTest(kind=kind, missing=key), self.assertRaisesRegex(audit.AuditError, "or neither"):
+                    audit.append(self.log, {k: v for k, v in entry.items() if k != key})
+        with self.assertRaisesRegex(audit.AuditError, "carry finding"):
+            audit.append(self.log, {"kind": "eval.ran", "agent": self.AGENT, "result": found["result"],
+                                    "finding": "drift"})
+        for kind, findings in audit.FINDINGS.items():
+            for finding in findings:
+                audit.append(self.log, dict(found, kind=kind, finding=finding))
+        self.assertEqual(self.errors(), [])
+
+    def test_the_log_knows_every_finding_a_result_can_record(self):
+        self.assertEqual(sorted(f for fs in audit.FINDINGS.values() for f in fs), sorted(knowledge.FINDINGS))
+
+    def test_a_log_from_before_the_new_fields_still_checks(self):
+        config = "sha256:" + "c" * 64
+        answered = {"item": self.ITEM, "decision": "approved", "by": "ci", "via": "cli"}
+        for kind in ("drift", "eval.flagged"):
+            audit.append(self.log, {"kind": kind, "agent": self.AGENT, "item": self.ITEM})
+        audit.append(self.log, dict(answered, kind="drift.answered", agent=self.AGENT))
+        for kind in ("team", "quality"):
+            audit.append_anchored(self.log, {**answered, "kind": f"{kind}.answered", kind: config})
+        self.assertEqual(self.errors(), [])
+
     def test_a_rollback_names_who_did_it_its_record_and_what_it_rolled_back(self):
         record = "sha256:" + "b" * 64
         with self.assertRaisesRegex(audit.AuditError, "missing 'record'"):

@@ -347,7 +347,7 @@ is one of `run.started`, `run.completed`, `run.failed`, `run.cancelled`, `run.ex
 `escalation.raised`, `escalation.answered`, `drift.answered`, `turn.completed`,
 `turn.failed`, `delegation`, `rollback`, `drift`, `eval.ran`, `eval.flagged`,
 `team.requested`, `team.answered`, `quality.requested`, `quality.answered`,
-`package.requested`, `package.answered` and `package.revoked`. A run's
+`package.requested`, `package.answered`, `package.revoked` and `answer.refused`. A run's
 entries carry its `runId`, and a step's or a turn's carry `step` or `turn`. `step.decided`
 carries the `action` it decided, its `decision` (`allowed`, `paused` or `denied`) and the
 `rules` that decided it; a step with no action, or one paused by its plan rather than its
@@ -367,7 +367,10 @@ model's output, message text and a denial's reason, none of which the log holds,
 escalation's question or answer. A trust evaluation writes `eval.ran`, with the `agent` it
 evaluated and the `result` id in `results.jsonl` that records it, and for each finding it
 sends the review queue, `drift` for drift and `eval.flagged` for a flag, each with the
-`agent` and the `item`. A `rollback` carries `by`, `via` and `record`, the digest of a
+`agent` and the `item`. Either can also carry `result` and `finding`, always together, so the
+log alone says what an item was about: `finding` is `drift` on a `drift` entry, and
+`unconfirmed-miss`, `cost` or `not-run` on an `eval.flagged` one. A `rollback` carries `by`,
+`via` and `record`, the digest of a
 rollback record that keeps the reason, which the log never holds. A run's rollback names
 the `runId` and the `step` it went back to, and its record is in the run record, under
 `rollbacks`. An agent's rollback to an earlier passport version (agents-hive's `deploy.sh
@@ -394,6 +397,25 @@ evidence, since anyone who can write the queue folder can write an answer there.
 same reason a use is held while one of its queue items no longer gives its own ID, or while
 the log names a request on its configuration that the queue has lost
 (`check_audit.tampered`).
+
+An `answer.refused` is an answer the queue didn't take, with the `item`, the `decision` it
+would have made, `by`, `via` and `why`: `not-named` when `by` isn't one of the item's
+approvers, or `not-verified` when the item needs proof of who answered and got none that
+counts. It answers nothing, so the item stays open, and it isn't an approval entry, so the
+approval anchor doesn't cover it. A `team.answered`, `quality.answered` or `drift.answered`
+can carry `verified`, how the person was verified: `method` (`ssh-key`, `ssh-sk-touch` or
+`ssh-sk-pin`), `key`, the key's fingerprint as `ssh-keygen` prints it, and `signature`, the
+digest of the signature, which the queue item keeps. The check covers the form of `verified`,
+not whether the signature is good. An answer without it was recorded and not verified.
+
+```json
+{"method": "ssh-sk-touch", "key": "SHA256:…", "signature": "sha256:…"}
+```
+
+Nothing writes `answer.refused`, `verified`, or a finding's `result` and `finding` yet. The log
+accepts them first because a checker from before them refuses a log that has them. What they
+are for is in agents-hive's
+[approver design](../agents-hive/design/approvers.md) (#448, #563).
 
 **Hash rules.** Each `hash` is `sha256:` followed by the SHA-256 of the entry without
 `hash`, serialized as canonical JSON: keys sorted, no insignificant whitespace, UTF-8,
