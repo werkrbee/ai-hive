@@ -69,14 +69,24 @@ KINDS = {
     "package.requested": ("package", "item"),
     "package.answered": ("package", "item", "decision", "by", "via"),
     "package.revoked": ("package", "record", "by", "via"),
+    "answer.refused": ("item", "decision", "by", "via", "why"),
 }
 DECISIONS = {"step.decided": {"allowed", "paused", "denied"}, "approval.answered": {"approved", "denied"},
              "drift.answered": {"approved", "denied"}, "team.answered": {"approved", "denied"},
-             "quality.answered": {"approved", "denied"}, "package.answered": {"approved", "denied"}}
+             "quality.answered": {"approved", "denied"}, "package.answered": {"approved", "denied"},
+             "answer.refused": {"approved", "denied"}}
 FIELDS = {"seq", "at", "prev", "hash", "kind", "agent", "runId", "step", "turn", "action",
           "decision", "rules", "call", "by", "item", "via", "result", "record", "delegate", "grant",
-          "context", "direction", "team", "quality", "package"}
+          "context", "direction", "team", "quality", "package", "why", "verified", "finding"}
 VIA = ("cli", "mcp", "a2a")  # how a human's answer came
+WHY = ("not-named", "not-verified")  # why an answer was refused
+# What a trust evaluation finds, by the kind of entry that sends it to the review queue.
+FINDINGS = {"drift": ("drift",), "eval.flagged": ("unconfirmed-miss", "cost", "not-run")}
+# The answers that can carry proof of who gave them, and how it was proved: an SSH key in a
+# file or an agent, or one of the hardware type that reports a touch, or a PIN or biometric.
+VERIFIABLE = ("team.answered", "quality.answered", "drift.answered")
+METHODS = ("ssh-key", "ssh-sk-touch", "ssh-sk-pin")
+FINGERPRINT = re.compile(r"SHA256:[A-Za-z0-9+/]{43}")  # as ssh-keygen prints a key's
 
 
 class AuditError(Exception):
@@ -152,10 +162,33 @@ def entry_problems(e):
             bad(f"{key} must be {{passport, version, sha256}}: a passport's name, version and digest")
     if "direction" in e and kind != "approval.answered":
         bad("only an approval.answered carries direction")
+    if "why" in e and kind != "answer.refused":
+        bad("only an answer.refused carries why")
+    elif "why" in e and e["why"] not in WHY:
+        bad(f"why must be one of {', '.join(WHY)}")
+    if "verified" in e and kind not in VERIFIABLE:
+        bad(f"only {', '.join(VERIFIABLE)} carry verified")
+    elif "verified" in e and not proof(e["verified"]):
+        bad(f"verified must be {{method, key, signature}}: one of {', '.join(METHODS)}, the key's SHA256: "
+            "fingerprint and the signature's sha256: digest")
+    if "finding" in e and kind not in FINDINGS:
+        bad(f"only {', '.join(FINDINGS)} carry finding")
+    elif "finding" in e and e["finding"] not in FINDINGS[kind]:
+        bad(f"a {kind} entry's finding must be one of {', '.join(FINDINGS[kind])}")
+    if kind in FINDINGS and ("finding" in e) != ("result" in e):
+        bad(f"a {kind} entry carries result and finding together, or neither, as one from before them does")
     if "context" in e and (not isinstance(e["context"], list)
                            or not all(isinstance(c, str) and DIGEST.fullmatch(c) for c in e["context"])):
         bad("context must be a list of digests, one for each item passed to the delegate")
     return problems
+
+
+def proof(v):
+    """Whether v records how an answer was verified: {method, key, signature}. The signature
+    is its digest; the queue item keeps the signature itself."""
+    return (isinstance(v, dict) and set(v) == {"method", "key", "signature"} and v["method"] in METHODS
+            and isinstance(v["key"], str) and bool(FINGERPRINT.fullmatch(v["key"]))
+            and isinstance(v["signature"], str) and bool(DIGEST.fullmatch(v["signature"])))
 
 
 def passport_ref(a):

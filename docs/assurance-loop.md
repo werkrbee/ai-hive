@@ -125,7 +125,8 @@ what an agent did and didn't do. Every decision goes in, not only the actions th
 **What is recorded.** `kind` is one of: `step.decided` (with `decision` `allowed`,
 `paused` or `denied`), `step.ran`, `step.failed`, `approval.answered` (with `by` and
 `decision`), `escalation.raised`, `escalation.answered` and `drift.answered` (with `by`
-and `via`), `run.started`, `run.completed`, `run.failed`, `run.cancelled`, `run.expired`,
+and `via`), `answer.refused` (with those and `why`), `run.started`, `run.completed`,
+`run.failed`, `run.cancelled`, `run.expired`,
 `budget.refused`, `turn.completed`, `turn.failed`, `delegation`, `rollback`, `drift`,
 `eval.ran` and `eval.flagged`. Every run ends with one of the four `run.` entries that end
 it. `call` is the digest of the exact tool call, the same input as hosted Barry's approval
