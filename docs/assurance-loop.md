@@ -434,7 +434,9 @@ so a change made during a run makes every task an error rather than a pass. That
 evidence of tampering, not a barrier to it: anything that can write the repo can write
 the judge. A use that requires independent separation is held in a checkout, and says so.
 Creating credentials or changing repository protections to give real separation is
-deployment work outside this design.
+deployment work outside this design. What an independent adapter must show, and how
+approvers are named and verified, is settled in
+[`hives/agents-hive/design/approvers.md`](../hives/agents-hive/design/approvers.md).
 
 **Calibration.** Each held-out task ends in one of five states, kept apart: accepted,
 rejected, error, not run, or unknown, when a criterion is one the judge can't decide.
