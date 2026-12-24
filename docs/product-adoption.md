@@ -123,6 +123,12 @@ requires it:
 4. Redeploy anything hosted before you answer its queue from the new version. A checker from
    before the new audit entries refuses a log that has them.
 
+To ask for more than a typed ID, set `identity` to `verified` and keep your approvers' public
+keys in a file of your own, passed as `Engine(approvers=PATH)` and as `keys` to the checks in
+`team.py`, `quality.py` and `trust_eval.py`. Each answer is then signed with a security key
+([Signing an answer](../hives/agents-hive/README.md#signing-an-answer)). Upgrade everything
+that reads the audit log first, and keep the file where the agents can't write.
+
 One limit today. Only the workflows-hive reference engine enforces policies and contracts
 at runtime: it decides the actions a step lists with the policy, and holds a step's
 budget to its worker's contract, for policies and contracts in this repo. No harness

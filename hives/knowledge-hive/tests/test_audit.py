@@ -696,6 +696,9 @@ class Tampered(unittest.TestCase):
                 self.assertEqual(self.check([a, theirs], log), [], "another team's item holds only that team")
                 self.assertEqual(audit.in_request_order([a, odd], log, "team", config), [odd, a])
                 self.assertEqual(audit.current([a, odd], log, "team", config), [a, odd], "never dropped as an old one")
+                odd, later = dict(odd, createdAt="2026-12-12T23:59:59Z"), dict(odd, createdAt=log[0]["at"])
+                self.assertEqual(audit.current([a, odd, later], log, "team", config), [a, odd, later],
+                                 "nor one made again in the log's first second")
                 self.assertEqual(len(audit.unordered([a, odd], log, [], "team", config, "log")), 1)
 
     def test_asking_again_holds_but_a_copy_or_an_archive_clears_it(self):

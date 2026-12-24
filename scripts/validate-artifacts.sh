@@ -68,6 +68,11 @@ if ! passports_out=$(python3 hives/agents-hive/scripts/validate_passports.py); t
   printf '%s\n' "$passports_out"; fail=1
 fi
 
+# Approvers' keys: one opaque actor ID, its namespaces and a key to a line, and no comment.
+if ! approvers_out=$(python3 hives/workflows-hive/scripts/signed_answers.py); then
+  printf '%s\n' "$approvers_out"; fail=1
+fi
+
 # Teams: schema, each member's pinned passport, routes, tools, links and limits, and results.
 if ! teams_out=$(python3 hives/agents-hive/scripts/team.py validate); then
   printf '%s\n' "$teams_out"; fail=1
@@ -134,6 +139,6 @@ if [ "$skills" -eq 0 ]; then
 fi
 
 if [ "$fail" -eq 0 ]; then
-  echo "OK  ${skills} SKILL.md and ${agents} AGENTS.md artifacts valid; ${contracts_out#OK  }; ${passports_out#OK  }; ${teams_out#OK  }; ${quality_out#OK  }; ${skill_cards_out#OK  }; ${cards_out#OK  }; ${openapi_out#OK  }; ${policies_out#OK  }; ${registrations_out#OK  }; ${packs_out#OK  }; ${export_out#OK  }; ${releases_out#OK  }; ${knowledge_out#OK  }; ${signals_out#OK  }"
+  echo "OK  ${skills} SKILL.md and ${agents} AGENTS.md artifacts valid; ${contracts_out#OK  }; ${passports_out#OK  }; ${approvers_out#OK  }; ${teams_out#OK  }; ${quality_out#OK  }; ${skill_cards_out#OK  }; ${cards_out#OK  }; ${openapi_out#OK  }; ${policies_out#OK  }; ${registrations_out#OK  }; ${packs_out#OK  }; ${export_out#OK  }; ${releases_out#OK  }; ${knowledge_out#OK  }; ${signals_out#OK  }"
 fi
 exit "$fail"

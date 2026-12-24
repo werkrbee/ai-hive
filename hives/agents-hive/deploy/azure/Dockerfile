@@ -38,6 +38,7 @@ COPY hives/agents-hive/deploy/azure/eval/results.jsonl hives/agents-hive/deploy/
 COPY hives/agents-hive/deploy/azure/eval/weekly.sh hives/agents-hive/deploy/azure/eval/weekly.sh
 COPY hives/agents-hive/deploy/azure/audit_blob.py hives/agents-hive/deploy/azure/audit_blob.py
 COPY hives/workflows-hive/scripts/run.py hives/workflows-hive/scripts/run.py
+COPY hives/workflows-hive/scripts/signed_answers.py hives/workflows-hive/scripts/signed_answers.py
 COPY hives/knowledge-hive/scripts/check_audit.py hives/knowledge-hive/scripts/check_audit.py
 COPY hives/knowledge-hive/scripts/check_knowledge.py hives/knowledge-hive/scripts/check_knowledge.py
 COPY hives/observability-hive/scripts/signals.py hives/observability-hive/scripts/signals.py

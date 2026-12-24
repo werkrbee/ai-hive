@@ -117,6 +117,7 @@ def load_script(hive, name):
 check_policy = load_script("rules-hive", "check_policy")              # check, resolve, decide
 check_audit = load_script("knowledge-hive", "check_audit")            # the audit log's format
 validate_passports = load_script("agents-hive", "validate_passports")  # check, digest
+signed_answers = load_script("workflows-hive", "signed_answers")      # proof of who answered
 signals = load_script("observability-hive", "signals")                # spans, off unless configured
 _team = []
 
@@ -765,13 +766,15 @@ class Engine:
 
     def __init__(self, state_dir=DEFAULT_STATE_DIR, workflows_dir=WORKFLOWS_DIR,
                  contracts_dir=CONTRACTS_DIR, workers=None, log=print, audit=None, actor=None,
-                 passports_dir=PASSPORTS_DIR, queue=None, clock=None, tracer=False, teams_dir=TEAMS_DIR):
+                 passports_dir=PASSPORTS_DIR, queue=None, clock=None, tracer=False, teams_dir=TEAMS_DIR,
+                 approvers=signed_answers.KEYS_FILE):
         self.state_dir = Path(state_dir).expanduser()
         self.state_dir.mkdir(parents=True, exist_ok=True)
         self.workflows_dir = Path(workflows_dir).expanduser()
         self.contracts_dir = Path(contracts_dir).expanduser()
         self.passports_dir = Path(passports_dir).expanduser()
         self.teams_dir = Path(teams_dir).expanduser()
+        self.approvers = Path(approvers).expanduser()  # the keys people sign answers with
         self.audit_path = Path(audit).expanduser() if audit else self.state_dir.parent / "audit.jsonl"
         self.queue_dir = Path(queue).expanduser() if queue else self.state_dir.parent / "queue"
         self.queue_dir.mkdir(parents=True, exist_ok=True)
@@ -870,17 +873,22 @@ class Engine:
                    attributes={**base, **cost(state.get("cost") or {})},
                    error=None if kind == "turn.completed" else kind)
 
-    def append_audit(self, entry):
+    def append_audit(self, entry, verified=None):
+        """Append entry, with verified, an answer's proof (check_audit.logged_proof), if there is one."""
+        if verified is not None:
+            entry = dict(entry, verified=verified)
         try:
             return check_audit.append(self.audit_path, entry)
         except (check_audit.AuditError, OSError) as e:  # nothing goes on that the log can't hold
             raise EngineError(f"audit log {self.audit_path}: {e}") from None
 
-    def append_anchored(self, entry):
+    def append_anchored(self, entry, verified=None):
         """Append a package, team or quality entry (check_audit.ANCHORED_KINDS) and move the
         approval anchor beside the log to it, so a log cut short before it shows. Refused
         while the log fails its check, the anchor included: a new entry would chain onto a cut
-        and move the anchor past it, hiding what was cut off."""
+        and move the anchor past it, hiding what was cut off. verified is as in append_audit."""
+        if verified is not None:
+            entry = dict(entry, verified=verified)
         try:  # check_audit.append_anchored holds the log's lock across the check and both writes
             return check_audit.append_anchored(self.audit_path, entry)
         except (check_audit.AuditError, OSError) as e:
@@ -941,9 +949,11 @@ class Engine:
             raise EngineError(str(e))
         config = tm.config(team, ENFORCED_LIMITS, self.passports_dir)
         held = tm.approval(team, config, use, tenant, self.items(None), ENFORCED_LIMITS, self.teams_dir,
-                           audit=self.audit_path, passports_dir=self.passports_dir)
+                           audit=self.audit_path, passports_dir=self.passports_dir, keys=self.approvers)
         if held:
             raise EngineError(f"team {name} isn't approved for {use!r} for tenant {tenant}: " + "; ".join(held))
+        if team["approval"]["identity"] == "verified":
+            self.log(f"team {name}'s approval is verified: {signed_answers.LIMIT}")
         return team, config
 
     def as_team(self, run, team, config, use, tenant):
@@ -1880,11 +1890,14 @@ class Engine:
             raise EngineError(f"queue file {paths[0].name} isn't a queue item: it isn't a JSON object")
         return self.settle(item) if malformed(item) is None else item  # show prints a malformed one as it is
 
-    def answer_item(self, ref, decision, by=None, reason=None, text=None, via="cli", direction=None):
+    def answer_item(self, ref, decision, by=None, reason=None, text=None, via="cli", direction=None,
+                    sign=None):
         """Answer the queue item ref. decision is approved or denied for an approval or
         drift, and answered (with text) for an escalation. An approval in an open run can
         carry direction (see answer). A team, quality or drift item that presents its approvers
-        takes an answer from no one else (refuse_unnamed)."""
+        takes an answer from no one else (refuse_unnamed). sign takes what the answer's
+        signature must cover and returns the signature (signed_answers.py), and an item that
+        needs proof of who answers it takes no answer without one."""
         outside_runs()
         item = self.item(ref)
         if (problem := malformed(item)) is not None:
@@ -1894,6 +1907,8 @@ class Engine:
             raise EngineError(f"item {item['id']} is {item['status']}; only an open item can be answered"
                               + self.stale(item))
         kind = item["kind"]
+        if sign is not None and f"{kind}.answered" not in check_audit.VERIFIABLE:
+            raise EngineError(f"an answer to {kind} isn't signed; answer it without a key")
         if kind not in ("drift", "team", "quality", "package"):
             return self.answer(item["source"]["runId"], decision, by, reason, item["id"], via, text, direction)
         if decision not in ("approved", "denied"):
@@ -1902,34 +1917,69 @@ class Engine:
             raise EngineError(f"{kind} has no run to steer, so it takes no direction")
         by, reason = actor_id(by or self.actor), self.reason_for(decision, reason)
         if kind != "package" and "approval" in item["present"]:  # one asked before approvers were named has none
-            self.refuse_unnamed(item, decision, by, via)
-        answer = {"decision": decision, "by": by, "at": now(), "via": via, **({"reason": reason} if reason else {})}
+            self.refuse_unnamed(item, decision, by, via, signing=sign is not None)
+        verified = self.signed(item, decision, by, reason, via, sign) if sign is not None else None
+        answer = {"decision": decision, "by": by, "at": now(), "via": via, **({"reason": reason} if reason else {}),
+                  **({"verified": verified} if verified else {})}
+        proof = check_audit.logged_proof(verified)
         if kind == "drift":
             self.append_audit({"kind": "drift.answered", "agent": item["agent"], "item": item["id"],
-                               "decision": decision, "by": by, "via": via})
+                               "decision": decision, "by": by, "via": via}, verified=proof)
         else:
             self.append_anchored({"kind": f"{kind}.answered", kind: item["source"]["config"], "item": item["id"],
-                                  "decision": decision, "by": by, "via": via})
+                                  "decision": decision, "by": by, "via": via}, verified=proof)
         self.close_item(item["id"], "answered", answer)
         what = item["source"].get("finding", "drift") if kind == "drift" else f"{kind} {item['source'][kind]}"
         self.log(f"{'approve' if decision == 'approved' else 'deny'} {what} {item['id']}")
         return json.loads(self.item_path(item["id"]).read_text())
 
-    def refuse_unnamed(self, item, decision, by, via):
+    def signed(self, item, decision, by, reason, via, sign):
+        """An answer's proof of who gave it, {method, key, signature}, from the signature sign
+        makes: what a person sees asked for is what is checked, before anything is recorded.
+        A signature that doesn't show it is refused when the item needs one."""
+        try:
+            msg = signed_answers.message(item["id"], decision, by, reason)
+            signature = sign(msg)
+        except signed_answers.SignatureError as err:  # nobody answered: a cancelled touch, say
+            raise EngineError(f"nothing was signed, so {item['id']} isn't answered: {err}") from None
+        except UnicodeEncodeError:
+            raise EngineError("the reason has text that can't be written as UTF-8") from None
+        asks = item["present"].get("approval")
+        try:
+            verified = signed_answers.verify(msg, signature, by, self.approvers)
+            short = None if asks is None else check_audit.refusal(asks, by, verified["method"])
+            problem = short and signed_answers.weak(verified["method"])
+        except signed_answers.SignatureError as err:
+            verified, short, problem = None, check_audit.refusal(asks, by), str(err)
+        if short is not None and asks is not None:
+            self.refused(item, decision, by, via, short, problem)
+        if verified is None:
+            raise EngineError(f"{item['id']} isn't answered: {problem}. It takes an answer without a key")
+        if self.item(item["id"])["status"] != "open":  # a person can take a while to touch a key
+            raise EngineError(f"item {item['id']} was answered or closed while you signed; only an open item can be "
+                              "answered")
+        return verified
+
+    def refuse_unnamed(self, item, decision, by, via, signing=False):
         """Refuse an answer to item, an approval or a denial, unless what it presents under
         approval ({approvers, identity}) lets by give it: log answer.refused, which answers
         nothing, and raise. The item stays open for the right person. The list is the item's
         own, covered by its ID; the check of the use (team.py, quality.py, trust_eval.py)
-        reads the definition's, and is the one that decides."""
+        reads the definition's, and is the one that decides. An answer about to be signed
+        (signing) is judged on its proof next, by signed."""
         why = check_audit.refusal(item["present"]["approval"], by)
-        if why is None:
+        if why is None or (signing and why == "not-verified"):
             return
+        self.refused(item, decision, by, via, why, "it isn't signed. Answer it with review_queue.py and --key")
+
+    def refused(self, item, decision, by, via, why, problem):
+        """Log an answer to item that is refused, and raise: the item stays open."""
         self.append_audit({"kind": "answer.refused", "item": item["id"], "decision": decision, "by": by, "via": via,
                            "why": why})
         raise EngineError(f"refused: {by} isn't one of those who may answer {item['id']} (show lists them); it stays open, "
                           "and the audit log has the refusal" if why == "not-named" else
-                          f"refused: {item['id']} needs proof of who answers it, and nothing can verify that yet; it "
-                          "stays open, and the audit log has the refusal")
+                          f"refused: {item['id']} needs proof of who answers it: {problem}. It stays open, and the "
+                          "audit log has the refusal")
 
     def stale(self, item):
         """What to do about an approval or an escalation that isn't open, from its run, the

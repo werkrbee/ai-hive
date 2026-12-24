@@ -405,17 +405,19 @@ counts. It answers nothing, so the item stays open, and it isn't an approval ent
 approval anchor doesn't cover it. A `team.answered`, `quality.answered` or `drift.answered`
 can carry `verified`, how the person was verified: `method` (`ssh-key`, `ssh-sk-touch` or
 `ssh-sk-pin`), `key`, the key's fingerprint as `ssh-keygen` prints it, and `signature`, the
-digest of the signature, which the queue item keeps. The check covers the form of `verified`,
-not whether the signature is good. An answer without it was recorded and not verified. One
-with `ssh-key` records which key signed, and never counts where a use requires a verified
-person, since software can use a key in a file or an agent with nobody there.
+digest of the signature, which the queue item keeps. The check covers the form of
+`verified`, not whether the signature is good, which each check of the use does. An answer
+without it was recorded and not verified. One with `ssh-key` records which key signed, and
+never counts where a use requires a verified person, since software can use a key in a file
+or an agent with nobody there.
 
 ```json
 {"method": "ssh-sk-touch", "key": "SHA256:…", "signature": "sha256:…"}
 ```
 
-Nothing writes `verified` yet. The log accepts it first because a checker from before it
-refuses a log that has it. What both are for is in agents-hive's
+The engine writes `verified` when an answer is signed (workflows-hive's
+`scripts/signed_answers.py`), and the queue item's answer must carry the same. A checker from
+before the field refuses a log that has it. What both are for is in agents-hive's
 [approver design](../agents-hive/design/approvers.md) (#448, #563).
 
 **Hash rules.** Each `hash` is `sha256:` followed by the SHA-256 of the entry without

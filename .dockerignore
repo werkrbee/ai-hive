@@ -22,6 +22,7 @@
 !hives/agents-hive/deploy/azure/eval/weekly.sh
 !hives/agents-hive/deploy/azure/audit_blob.py
 !hives/workflows-hive/scripts/run.py
+!hives/workflows-hive/scripts/signed_answers.py
 !hives/knowledge-hive/scripts/check_audit.py
 !hives/observability-hive/scripts/signals.py
 !hives/observability-hive/scripts/check_signals.py
