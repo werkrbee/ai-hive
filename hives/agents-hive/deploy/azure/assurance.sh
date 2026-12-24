@@ -65,10 +65,21 @@ queue() { python3 "$queue_py" --state-dir "$state/runs" --queue-dir "$state/queu
 ask_again() { python3 "$eval_py" ask-again --state-dir "$state/runs" --queue-dir "$state/queue" \
   --audit "$state/audit.jsonl" --results "$state/results.jsonl" "$@"; }
 
-# The share's audit log's etag, or "none" before the job has written one.
+# The share's audit log's etag, or "none" before the job has written one. Only Azure saying
+# the log isn't there reads as none: a lookup that fails any other way fails here, since
+# failing the same way before and after an answer would hide a log that changed between.
 etag() {
-  az storage file show --account-name "$account" --share-name "$share" --path assurance/audit.jsonl \
-    --query properties.etag -o tsv 2>/dev/null || echo none
+  local found
+  if found=$(az storage file show --account-name "$account" --share-name "$share" --path assurance/audit.jsonl \
+      --query properties.etag -o tsv 2> "$work/etag.err") && [ -n "$found" ]; then
+    echo "$found"
+  elif grep -qE 'ResourceNotFound|ParentNotFound' "$work/etag.err"; then
+    echo none
+  else
+    echo "error: couldn't tell which version of the audit log the share has, so nothing was uploaded:" >&2
+    cat "$work/etag.err" >&2
+    return 1
+  fi
 }
 
 # An answer's etag is read before the download, so a log the job wrote at any point after
@@ -94,7 +105,8 @@ case "$command" in
     if [ "$command" = ask-again ]; then ask_again "$@" || status=$?; else queue "$command" "$@" || status=$?; fi
     # An answer from someone who may not give it changes only the log, which still goes back.
     if [ "$status" -ne 0 ] && ! refusal_logged; then exit "$status"; fi
-    if [ "$(etag)" != "$before" ]; then
+    after=$(etag)
+    if [ "$after" != "$before" ]; then
       echo "error: the share's audit log changed while you answered (the weekly job may be running);" \
         "nothing was uploaded, so answer again once it is done" >&2
       exit 1

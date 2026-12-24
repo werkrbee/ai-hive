@@ -5,9 +5,10 @@
 # without a terminal is refused and nothing is uploaded; ask-again puts a finding whose item
 # was lost back in the queue, and can be run again when an upload fails; and when the share's audit log
 # changes while a person answers, or just after the download, before the answer began,
-# nothing is uploaded. check compares each audit log with its copy, Barry's too when he is
-# deployed; a missing log on his share is checked as empty, and any other failed download
-# is reported as itself. A template from before the weekly job has nothing to read. Bash 3.2 safe; run it with /bin/bash on macOS.
+# or the log's version can't be read, nothing is uploaded. check compares each audit log
+# with its copy, Barry's too when he is deployed; a missing log on his share is checked as
+# empty, and any other failed download is reported as itself. A template from before the
+# weekly job has nothing to read. Bash 3.2 safe; run it with /bin/bash on macOS.
 #
 # Usage: tests/assurance_test.sh        (from hives/agents-hive/deploy/azure, or anywhere)
 set -u
@@ -48,7 +49,12 @@ case "$args" in
     cp "$STUB/share/hive-barry-data/$(arg --path)" "$(arg --dest)" ;;
   "storage file show"*)
     log="$STUB/share/assurance/audit.jsonl"
-    [ -f "$log" ] || exit 1
+    # Once $STUB/etag-error exists, every lookup fails with it; $STUB/etag-error-later spares the first.
+    if [ -f "$STUB/etag-error" ]; then cat "$STUB/etag-error" >&2; exit 1; fi
+    if [ -f "$STUB/etag-error-later" ]; then mv "$STUB/etag-error-later" "$STUB/etag-error"; fi
+    if [ ! -f "$log" ]; then
+      printf 'The specified resource does not exist.\nErrorCode:ResourceNotFound\n' >&2; exit 3
+    fi
     if [ -f "$STUB/race" ] && [ ! -f "$STUB/raced" ]; then
       touch "$STUB/raced"
     elif [ -f "$STUB/raced" ] && [ ! -f "$STUB/raced2" ]; then
@@ -224,6 +230,31 @@ check "approve when the job wrote the log just after the download: nothing is up
   eval '[ "$code" -ne 0 ] && has "the share.s audit log changed while you answered" \
    && [ "$(status)" = open ] && grep -q "\"seq\": 98" "$STUB/share/assurance/audit.jsonl" \
    && ! grep -q "^storage file upload" "$STUB/calls"'
+
+# A lookup of the log's version that fails isn't "no log yet": taken as that both times, it
+# would hide a log the job wrote between them.
+setup
+echo "ErrorCode:AuthorizationFailure" > "$STUB/etag-error"
+touch "$STUB/race-download"
+in_terminal approve rg-test "$item"
+check "approve when the log's version can't be read: stopped before the download, and nothing is uploaded" \
+  eval '[ "$code" -ne 0 ] && has "couldn.t tell which version of the audit log" && has "ErrorCode:AuthorizationFailure" \
+   && [ "$(status)" = open ] && ! grep -qE "^storage file (upload|download)" "$STUB/calls"'
+
+for args in "approve $item" "approve $item --by usr_other"; do
+  setup
+  echo "ErrorCode:AuthorizationFailure" > "$STUB/etag-error-later"
+  in_terminal ${args%% *} rg-test ${args#* }
+  check "$(echo "$args" | sed 's/sha256:[0-9a-f]*/ID/') when only the second lookup fails: nothing is uploaded" \
+    eval '[ "$code" -ne 0 ] && has "couldn.t tell which version of the audit log" && [ "$(status)" = open ] \
+     && ! grep -q "^storage file upload" "$STUB/calls"'
+done
+
+setup
+rm "$STUB/share/assurance/audit.jsonl" "$STUB/share/assurance/queue/${item#sha256:}.json"
+assurance ask-again rg-test 2030-11-02-patricia-weekly-eval
+check "ask-again when the share has no log yet: asked, and the new log is uploaded" \
+  eval '[ "$code" -eq 0 ] && has "asked on the share" && [ -f "$STUB/share/assurance/audit.jsonl" ]'
 
 # check runs audit_blob.py on each log and its copy. URLs it refuses before any request keep
 # this offline; what's checked is which logs go to which copies.

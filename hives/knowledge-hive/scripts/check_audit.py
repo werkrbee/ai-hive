@@ -352,6 +352,12 @@ def intact(item):
     return item.get("id") == digest({k: item.get(k) for k in ("kind", "source", "present", "createdAt")})
 
 
+def text_id(item):
+    """A queue item's ID, or None when it isn't text, which no log entry can name. A list or
+    an object there would otherwise stop the check that holds the item."""
+    return item.get("id") if isinstance(item.get("id"), str) else None
+
+
 RECOVER = ("asking again doesn't clear this: have a person restore the item from a copy, or archive the log{} "
            "and ask again (plugins-hive's README, \"When the queue no longer matches the log\")")
 
@@ -368,10 +374,10 @@ def tampered(items, entries, kind, config, mine):
     on naming the item: RECOVER says what a person does, and an edited item moves out with
     the archived log, since it holds against any log."""
     out = []
-    ids = {i.get("id") for i in items}
+    ids = {text_id(i) for i in items}
     named = requested(entries, kind, config)
     for i in items:  # whatever its stored kind: an edited kind would otherwise hide it
-        if (mine(i) or i.get("id") in named) and not intact(i):
+        if (mine(i) or text_id(i) in named) and not intact(i):
             out.append(f"queue item {i.get('id')} was edited after it was written: its contents no longer "
                        f"give its ID; {RECOVER.format(', moving this item with it,')}")
     for item_id in named:
@@ -400,7 +406,7 @@ def in_request_order(items, entries, kind, config):
     every item it names, so it's never the latest ahead of one; items the log doesn't name
     keep their order. With no readable log (entries is None) they all keep their order."""
     seq = requested(entries, kind, config)
-    return sorted(items, key=lambda i: (i.get("id") in seq, seq.get(i.get("id"), 0)))
+    return sorted(items, key=lambda i: (text_id(i) in seq, seq.get(text_id(i), 0)))
 
 
 STAMP = "%Y-%m-%dT%H:%M:%SZ"  # an entry's at, and a queue item's createdAt
@@ -425,7 +431,7 @@ def current(items, entries, kind, config):
 
     def same(i):
         return json.dumps([i.get("kind"), i.get("source"), i.get("present")], sort_keys=True)
-    unnamed = sorted((i for i in items if i.get("id") not in seq), key=lambda i: i.get("createdAt") or "")
+    unnamed = sorted((i for i in items if text_id(i) not in seq), key=lambda i: i.get("createdAt") or "")
     by = {(same(i), i.get("createdAt")): i for i in unnamed}
     before = set()
     for i in unnamed:  # oldest first, so a request's copy one second earlier is decided before it
@@ -435,9 +441,9 @@ def current(items, entries, kind, config):
         except ValueError:
             continue  # no time to compare: it counts, and unordered holds on it
         prev = by.get((same(i), earlier))
-        if created < start or (prev is not None and prev.get("id") in before):
-            before.add(i.get("id"))
-    return [i for i in items if i.get("id") not in before]
+        if created < start or (prev is not None and text_id(prev) in before):
+            before.add(text_id(i))
+    return [i for i in items if text_id(i) is None or text_id(i) not in before]
 
 
 def unordered(items, entries, problems, kind, config, path):
@@ -459,7 +465,7 @@ def unordered(items, entries, problems, kind, config, path):
                 "told; a person looks at it with knowledge-hive's check_audit.py"]
     seq = requested(entries, kind, config)
     return [f"request {i.get('id')} isn't in the audit log, so which request is the latest can't be told"
-            for i in items if i.get("id") not in seq]
+            for i in items if text_id(i) not in seq]
 
 
 PACKAGE_KINDS = ("package.requested", "package.answered", "package.revoked")
