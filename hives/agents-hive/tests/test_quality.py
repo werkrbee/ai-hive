@@ -579,6 +579,16 @@ class Approval(Base):
         self.assertEqual(len(self.held()), len(before) - 1)
         self.assertFalse([h for h in self.held() if "acceptance" in h])
 
+    def test_the_request_command_presents_the_adopters(self):
+        with mock.patch.object(qm, "load_quality", lambda name: self.q), \
+                mock.patch.object(qm, "engine_module", lambda: engine), \
+                mock.patch.object(engine, "Engine", lambda: self.e), contextlib.redirect_stdout(io.StringIO()):
+            self.assertEqual(qm.main(["request", NAME, "--use", USE, "--review", "test"]), 0)
+        item, = self.e.items()
+        self.assertEqual(item["present"]["approval"], {"approvers": self.q["roles"]["adopter"], "identity": "recorded"})
+        with self.assertRaisesRegex(engine.EngineError, "isn't one of those who may answer"):
+            self.e.answer_item(item["id"], "approved", by="usr_other")
+
     def test_a_verified_acceptance_holds_since_nothing_can_verify_yet(self):
         path = self.passports / "barry" / "passport.json"
         p = json.loads(path.read_text())

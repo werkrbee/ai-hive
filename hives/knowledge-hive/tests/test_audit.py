@@ -683,6 +683,21 @@ class Tampered(unittest.TestCase):
         self.assertIn("archive the log, moving this item with it, and ask again",
                       self.check([moved], self.named(a))[0])
 
+    def test_an_id_that_isnt_text_holds_and_never_stops_the_check(self):
+        a, config = self.item(), "sha256:" + "2" * 64
+        log = [dict(e, at="2026-12-13T00:00:00Z") for e in self.named(a)]
+        for bad in (["x"], {"x": 1}, None, 7):
+            with self.subTest(id=bad):
+                odd = dict(a, id=bad, createdAt="2026-12-12T00:00:00Z")
+                held = self.check([a, odd], log)
+                self.assertEqual(len(held), 1)
+                self.assertIn(f"queue item {bad} was edited after it was written", held[0])
+                theirs = dict(odd, source=dict(odd["source"], team="another"))
+                self.assertEqual(self.check([a, theirs], log), [], "another team's item holds only that team")
+                self.assertEqual(audit.in_request_order([a, odd], log, "team", config), [odd, a])
+                self.assertEqual(audit.current([a, odd], log, "team", config), [a, odd], "never dropped as an old one")
+                self.assertEqual(len(audit.unordered([a, odd], log, [], "team", config, "log")), 1)
+
     def test_asking_again_holds_but_a_copy_or_an_archive_clears_it(self):
         """The recovery plugins-hive's README gives (#520)."""
         a, again = self.item(), self.item("asked again")

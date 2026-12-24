@@ -565,6 +565,21 @@ class Backed(Promotion):
     def test_drift_raised_for_one_approver_is_cleared_by_the_next_after_asking_again(self):
         self.rotate("asks approvers the passport no longer names", answered=False)
 
+    def test_an_approver_named_before_and_after_a_change_can_still_clear_the_item(self):
+        result, item = self.drift()
+        self.named(approvers=["usr_next", APPROVER])
+        self.assertEqual(self.held(), [f"drift {item} holds promotion until {APPROVER} answers it; the passport's "
+                                       "approvers changed since it was asked, so to ask those named now, use "
+                                       f"trust_eval.py ask-again {result}"])
+        self.refuses(item, by="usr_next")
+        self.engine.answer_item(item, "approved", by=APPROVER)
+        self.assertEqual(self.held(), [])
+
+    def test_an_item_asked_before_the_passport_needed_proof_cant_be_cleared(self):
+        self.drift()
+        self.named(identity="verified")
+        self.assertIn("asks approvers the passport no longer names", self.held()[0])
+
     def test_an_approval_stops_counting_when_the_passport_names_someone_else(self):
         self.rotate(f"was approved by {APPROVER}, who isn't one of the passport's approvers", answered=True)
 

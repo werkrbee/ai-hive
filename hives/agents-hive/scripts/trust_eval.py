@@ -405,7 +405,13 @@ class Answers:
                     f"again with {again(*key)}")
         if item.get("status") == "open":
             shown = item.get("present") if isinstance(item.get("present"), dict) else {}
-            if shown.get("approval", self.approval) != self.approval:
+            asks = shown.get("approval", self.approval)
+            if asks != self.approval:
+                still = [who for who in self.approval["approvers"]
+                         if not check_audit.refusal(self.approval, who) and not check_audit.refusal(asks, who)]
+                if still:
+                    return (f"{finding} {item_id} holds promotion until {' or '.join(still)} answers it; the passport's "
+                            f"approvers changed since it was asked, so to ask those named now, use {again(*key)}")
                 return (f"{finding} {item_id} asks approvers the passport no longer names as it did, so they can't "
                         f"clear it; ask about it again with {again(*key)}")
             return f"{finding} {item_id} holds promotion until a person answers it"

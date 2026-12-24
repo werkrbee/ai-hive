@@ -5,6 +5,8 @@ Offline, with stub workers and synthetic copies of the repo's team and passports
 
 Run from the repo root: python3 -m unittest discover -s hives/workflows-hive/tests
 """
+import contextlib
+import io
 import json
 import shutil
 import sys
@@ -402,6 +404,26 @@ class Gate(TeamBase):
             self.lead()
         self.e.answer_item(asked["id"], "approved", by=APPROVER)
         self.assertEqual(self.lead()["team"]["tenant"], "tenant-a")
+
+    def test_the_request_command_presents_the_teams_approvers(self):
+        team = self.team()
+        with mock.patch.object(tm, "load_team", lambda name: team), \
+                mock.patch.object(tm, "engine_module", lambda: engine), \
+                mock.patch.object(engine, "Engine", lambda: self.e), contextlib.redirect_stdout(io.StringIO()) as out:
+            self.assertEqual(tm.main(["request", TEAM, "--use", USE, "--tenant", "tenant-a", "--review", "test"]), 0)
+        item, = self.e.items()
+        self.assertEqual(item["present"]["approval"], {"approvers": [APPROVER], "identity": "recorded"})
+        self.assertIn(f"one of its approvers ({APPROVER})", out.getvalue())
+        with self.assertRaisesRegex(engine.EngineError, "isn't one of those who may answer"):
+            self.e.answer_item(item["id"], "approved", by="usr_other")
+
+    def test_a_copy_of_the_item_whose_id_isnt_text_holds_the_team(self):
+        self.approved()
+        asked, = self.e.items(None)
+        for bad in (["x"], {"x": 1}):
+            (self.e.queue_dir / "copy.json").write_text(json.dumps(dict(asked, id=bad)))
+            with self.subTest(id=bad), self.assertRaisesRegex(engine.EngineError, "was edited after it was written"):
+                self.lead()
 
     def test_an_approval_by_someone_unnamed_holds_though_the_log_backs_it(self):
         self.evidence()
