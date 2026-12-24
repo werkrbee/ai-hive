@@ -145,7 +145,7 @@
     "eval": {
       "description": "The agent's trust evaluation. Needs a model pin, since a baseline belongs to a model.",
       "type": "object",
-      "required": ["suite", "baseline", "threshold"],
+      "required": ["suite", "baseline", "threshold", "approval"],
       "additionalProperties": false,
       "properties": {
         "suite": { "description": "The cases file, or the orchestration eval's goals file, as a path from the repo root. A case marked critical is one where the wrong answer lets a consequential action through.", "type": "string", "pattern": "^hives/" },
@@ -164,6 +164,25 @@
           "description": "How many cases below the baseline a run may meet before it drifts. A missed critical case is drift whatever the threshold.",
           "type": "integer",
           "minimum": 0
+        },
+        "approval": {
+          "description": "Who may answer the agent's drift in the review queue, and what their answer must prove. Outside the pins, so naming someone else keeps the baseline.",
+          "type": "object",
+          "required": ["approvers", "identity"],
+          "additionalProperties": false,
+          "properties": {
+            "approvers": {
+              "description": "At least one opaque actor ID, as the audit log records in by: never a name, an email address or a passport's name.",
+              "type": "array",
+              "minItems": 1,
+              "uniqueItems": true,
+              "items": { "type": "string", "pattern": "^[A-Za-z0-9][A-Za-z0-9._:@/+-]{0,127}$" }
+            },
+            "identity": {
+              "description": "What an answer must prove: recorded takes the by in the audit log; verified needs proof of who answered, which nothing can give yet, so it holds.",
+              "enum": ["recorded", "verified"]
+            }
+          }
         }
       }
     }

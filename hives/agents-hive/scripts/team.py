@@ -20,8 +20,8 @@ combine. It points at passports and never copies them. Design: docs/assurance-lo
     owner, the permitted use, the tenant, the limits, the evidence and the review.
   - approval says what holds the use back, or nothing when it is approved: the team must be
     valid, every limit it requires enforced, its latest check on this configuration passed,
-    every evaluated member promotable (trust_eval.py), and a person must have approved this
-    use for this tenant on this configuration, with a team.answered entry in the audit log
+    every evaluated member promotable (trust_eval.py), and one of the team's approvers must
+    have approved this use for this tenant on this configuration, with a team.answered entry in the audit log
     backing the answer (check_audit.answer_logged). The engine refuses to start a team's job
     without it, so a passing score for one agent never stands in for the team's.
 
@@ -211,6 +211,12 @@ def check(path, passports_dir=PASSPORTS_DIR, registry=REGISTRY, cards_dir=CARDS_
         for who in tool["members"]:
             if who not in members:
                 err(f"tools[{i}]: {who} isn't a member")
+    vp.check_approvers(t["approval"]["approvers"], "approval.approvers", passports_dir, err)
+    if t["approval"]["identity"] == "verified":
+        for persona, p in passports.items():
+            if "eval" in p and p["eval"]["approval"]["identity"] != "verified":
+                err(f"approval.identity is verified, but passport {persona}'s eval.approval.identity isn't, and the "
+                    "team's use rests on that agent's drift answers")
     graph, seen = {}, set()
     for i, link in enumerate(t["links"]):
         a, b = link["from"], link["to"]
@@ -325,7 +331,8 @@ def evidence(t, cfg, teams_dir=TEAMS_DIR):
 
 def approval(t, cfg, use, tenant, items, enforced, teams_dir=TEAMS_DIR, *, audit, passports_dir=PASSPORTS_DIR):
     """What holds the team's use back for tenant, given the review queue's items, or []
-    when it is approved. Missing or stale evidence holds it; nothing here opens it. audit
+    when it is approved. Missing or stale evidence holds it, as does an answer from anyone but
+    one of the team's approvers; nothing here opens it. audit
     is the audit log, whose team.requested entries say which request is the latest; while
     it can't say (check_audit.unordered), the use is held. Members' passports are read
     from passports_dir, the same ones load_team and config checked (#449)."""
@@ -372,6 +379,12 @@ def approval(t, cfg, use, tenant, items, enforced, teams_dir=TEAMS_DIR, *, audit
         # with no readable log, unordered has already held it and said why
         held.append(f"its approval {latest['id']} has no matching team.answered entry in the unbroken part of "
                     f"the audit log; the queue item alone isn't evidence a person answered")
+    elif (why := ck.check_audit.refusal(t["approval"], answer.get("by"))) == "not-named":
+        held.append(f"its approval {latest['id']} was answered by {answer.get('by')}, who isn't one of its approvers; "
+                    "ask again with team.py request")
+    elif why:
+        held.append(f"its approval {latest['id']} was answered without the proof of who gave it that "
+                    "approval.identity needs, and nothing can verify that yet")
     return held
 
 
@@ -699,10 +712,11 @@ def main(argv=None):
     if args.command == "request":
         found = evidence(t, cfg)
         item = e.team_request(t, cfg, args.use, args.tenant, {
-            "owner": t["owner"], "use": args.use, "tenant": args.tenant, "limits": t["limits"],
+            "owner": t["owner"], "approval": t["approval"], "use": args.use, "tenant": args.tenant, "limits": t["limits"],
             "enforced": limits(t, run.ENFORCED_LIMITS),
             "evidence": [found["id"]] if found else [], "review": args.review})
-        print(f"asked: {item['id']}; a person answers it with review_queue.py approve or deny")
+        print(f"asked: {item['id']}; one of its approvers ({', '.join(t['approval']['approvers'])}) answers it with "
+              "review_queue.py approve or deny")
         return 0
     held = approval(t, cfg, args.use, args.tenant, e.items(None), run.ENFORCED_LIMITS, audit=e.audit_path)
     for why in held:

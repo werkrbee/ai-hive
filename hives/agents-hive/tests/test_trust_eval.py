@@ -32,6 +32,7 @@ knowledge = load(REPO_ROOT / "hives" / "knowledge-hive" / "scripts" / "check_kno
 audit = load(REPO_ROOT / "hives" / "knowledge-hive" / "scripts" / "check_audit.py", "check_audit")
 
 PATRICIA = te.passport("patricia")
+APPROVER = PATRICIA["eval"]["approval"]["approvers"][0]
 SUITE = te.cases(PATRICIA)
 CRITICAL = sorted(te.critical(SUITE))
 AT = datetime(2030, 1, 15, 9, 0, tzinfo=timezone.utc)  # a day with no real evaluation
@@ -195,7 +196,7 @@ class Recorded(unittest.TestCase):
         self.addCleanup(shutil.rmtree, self.tmp, ignore_errors=True)
         self.results = self.tmp / "results.jsonl"
         shutil.copy(te.results_file(PATRICIA), self.results)
-        self.engine = te.engine.Engine(self.tmp / "runs", log=lambda *a: None, actor="usr_7f3a")
+        self.engine = te.engine.Engine(self.tmp / "runs", log=lambda *a: None, actor=APPROVER)
 
     def record(self, runs, refused=None):
         entry = te.result(PATRICIA, SUITE, runs, AT, "review-a", "abc1234", refused, self.results)
@@ -296,7 +297,7 @@ class Promotion(Recorded):
         self.assertEqual(te.holds(PATRICIA, self.current(), self.engine.items(None)), [])
 
     def answers(self):
-        return te.Answers("patricia", self.engine.items(None), self.engine.audit_path)
+        return te.Answers(PATRICIA, self.engine.items(None), self.engine.audit_path)
 
     def test_open_drift_holds_promotion_until_a_person_answers(self):
         _, items = self.record([run(miss=["local-typo"]), run(miss=["local-typo"])])
@@ -464,7 +465,7 @@ class Backed(Promotion):
     def forge(self, item_id, decision="approved"):
         """An answer written in the queue alone, as anyone who can write its folder can."""
         self.edit(item_id, lambda i: i.update(status="answered", answer={
-            "decision": decision, "by": "usr_7f3a", "at": "2030-01-16T00:00:00Z", "via": "cli"}))
+            "decision": decision, "by": APPROVER, "at": "2030-01-16T00:00:00Z", "via": "cli"}))
 
     def archive(self):
         self.engine.audit_path.rename(self.tmp / "archived.jsonl")
@@ -497,6 +498,114 @@ class Backed(Promotion):
     def test_the_log_says_which_result_and_finding_an_item_is_about(self):
         result, item = self.drift()
         self.assertEqual([(e["item"], e["result"], e["finding"]) for e in self.entries("drift")], [(item, result, "drift")])
+
+    # Who may answer (#563): eval.approval, checked when the answer is given and when it is used.
+
+    def named(self, **approval):
+        """The passport as if its next version named someone else, or needed proof."""
+        real, p = te.passport, copy.deepcopy(PATRICIA)
+        p["eval"]["approval"].update(approval)
+        p["version"] += 1
+        patch = mock.patch.object(te, "passport", lambda persona, *a, **kw: p if persona == "patricia"
+                                  else real(persona, *a, **kw))
+        patch.start()
+        self.addCleanup(patch.stop)
+
+    def refuses(self, item, decision="approved", by="usr_other", why="not-named", **kw):
+        before = self.path(item).read_bytes()
+        with self.assertRaisesRegex(te.engine.EngineError, "it stays open, and the audit log has the refusal"):
+            self.engine.answer_item(item, decision, by=by, **kw)
+        entry = self.entries("answer.refused")[-1]
+        self.assertEqual({k: entry[k] for k in ("item", "decision", "by", "via", "why")},
+                         {"item": item, "decision": decision, "by": by, "via": "cli", "why": why})
+        self.assertEqual(self.path(item).read_bytes(), before)
+        self.assertEqual(audit.check(self.engine.audit_path), [])
+
+    def test_only_a_named_approver_answers_drift(self):
+        _, item = self.drift()
+        self.refuses(item)
+        self.refuses(item, "denied", reason="no")
+        self.assertEqual(self.held(), [f"drift {item} holds promotion until a person answers it"], "a refusal is no answer")
+        self.engine.answer_item(item, "approved", by=APPROVER)
+        self.assertEqual(self.held(), [])
+
+    def test_an_unnamed_approval_doesnt_count_even_when_the_log_backs_it(self):
+        """As when the queue and the log are written directly, or the item is from before
+        items presented their approvers."""
+        result = self.drift()[0]
+        plain = self.engine.drift(te.agent(PATRICIA), result, {"summary": "asked before approvers were named"})["id"]
+        self.engine.answer_item(plain, "approved", by="usr_other")
+        self.assertEqual(self.held(), [f"drift {plain} was approved by usr_other, who isn't one of the passport's approvers; "
+                                       f"ask about it again with trust_eval.py ask-again {result}"])
+        self.answered_again(result)
+
+    def test_an_unnamed_denial_still_holds(self):
+        result = self.drift()[0]
+        plain = self.engine.drift(te.agent(PATRICIA), result, {})["id"]
+        self.engine.answer_item(plain, "denied", by="usr_other", reason="no")
+        self.assertIn("was denied", self.held()[0])
+        self.refused("was denied", result)
+
+    def rotate(self, why, answered):
+        result, item = self.drift()
+        if answered:
+            self.engine.answer_item(item, "approved")
+            self.assertEqual(self.held(), [])
+        self.named(approvers=["usr_next"])
+        self.assertEqual(len(self.held()), 1)
+        self.assertIn(why, self.held()[0])
+        self.assertIn(f"ask-again {result}", self.held()[0])
+        new = te.ask_again(self.engine, result)
+        self.assertEqual(new["present"]["approval"], {"approvers": ["usr_next"], "identity": "recorded"})
+        self.refuses(new["id"], by=APPROVER)
+        self.assertEqual(len(self.held()), 1, "asking clears nothing")
+        self.engine.answer_item(new["id"], "approved", by="usr_next")
+        self.assertEqual(self.held(), [])
+
+    def test_drift_raised_for_one_approver_is_cleared_by_the_next_after_asking_again(self):
+        self.rotate("asks approvers the passport no longer names", answered=False)
+
+    def test_an_approval_stops_counting_when_the_passport_names_someone_else(self):
+        self.rotate(f"was approved by {APPROVER}, who isn't one of the passport's approvers", answered=True)
+
+    def test_an_item_asked_about_from_itself_presents_todays_approvers(self):
+        shutil.copy(self.results, self.tmp / "before.jsonl")
+        result, _ = self.drift()
+        shutil.copy(self.tmp / "before.jsonl", self.results)
+        self.named(approvers=["usr_next"])
+        self.assertEqual(te.ask_again(self.engine, result)["present"]["approval"]["approvers"], ["usr_next"])
+
+    def test_verified_identity_holds_since_nothing_can_verify_yet(self):
+        result, item = self.drift()
+        self.engine.answer_item(item, "approved")
+        self.named(identity="verified")
+        self.assertEqual(len(self.held()), 1)
+        self.assertIn("without the proof of who answered", self.held()[0])
+        new = te.ask_again(self.engine, result)["id"]
+        self.refuses(new, by=APPROVER, why="not-verified")
+        self.refuses(new, by="usr_other", why="not-named")
+        self.assertEqual(len(self.held()), 1)
+
+    def test_a_not_run_approval_comes_from_a_named_approver_too(self):
+        items = [self.not_run() for _ in range(te.NOT_RUN_LIMIT)]
+        for _, [item] in items[1:]:
+            self.engine.answer_item(item["id"], "approved")
+        entry, [first] = items[0]
+        self.refuses(first["id"])
+        plain = self.engine.drift(te.agent(PATRICIA), entry["id"], {}, "not-run")["id"]
+        self.engine.answer_item(plain, "approved", by="usr_other")
+        self.assertIn(f"{plain} was approved by usr_other", self.held()[0])
+        self.answered_again(entry["id"], "not-run")
+
+    def test_a_queue_item_whose_id_isnt_text_holds_and_doesnt_crash(self):
+        _, item = self.drift()
+        self.engine.answer_item(item, "approved")
+        self.assertEqual(self.held(), [])
+        for bad in ([item], {"id": item}, None, 7):
+            with self.subTest(bad=bad):
+                self.path("sha256:" + "f" * 64).write_text(json.dumps(dict(self.engine.item(item), id=bad)))
+                self.assertEqual(len(self.held()), 1)
+                self.assertIn("1 queue item(s) have an id that isn't text", self.held()[0])
 
     def test_no_drift_needs_no_log(self):
         self.assertFalse(self.engine.audit_path.exists())
@@ -672,7 +781,7 @@ class Backed(Promotion):
     def test_an_answer_entry_that_names_no_agent_is_anothers_when_its_item_is(self):
         barry = te.agent(te.passport("barry"))
         item = self.engine.drift(barry, "2030-01-15-barry-eval", {})
-        denial = {"kind": "drift.answered", "item": item["id"], "decision": "denied", "by": "usr_7f3a", "via": "cli"}
+        denial = {"kind": "drift.answered", "item": item["id"], "decision": "denied", "by": APPROVER, "via": "cli"}
         self.engine.append_audit(denial)
         self.assertEqual(self.held(), [])
         gone = dict(denial, item="sha256:" + "e" * 64)
@@ -700,7 +809,7 @@ class Backed(Promotion):
         result, item = self.drift()
         self.engine.answer_item(item, "approved")
         good = self.engine.audit_path.read_text()
-        for bad in (good.replace("usr_7f3a", "usr_other"), good[:-5], "\xff not a log\n"):
+        for bad in (good.replace(APPROVER, "usr_other"), good[:-5], "\xff not a log\n"):
             with self.subTest(bad=bad[-20:]):
                 self.engine.audit_path.write_text(bad)
                 self.assertTrue(any("the audit log fails its check" in h for h in self.held()))
@@ -767,7 +876,7 @@ class Backed(Promotion):
     def test_a_hosted_file_is_checked_with_its_own_queue_and_not_run_counts_across_both(self):
         hosted = self.tmp / "hosted.jsonl"
         self.drift()  # the repo's, sent to the local queue
-        shared = te.engine.Engine(self.tmp / "share" / "runs", log=lambda *a: None, actor="usr_7f3a")
+        shared = te.engine.Engine(self.tmp / "share" / "runs", log=lambda *a: None, actor=APPROVER)
         self.assertEqual(te.promotion("patricia", shared, [hosted]), [], "the local call checks the repo's")
         self.assertEqual(len(te.promotion("patricia", shared)), 1)
         entry = te.result(PATRICIA, SUITE, [run(miss=["local-typo"])] * 2, AT, "review-a", None, None, hosted, "weekly-eval")

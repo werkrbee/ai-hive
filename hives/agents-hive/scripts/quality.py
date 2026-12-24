@@ -249,11 +249,23 @@ def check(path, passports_dir=PASSPORTS_DIR):
     both = roles["evaluator"] & roles["adopter"]
     if both:
         err(f"{', '.join(sorted(both))} both evaluates and adopts; an evaluator's result alone never accepts")
+    vp.check_approvers(q["roles"]["adopter"], "roles.adopter", passports_dir, err)
+    if q["requires"] == "independent" and q["identity"] != "verified":
+        err("requires independent separation, so identity must be verified: a judge nobody can reach is worth little if "
+            "anyone can type the acceptance")
     ev = q["evaluator"]
     if (ev["kind"] == "model") != ("model" in ev):
         err("a model evaluator names its model configuration, and only a model evaluator does")
     if "passport" in q["candidate"] and not (Path(passports_dir) / q["candidate"]["passport"] / "passport.json").is_file():
         err(f"candidate passport {q['candidate']['passport']} isn't in passports/")
+    elif "passport" in q["candidate"] and q["identity"] == "verified":
+        persona = q["candidate"]["passport"]
+        path_ = Path(passports_dir) / persona / "passport.json"
+        if vp.check(path_):
+            err(f"candidate passport {persona} is invalid, so who answers its drift can't be told")
+        elif "eval" in (p := json.loads(path_.read_text())) and p["eval"]["approval"]["identity"] != "verified":
+            err(f"identity is verified, but candidate passport {persona}'s eval.approval.identity isn't, and the "
+                "acceptance rests on that agent's drift answers")
     if q["calibration"]["bar"] > 1 or q["calibration"]["max_disagreement"] > 1:
         err("calibration.bar and calibration.max_disagreement are shares, at most 1")
     if not errors:
@@ -524,6 +536,11 @@ def evidence(q, cfg, qdir=QUALITY_DIR):
     return found
 
 
+def presented(q):
+    """Who may accept the use and what their answer must prove, as a queue item presents it."""
+    return {"approvers": q["roles"]["adopter"], "identity": q["identity"]}
+
+
 def approval(q, cfg, use, items, adapter="checkout", qdir=QUALITY_DIR, passports_dir=PASSPORTS_DIR, *, audit):
     """What holds the use back, given the review queue's items, or [] when it is accepted.
     Missing or stale evidence holds it, as does an answer from anyone but an adopter who
@@ -576,6 +593,9 @@ def approval(q, cfg, use, items, adapter="checkout", qdir=QUALITY_DIR, passports
     elif answer.get("by") in q["roles"]["evaluator"] or answer.get("by") not in q["roles"]["adopter"]:
         held.append(f"its acceptance {latest['id']} was answered by {answer.get('by')}, who isn't one of its "
                     "adopters; an evaluator's own result, or anyone else's word, isn't business acceptance")
+    elif ck.check_audit.refusal(presented(q), answer.get("by")):
+        held.append(f"its acceptance {latest['id']} was answered without the proof of who gave it that identity "
+                    "needs, and nothing can verify that yet")
     return held
 
 
@@ -690,7 +710,7 @@ def main(argv=None):
     if args.command == "request":
         found = evidence(q, cfg)
         item = e.quality_request(q, cfg, args.use, {
-            "owner": q["owner"], "outcome": q["outcome"], "use": args.use, "adopters": q["roles"]["adopter"],
+            "owner": q["owner"], "outcome": q["outcome"], "use": args.use, "approval": presented(q),
             "evidence": [found["id"]] if found else [], "review": args.review,
             "report": report(q, cfg, found)})
         print(f"asked: {item['id']}; an adopter answers it with review_queue.py approve or deny")

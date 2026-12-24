@@ -35,6 +35,7 @@ case "$args" in
   "storage account keys list"*) echo "s3cretkey" ;;
   "storage file download-batch"*)
     mkdir -p "$(arg --destination)" && cp -R "$STUB/share/assurance" "$(arg --destination)/"
+    [ ! -f "$STUB/read-only-queue" ] || chmod 555 "$(arg --destination)/assurance/queue"
     [ ! -f "$STUB/race-download" ] || echo '{"seq": 98}' >> "$STUB/share/assurance/audit.jsonl" ;;
   "storage file download "*)
     # Barry's share: $STUB/barry-download-error, when it exists, is what a failed download
@@ -78,15 +79,19 @@ spec = importlib.util.spec_from_file_location("engine", repo / "hives/workflows-
 engine = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(engine)
 e = engine.Engine(state / "runs", queue=state / "queue", audit=state / "audit.jsonl", log=lambda *a: None)
+passport = json.loads((repo / "hives/agents-hive/passports/patricia/passport.json").read_text())
 agent = {"passport": "patricia", "version": 10, "sha256": "a" * 64}
 e.append_audit({"kind": "eval.ran", "agent": agent, "result": "2030-11-02-patricia-weekly-eval"})
 (state / "results.jsonl").write_text(json.dumps({
     "id": "2030-11-02-patricia-weekly-eval", "at": "2030-11-02T05:00:00Z", "kind": "eval", "summary": "met 15 of 17",
     "eval": {"passport": "patricia", "pins": "sha256:x", "findings": ["drift"], "runs": [{"met": 15, "of": 17}] * 2}}) + "\n")
-print(e.drift(agent, "2030-11-02-patricia-weekly-eval", {"summary": "met 15 of 17"}, "drift")["id"])
+print(e.drift(agent, "2030-11-02-patricia-weekly-eval", {"summary": "met 15 of 17", "approval": passport["eval"]["approval"]},
+              "drift")["id"])
 PY
 )
 }
+approver=$(python3 -c 'import json, sys; print(json.load(open(sys.argv[1]))["eval"]["approval"]["approvers"][0])' \
+  "$repo/hives/agents-hive/passports/patricia/passport.json")
 # assurance ARGS... — run it with no terminal; in_terminal ARGS... — with one.
 assurance() { out=$(PATH="$work/bin:$PATH" /bin/bash "$here/../assurance.sh" "$@" 2>&1 </dev/null); code=$?; }
 # A pseudo-terminal for the command's stdin and stdout, as a person's would be; its output
@@ -107,7 +112,7 @@ while True:
 sys.exit(child.wait())
 PY
 in_terminal() {
-  out=$(PATH="$work/bin:$PATH" WORKFLOWS_HIVE_ACTOR=usr_test python3 "$work/tty.py" \
+  out=$(PATH="$work/bin:$PATH" WORKFLOWS_HIVE_ACTOR="$approver" python3 "$work/tty.py" \
     /bin/bash "$here/../assurance.sh" "$@" 2>&1 </dev/null)
   code=$?
 }
@@ -139,6 +144,37 @@ assurance approve rg-test "$item" --by usr_test
 check "approve without a terminal: refused, and nothing is uploaded" \
   eval '[ "$code" -ne 0 ] && has "refusing to answer without an interactive terminal" \
    && [ "$(status)" = open ] && ! grep -q "^storage file upload" "$STUB/calls"'
+
+setup
+in_terminal approve rg-test "$item" --by usr_other
+check "approve by someone the passport doesn't name: refused, and only the refusal goes to the share" \
+  eval '[ "$code" -ne 0 ] && has "isn.t one of those who may answer" && has "the refusal is in the share.s audit log" \
+   && ! has "answered on the share" && [ "$(status)" = open ] \
+   && tail -n 1 "$STUB/share/assurance/audit.jsonl" | grep -q "\"kind\": \"answer.refused\"" \
+   && ! grep -q "^storage file upload-batch" "$STUB/calls"'
+: > "$STUB/calls"
+assurance approve rg-test "$item"
+check "a later failure uploads nothing, though the log it downloaded ends with a refusal" \
+  eval '[ "$code" -ne 0 ] && ! has "the refusal is in" && ! grep -q "^storage file upload" "$STUB/calls"'
+in_terminal approve rg-test "$item"
+check "then the named approver's answer is taken" eval '[ "$code" -eq 0 ] && [ "$(status)" = answered ]'
+in_terminal approve rg-test "$item"
+check "a second answer fails" eval '[ "$code" -ne 0 ] && has "only an open item can be answered"'
+
+setup
+touch "$STUB/read-only-queue"
+TMPDIR="$work/readonly" && mkdir -p "$TMPDIR" && export TMPDIR
+in_terminal approve rg-test "$item"
+chmod -R u+w "$TMPDIR" && unset TMPDIR
+check "an answer whose item can't be written after its log entry: nothing is uploaded" \
+  eval '[ "$code" -ne 0 ] && ! has "the refusal is in" && [ "$(status)" = open ] \
+   && ! grep -q "^storage file upload" "$STUB/calls"'
+
+setup
+touch "$STUB/race"
+in_terminal approve rg-test "$item" --by usr_other
+check "a refusal while the job writes the log: nothing is uploaded" \
+  eval '[ "$code" -ne 0 ] && has "audit log changed while you answered" && ! grep -q "^storage file upload" "$STUB/calls"'
 
 # promoted: the promotion check on the share as deploy.sh runs it, its refusal in $out.
 promoted() {

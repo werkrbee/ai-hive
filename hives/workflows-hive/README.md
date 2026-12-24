@@ -228,8 +228,8 @@ The review queue is one place where a person sees and answers everything that ne
 across every run and agent. It holds six kinds of item: an `approval` (a step a run
 paused on), an `escalation` (a question an agent's run asked a person), `drift` (what
 an agent's trust evaluation found: the agent below its baseline, or a flag for a person to
-look at, which its `finding` names), a `team` (an agent team's use waiting for a person to
-approve it), `quality` (a use of judged work waiting for one of its adopters to accept
+look at, which its `finding` names), a `team` (an agent team's use waiting for one of its
+approvers), `quality` (a use of judged work waiting for one of its adopters to accept
 it, from agents-hive's `quality.py request`) and a `package` (a package's use by an audience
 waiting for a person to approve it, from plugins-hive's `package_approval.py request`). Each is a JSON file in `queue/` beside the state
 directory, with what a person must see to answer it: for an approval, the gated actions,
@@ -253,6 +253,13 @@ doesn't expire: when its finding is `drift`, it holds promotion of the agent unt
 person answers it, and a denial holds it until a newer baseline is recorded (agents-hive's
 `scripts/trust_eval.py`). One that was asked about again is closed as `expired`. Every
 answer, and every other expiry, is written to the audit log before the run moves on, with how the answer came: `via` is `cli`, `mcp` or `a2a`.
+
+A team, quality or drift item that names its approvers, under `approval` in what it
+presents, takes an answer from no one else. The queue refuses the answer, approval or
+denial, logs it as `answer.refused` and leaves the item open. An item asked before
+approvers were named presents none and can still be answered, but the use it is for checks
+who did ([who may answer](../agents-hive/README.md#who-may-answer)). A package's approvers
+aren't named yet.
 
 One corrupt file in the queue doesn't hide the rest of it. `list` marks each item that
 answering would refuse, one whose source or presentation is missing what its kind needs

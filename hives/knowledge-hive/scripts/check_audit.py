@@ -112,6 +112,17 @@ def opaque(by):
     return isinstance(by, str) and bool(ACTOR.fullmatch(by)) and not EMAIL.fullmatch(by)
 
 
+def refusal(approval, by):
+    """Why approval, an item's or a definition's {approvers, identity}, doesn't take an answer
+    from by, as one of WHY, or None when it does. Nothing can prove who answered yet, so an
+    identity other than recorded refuses everyone."""
+    approval = approval if isinstance(approval, dict) else {}
+    approvers = approval.get("approvers")
+    if not isinstance(approvers, list) or by not in approvers:
+        return "not-named"
+    return None if approval.get("identity") == "recorded" else "not-verified"
+
+
 def utc(value):
     if not isinstance(value, str) or not re.fullmatch(r"\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(\.\d+)?Z", value):
         return False

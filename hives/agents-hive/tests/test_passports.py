@@ -223,6 +223,47 @@ opted in to notifications.
 """
 
 
+class Approvers(Checked):
+    """Who may answer an agent's drift (eval.approval, #563)."""
+
+    def named(self, **fields):
+        p = passport("patricia")
+        p["eval"]["approval"].update(fields)
+        return p
+
+    def test_an_eval_names_at_least_one_approver_who_could_answer(self):
+        self.assertEqual(self.errors(self.named(approvers=["usr_a", "proj:team/usr_b"], identity="verified")), [])
+        for approvers, why in (([], "at least one actor ID"), ("usr_a", "at least one actor ID"), ([7], "at least one actor ID"),
+                               (["usr_a", "usr_a"], "each once"), (["@werkrbee"], "who couldn't answer"),
+                               (["Jo Smith"], "who couldn't answer"), (["jo@example.com"], "who couldn't answer"),
+                               (["usr_a\n"], "who couldn't answer"), (["patricia"], "names patricia, a passport"),
+                               (["usr_a", "Barry"], "names Barry, a passport")):
+            with self.subTest(approvers=approvers):
+                self.assertRefused(self.named(approvers=approvers), why)
+
+    def test_an_eval_without_an_approval_or_with_a_malformed_one_is_refused(self):
+        p = passport("patricia")
+        del p["eval"]["approval"]
+        self.assertRefused(p, "eval is missing 'approval'")
+        for identity in ("typed", None, ["recorded"]):
+            with self.subTest(identity=identity):
+                self.assertRefused(self.named(identity=identity), "eval.approval.identity must be one of recorded, verified")
+        self.assertRefused(self.named(note="x"), "eval.approval has unknown field 'note'")
+        p["eval"]["approval"] = ["usr_a"]
+        self.assertRefused(p, "eval.approval must be an object")
+
+    def test_naming_someone_else_keeps_the_baseline(self):
+        self.assertEqual(self.named(approvers=["usr_next"])["pins"], passport("patricia")["pins"])
+        self.assertEqual(self.errors(self.named(approvers=["usr_next"])), [])
+
+    def test_the_schemas_take_the_actor_ids_the_audit_log_takes(self):
+        audit = vp.load(REPO_ROOT / "hives/knowledge-hive/scripts/check_audit.py", "check_audit")
+        team, quality = (json.loads((HIVE / "schema" / f"{n}.schema.json").read_text()) for n in ("team", "quality"))
+        for items in (vp.PROPS["eval"]["properties"]["approval"]["properties"]["approvers"]["items"],
+                      team["properties"]["approval"]["properties"]["approvers"]["items"], quality["$defs"]["actors"]["items"]):
+            self.assertEqual(items["pattern"], f"^{audit.ACTOR.pattern}$")
+
+
 class Lessons(Checked):
     """An agent's lessons: knowledge-hive memory entries pinned in its passport."""
 

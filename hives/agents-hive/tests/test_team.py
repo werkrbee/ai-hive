@@ -48,6 +48,9 @@ class Base(unittest.TestCase):
         t.update(fields)
         return t
 
+    def approval(self, **fields):
+        return self.changed(approval=dict(self.original["approval"], **fields))
+
     def problems(self, t=None):
         if t is not None:
             self.write(t)
@@ -94,6 +97,15 @@ class Definition(Base):
              "limits.required names stop, so limits.stop must be true"),
             ("unknown action", self.changed(forbids=[{"id": "x", "actions": ["fs.read", "teleport.go"], "reason": "r"}]),
              "teleport.go isn't an action"),
+            ("nobody named", {k: v for k, v in self.original.items() if k != "approval"}, "missing 'approval'"),
+            ("an empty list", self.approval(approvers=[]), "approval.approvers has 0 items"),
+            ("one named twice", self.approval(approvers=["usr_a", "usr_a"]), "approval.approvers lists an item twice"),
+            ("a handle", self.approval(approvers=["@werkrbee"]), "approval.approvers[0] doesn't match"),
+            ("an email", self.approval(approvers=["jo@example.com"]), "who couldn't answer"),
+            ("a passport", self.approval(approvers=["usr_a", "Barry"]), "names Barry, a passport"),
+            ("unknown identity", self.approval(identity="typed"), "approval.identity must be one of recorded, verified"),
+            ("verified over recorded passports", self.approval(identity="verified"),
+             "approval.identity is verified, but passport patricia's eval.approval.identity isn't"),
             ("unknown tool", self.changed(tools=[{"server": "nowhere", "members": ["barry"]}]),
              "no MCP server at hives/mcp-hive/servers/nowhere/mcp.json"),
         ):
@@ -117,6 +129,7 @@ class Configuration(Base):
             ("topology", lambda: self.write(self.changed(links=self.original["links"][:2],
                                                          members=members[:2] + members[3:]))),
             ("limit", lambda: self.write(self.changed(limits=dict(self.original["limits"], depth=0)))),
+            ("approver", lambda: self.write(self.approval(approvers=["usr_next"]))),
             ("tool config", lambda: (self.mcp / "fetch" / "mcp.json").write_text('{"name": "fetch", "changed": true}')),
             ("passport", lambda: self.repin("explore", budget={"usd": 0.25, "tokens": 200000, "seconds": 600})),
         ):

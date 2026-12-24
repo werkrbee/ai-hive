@@ -61,7 +61,8 @@ them; it points at them and narrows them.
   "eval": {
     "suite": "hives/agents-hive/deploy/azure/eval/cases.json",
     "baseline": { "met": 12, "of": 12, "result": "…" },
-    "threshold": 0
+    "threshold": 0,
+    "approval": { "approvers": ["usr_7f3a"], "identity": "recorded" }
   }
 }
 ```
@@ -93,8 +94,8 @@ harness picks the model. It is still held to its permissions, policy and prompt 
 it can't claim an eval baseline, since a baseline belongs to a model.
 
 **Its baseline.** `eval` names the agent's suite, the baseline its pins earned and the
-result in `results.jsonl` that records it, and the threshold used to detect drift (see trust
-evaluation, below).
+result in `results.jsonl` that records it, the threshold used to detect drift (see trust
+evaluation, below), and who may answer that drift, as opaque actor IDs.
 
 **Who it may hand work to.** `delegates` lists the passports it may delegate to (see
 sub-agents and clones, below).
@@ -217,8 +218,8 @@ $0.55 a month. An eval the ceiling refuses, or with a case the provider failed t
 answer, goes to the review queue as an eval that couldn't run: not a pass, and not drift.
 
 **What drift does.** It sends an item to the review queue with both runs' results, and it
-blocks promoting any change to that agent until a human answers, and the audit log backs the
-answer. The recorded finding is what holds, so losing the item lifts nothing. The agent
+blocks promoting any change to that agent until an approver its passport names answers, and
+the audit log backs the answer. The recorded finding is what holds, so losing the item lifts nothing. The agent
 keeps running on its current version unless the human rolls it back or stops it.
 
 ## Rollback
@@ -335,7 +336,7 @@ rather than adding a policy engine, an evaluator or a ledger.
 
 **The definition.** A team is one JSON file per team at
 `hives/agents-hive/teams/<team>/team.json`, checked against `schema/team.schema.json`. It
-names its accountable owner, its lead, each member's passport by name, version and digest,
+names its accountable owner, who may approve its use, its lead, each member's passport by name, version and digest,
 where each runs (a harness in `harnesses.json`, or hosted behind its Agent Card), its MCP
 tools, which member may delegate to which (each link also in the delegator's
 `delegates`, with no cycle), the kinds of context item each link carries, the limits the
@@ -364,11 +365,11 @@ agent, excessive fan-out, depth and budget, and two allowed actions the team for
 together. Each is required. The result is a `check` in the team's `results.jsonl`, with a
 `team` object naming the configuration.
 
-**Approval.** A team's use is approved through the review queue, as a `team` item a person
-answers, naming the owner, the permitted use, the tenant, the limits, the evidence and the
+**Approval.** A team's use is approved through the review queue, as a `team` item one of the
+approvers it names answers, naming the owner, the permitted use, the tenant, the limits, the evidence and the
 independent review. The engine starts a team's job only when the team is valid, every
 required limit is enforced, its latest check on this configuration passed, each evaluated
-member passes its own promotion, and a person approved this use for this tenant on this
+member passes its own promotion, and one of its approvers approved this use for this tenant on this
 configuration. It reads only the team, its results, the queue and the audit log, so a
 failed collector can't open it, and a passing score for one agent can't stand in for the
 team's check. The log is the record and the queue a copy: an answer counts only when a

@@ -414,8 +414,8 @@ person, since software can use a key in a file or an agent with nobody there.
 {"method": "ssh-sk-touch", "key": "SHA256:…", "signature": "sha256:…"}
 ```
 
-Nothing writes `answer.refused` or `verified` yet. The log accepts them first because a
-checker from before them refuses a log that has them. What they are for is in agents-hive's
+Nothing writes `verified` yet. The log accepts it first because a checker from before it
+refuses a log that has it. What both are for is in agents-hive's
 [approver design](../agents-hive/design/approvers.md) (#448, #563).
 
 **Hash rules.** Each `hash` is `sha256:` followed by the SHA-256 of the entry without

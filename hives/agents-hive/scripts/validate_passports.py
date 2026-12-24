@@ -19,6 +19,8 @@ execution contract, so beyond the schema's shape this checks that:
   - an eval has a model pin, its suite exists and is pinned (a list of cases, or the
     orchestration eval's goals), its critical marks are booleans, and its baseline is a results.jsonl entry for this passport and suite, with
     one run whose score is the baseline's and nothing found but a cost flag
+  - an eval names who may answer the agent's drift, by actor IDs the audit log takes and
+    never a passport's name
   - every delegate has a passport
 
 A digest mismatch prints the file's current digest, so a deliberate change can be pinned.
@@ -148,6 +150,33 @@ def critical(case):
 
 def is_int(v, least):
     return isinstance(v, int) and not isinstance(v, bool) and v >= least
+
+
+def check_approvers(ids, where, passports_dir, err):
+    """Whether each of ids could answer the review queue: an actor ID the audit log takes, and
+    not the name of a passport, since an agent never answers its own queue."""
+    audit = load(REPO_ROOT / "hives" / "knowledge-hive" / "scripts" / "check_audit.py", "check_audit")
+    agents = {p.parent.name for folder in (passports_dir, HIVE / "passports") for p in Path(folder).glob("*/passport.json")}
+    for who in ids:
+        if not audit.opaque(who):
+            err(f"{where} names {who!r}, who couldn't answer: use an opaque actor ID, never a name or an email address")
+        elif who.lower() in agents:
+            err(f"{where} names {who}, a passport; an agent never answers the review queue")
+
+
+def check_approval(approval, where, passports_dir, err):
+    """An eval's approval: {approvers, identity}."""
+    spec = PROPS["eval"]["properties"]["approval"]
+    if not fields(approval, spec, where, err):
+        return
+    ids = approval.get("approvers")
+    if not isinstance(ids, list) or not ids or not all(isinstance(i, str) for i in ids) or len(set(ids)) != len(ids):
+        err(f"{where}.approvers must list at least one actor ID, each once")
+    else:
+        check_approvers(ids, f"{where}.approvers", passports_dir, err)
+    allowed = spec["properties"]["identity"]["enum"]
+    if approval.get("identity") not in allowed:
+        err(f"{where}.identity must be one of {', '.join(allowed)}")
 
 
 def fields(obj, spec, where, err):
@@ -378,6 +407,8 @@ def check(path):
             elif not isinstance(record.get("findings"), list) or set(map(str, record["findings"])) - {"cost"}:
                 err(f"eval.baseline.result {ref} found {', '.join(map(str, record.get('findings') or []))}; "
                     "a baseline can carry only a cost flag")
+        if "approval" in ev:
+            check_approval(ev["approval"], "eval.approval", path.parent.parent, err)
         if not is_int(ev.get("threshold"), 0):
             err("eval.threshold must be an integer of at least 0")
         if isinstance(lessons, list) and isinstance(cases, list):

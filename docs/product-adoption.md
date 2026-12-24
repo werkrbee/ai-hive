@@ -107,6 +107,22 @@ beside it. A product's policy extends the Charter's by a path relative to itself
 `../../ai-hive/hives/rules-hive/rules/queen-charter/policy.json`, and a contract's
 `fulfilledBy` paths are relative to the contract.
 
+**Name who may answer.** A passport with an `eval`, a team and a quality evaluation are
+invalid until they say who may answer for them (#563). When you upgrade to a version that
+requires it:
+
+1. Add `"approval": { "approvers": ["<actor-id>"], "identity": "recorded" }` to each such
+   passport's `eval` and to each team, and `"identity": "recorded"` to each quality
+   evaluation. Use the opaque actor ID each person already answers with
+   (`WORKFLOWS_HIVE_ACTOR`), so their past answers to drift go on counting. The file ties
+   that ID to the owner's handle for anyone who can read it.
+2. Bump each version, and re-pin the passports in the teams that use them. The pins don't
+   change, so baselines stand and no evaluation is run.
+3. Check each team again, evaluate each quality example again, and ask for each use again:
+   their configurations changed, so earlier results and approvals no longer count.
+4. Redeploy anything hosted before you answer its queue from the new version. A checker from
+   before the new audit entries refuses a log that has them.
+
 One limit today. Only the workflows-hive reference engine enforces policies and contracts
 at runtime: it decides the actions a step lists with the policy, and holds a step's
 budget to its worker's contract, for policies and contracts in this repo. No harness

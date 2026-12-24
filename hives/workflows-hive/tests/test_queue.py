@@ -296,6 +296,30 @@ class Drift(Base):
         with self.assertRaisesRegex(engine.EngineError, "only an open item"):
             self.engine.answer_item(item["id"], "approved")
 
+    def test_an_item_takes_answers_only_from_the_approvers_it_presents(self):
+        def ask(approval):
+            return self.engine.drift(self.AGENT, "eval_2026-10-26", {"approval": approval})["id"]
+        named = {"approvers": ["usr_a", "usr_b"], "identity": "recorded"}
+        item = ask(named)
+        for via in ("cli", "mcp"):
+            with self.assertRaisesRegex(engine.EngineError, "usr_c isn't one of those who may answer"):
+                self.engine.answer_item(item, "approved", by="usr_c", via=via)
+            entry = last_entry(self.audit, "answer.refused")
+            self.assertEqual((entry["item"], entry["by"], entry["via"], entry["why"]), (item, "usr_c", via, "not-named"))
+        with self.assertRaisesRegex(engine.EngineError, "deny needs a reason"):
+            self.engine.answer_item(item, "denied", by="usr_c")
+        self.assertEqual(self.engine.answer_item(item, "approved", by="usr_b")["answer"]["by"], "usr_b")
+        with self.assertRaisesRegex(engine.EngineError, "needs proof"):
+            self.engine.answer_item(ask(dict(named, identity="verified")), "approved", by="usr_a")
+        for odd in (None, [], "usr_a", {}, {"approvers": "usr_a", "identity": "recorded"}, {"approvers": ["usr_a"]}):
+            with self.subTest(odd=odd), self.assertRaisesRegex(engine.EngineError, "refused: "):
+                self.engine.answer_item(ask(odd), "approved", by="usr_a")
+
+    def test_a_package_has_no_approvers_to_check_yet(self):
+        item = self.engine.package_request({"name": "web-discovery", "version": "1.0.0"}, "sha256:" + "c" * 64, "Use", "shared",
+                                           "the web team", {"approval": {"approvers": ["usr_a"], "identity": "recorded"}})
+        self.assertEqual(self.engine.answer_item(item["id"], "approved", by="usr_b")["answer"]["by"], "usr_b")
+
     def test_a_flag_is_a_drift_item_with_its_finding_audited_as_a_flag(self):
         item = self.engine.drift(self.AGENT, "eval_2026-10-26", {"runs": [12]}, finding="cost")
         self.assertEqual((item["kind"], item["source"]["finding"]), ("drift", "cost"))
