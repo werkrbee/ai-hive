@@ -77,12 +77,23 @@ case "$command" in approve|deny|ask-again) before=$(etag) ;; esac
 az storage file download-batch --account-name "$account" --source "$share" --pattern 'assurance/*' \
   --destination "$work" -o none
 mkdir -p "$state/queue" "$state/runs"
+if [ -f "$state/audit.jsonl" ]; then cp "$state/audit.jsonl" "$work/audit.before"; else : > "$work/audit.before"; fi
+
+# Whether this command's only change was to log an answer it refused.
+refusal_logged() {
+  [ -f "$state/audit.jsonl" ] && ! cmp -s "$state/audit.jsonl" "$work/audit.before" &&
+    tail -n 1 "$state/audit.jsonl" |
+    python3 -c 'import json, sys; sys.exit(json.loads(sys.stdin.read())["kind"] != "answer.refused")' 2>/dev/null
+}
 
 case "$command" in
   list|show)
     queue "$command" "$@" ;;
   approve|deny|ask-again)
-    if [ "$command" = ask-again ]; then ask_again "$@"; else queue "$command" "$@"; fi
+    status=0
+    if [ "$command" = ask-again ]; then ask_again "$@" || status=$?; else queue "$command" "$@" || status=$?; fi
+    # An answer from someone who may not give it changes only the log, which still goes back.
+    if [ "$status" -ne 0 ] && ! refusal_logged; then exit "$status"; fi
     if [ "$(etag)" != "$before" ]; then
       echo "error: the share's audit log changed while you answered (the weekly job may be running);" \
         "nothing was uploaded, so answer again once it is done" >&2
@@ -93,6 +104,10 @@ case "$command" in
     # holds, and it can be asked about again.
     az storage file upload --account-name "$account" --share-name "$share" \
       --source "$state/audit.jsonl" --path assurance/audit.jsonl -o none
+    if [ "$status" -ne 0 ]; then
+      echo "the refusal is in the share's audit log; the item is still open" >&2
+      exit "$status"
+    fi
     az storage file upload-batch --account-name "$account" --destination "$share" \
       --destination-path assurance/queue --source "$state/queue" -o none
     did=answered

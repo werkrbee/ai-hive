@@ -1,7 +1,7 @@
 {
   "$schema": "../../schema/quality.schema.json",
   "quality": "brief-usefulness",
-  "version": 1,
+  "version": 2,
   "outcome": "A decision brief an owner can act on without redoing the research: the right call, the sources it turns on, and a short summary.",
   "owner": "@werkrbee",
   "candidate": { "passport": "barry" },
@@ -15,6 +15,7 @@
     "evaluator": ["brief-judge"],
     "adopter": ["usr_example_owner"]
   },
+  "identity": "recorded",
   "requires": "tamper-evident",
   "calibration": {
     "labels": { "path": "labels.json", "version": 1, "sha256": "a31cbdbf9d389c6d9838bc35706e106a7736c7245ad6a658b4a54949ee7245fc" },

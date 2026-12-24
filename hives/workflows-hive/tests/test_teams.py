@@ -21,6 +21,7 @@ import run as engine  # noqa: E402
 
 tm = engine.team_module()
 TEAM = "review-team"
+APPROVER = json.loads((engine.TEAMS_DIR / "review-team" / "team.json").read_text())["approval"]["approvers"][0]
 USE = "review a pull request against the Charter"
 
 
@@ -94,7 +95,7 @@ class TeamBase(unittest.TestCase):
         if edits:
             self.edit(**edits)
         self.evidence()
-        self.e.answer_item(self.ask(use, tenant)["id"], "approved", by="ci")
+        self.e.answer_item(self.ask(use, tenant)["id"], "approved", by=APPROVER)
 
     def lead(self, tenant="tenant-a", use=USE):
         return self.e.open("job", team=TEAM, use=use, tenant=tenant)
@@ -123,10 +124,10 @@ class Gate(TeamBase):
         asked = self.ask()
         with self.assertRaisesRegex(engine.EngineError, "is waiting for a person"):
             self.lead()
-        self.e.answer_item(asked["id"], "denied", by="ci", reason="not this quarter")
+        self.e.answer_item(asked["id"], "denied", by=APPROVER, reason="not this quarter")
         with self.assertRaisesRegex(engine.EngineError, "was denied \\(not this quarter\\)"):
             self.lead()
-        self.e.answer_item(self.ask()["id"], "approved", by="ci")
+        self.e.answer_item(self.ask()["id"], "approved", by=APPROVER)
         run = self.lead()
         self.assertEqual((run["agent"]["passport"], run["team"]["config"], run["team"]["tenant"]),
                          ("barry", self.config(), "tenant-a"))
@@ -181,8 +182,8 @@ class Gate(TeamBase):
         at += timedelta(seconds=1)
         b = ask("second")
         self.assertEqual([i["createdAt"][-3:] for i in a + [b]], ["00Z", "01Z", "02Z", "01Z"])
-        self.e.answer_item(a[-1]["id"], "approved", by="ci")
-        self.e.answer_item(b["id"], "denied", by="ci", reason="the second review found a problem")
+        self.e.answer_item(a[-1]["id"], "approved", by=APPROVER)
+        self.e.answer_item(b["id"], "denied", by=APPROVER, reason="the second review found a problem")
         self.assertEqual(self.e.items(None)[-1]["id"], a[-1]["id"])  # createdAt order alone takes A's approval
         with self.assertRaisesRegex(engine.EngineError, f"its approval {b['id']} was denied"):
             self.lead()
@@ -199,13 +200,13 @@ class Gate(TeamBase):
                                        {"owner": "@werkrbee", "review": review})
         first, second = ask("first"), ask("second")
         self.assertEqual(first["createdAt"], second["createdAt"])
-        self.e.answer_item(second["id"], "denied", by="ci", reason="the later review")
-        self.e.answer_item(first["id"], "approved", by="ci")  # answered last, but asked first
+        self.e.answer_item(second["id"], "denied", by=APPROVER, reason="the later review")
+        self.e.answer_item(first["id"], "approved", by=APPROVER)  # answered last, but asked first
         with self.assertRaisesRegex(engine.EngineError, f"its approval {second['id']} was denied"):
             self.lead()
         third = ask("third")  # the same second again: now the latest
         self.assertEqual(third["createdAt"], first["createdAt"])
-        self.e.answer_item(third["id"], "approved", by="ci")
+        self.e.answer_item(third["id"], "approved", by=APPROVER)
         self.assertEqual(self.lead()["agent"]["passport"], "barry")
 
     def denied_later(self):
@@ -213,7 +214,7 @@ class Gate(TeamBase):
         Returns B and the audit log's lines, B's team.requested entry at its index."""
         self.approved()
         b = self.ask()
-        self.e.answer_item(b["id"], "denied", by="ci", reason="no longer")
+        self.e.answer_item(b["id"], "denied", by=APPROVER, reason="no longer")
         with self.assertRaisesRegex(engine.EngineError, "was denied \\(no longer\\)"):
             self.lead()
         lines = self.e.audit_path.read_text().splitlines(keepends=True)
@@ -233,7 +234,7 @@ class Gate(TeamBase):
     def test_an_answer_edited_in_the_queue_holds_the_job(self):
         self.evidence()
         b = self.ask()
-        self.e.answer_item(b["id"], "denied", by="ci", reason="not yet")
+        self.e.answer_item(b["id"], "denied", by=APPROVER, reason="not yet")
         self.rewrite(b, decision="approved")
         with self.assertRaisesRegex(engine.EngineError, f"its approval {b['id']} has no matching team.answered entry"):
             self.lead()
@@ -241,7 +242,7 @@ class Gate(TeamBase):
     def test_an_answer_with_no_log_entry_holds_the_job(self):
         self.evidence()
         b = self.ask()
-        self.rewrite(b, decision="approved", by="ci", via="cli", at="2026-12-13T00:00:00Z")
+        self.rewrite(b, decision="approved", by=APPROVER, via="cli", at="2026-12-13T00:00:00Z")
         with self.assertRaisesRegex(engine.EngineError, "the queue item alone isn't evidence a person answered"):
             self.lead()
 
@@ -277,10 +278,10 @@ class Gate(TeamBase):
         def ask(review):
             return self.e.team_request(self.team(), self.config(), USE, "tenant-a",
                                        {"owner": "@werkrbee", "review": review})
-        self.e.answer_item(ask("first")["id"], "approved", by="ci")
+        self.e.answer_item(ask("first")["id"], "approved", by=APPROVER)
         at += timedelta(seconds=5)  # B, a different request, asked later and denied
         b = ask("second")
-        self.e.answer_item(b["id"], "denied", by="ci", reason="no longer")
+        self.e.answer_item(b["id"], "denied", by=APPROVER, reason="no longer")
         lines = self.e.audit_path.read_text().splitlines(keepends=True)
         cut = next(n for n, line in enumerate(lines) if json.loads(line).get("item") == b["id"])
         self.e.audit_path.write_text("".join(lines[:cut]))
@@ -337,7 +338,7 @@ class Gate(TeamBase):
         asked = self.ask()
         with self.assertRaisesRegex(engine.EngineError, "is waiting for a person"):
             self.lead()  # the old requests don't hold, and the new one decides
-        self.e.answer_item(asked["id"], "approved", by="ci")
+        self.e.answer_item(asked["id"], "approved", by=APPROVER)
         self.assertEqual(self.lead()["team"]["tenant"], "tenant-a")
 
     def test_an_archive_with_nothing_asked_since_holds_the_job(self):
@@ -362,7 +363,7 @@ class Gate(TeamBase):
         self.e.clock = real
         self.archive()
         asked = self.ask()
-        self.e.answer_item(asked["id"], "approved", by="ci")
+        self.e.answer_item(asked["id"], "approved", by=APPROVER)
         self.assertEqual(self.lead()["team"]["tenant"], "tenant-a")
 
     def test_one_tenants_approval_doesnt_open_another_tenants_job_or_another_use(self):
@@ -383,9 +384,50 @@ class Gate(TeamBase):
     def test_an_individual_agents_passing_score_doesnt_stand_in_for_the_teams_check(self):
         for persona in ("barry", "patricia"):  # each member's own evaluation passes
             self.assertEqual(engine.load_script("agents-hive", "trust_eval").promotion(persona, self.e), [])
-        self.e.answer_item(self.ask()["id"], "approved", by="ci")  # a person approved, but no team check ran
+        self.e.answer_item(self.ask()["id"], "approved", by=APPROVER)  # a person approved, but no team check ran
         with self.assertRaisesRegex(engine.EngineError, "no check is recorded"):
             self.lead()
+
+    def test_only_a_named_approver_opens_the_teams_job(self):
+        self.evidence()
+        asked = self.e.team_request(self.team(), self.config(), USE, "tenant-a", {"approval": self.team()["approval"]})
+        for decision, reason in (("approved", None), ("denied", "no")):
+            with self.subTest(decision), self.assertRaisesRegex(engine.EngineError, "isn't one of those who may answer"):
+                self.e.answer_item(asked["id"], decision, by="usr_other", reason=reason)
+        refusals = [json.loads(line) for line in self.e.audit_path.read_text().splitlines()][-2:]
+        self.assertEqual([(e["kind"], e["decision"], e["by"], e["why"]) for e in refusals],
+                         [("answer.refused", "approved", "usr_other", "not-named"),
+                          ("answer.refused", "denied", "usr_other", "not-named")])
+        with self.assertRaisesRegex(engine.EngineError, "is waiting for a person"):
+            self.lead()
+        self.e.answer_item(asked["id"], "approved", by=APPROVER)
+        self.assertEqual(self.lead()["team"]["tenant"], "tenant-a")
+
+    def test_an_approval_by_someone_unnamed_holds_though_the_log_backs_it(self):
+        self.evidence()
+        self.e.answer_item(self.ask()["id"], "approved", by="usr_other")  # this item presents no approvers
+        with self.assertRaisesRegex(engine.EngineError, "answered by usr_other, who isn't one of its approvers; ask again"):
+            self.lead()
+        self.e.answer_item(self.ask()["id"], "approved", by=APPROVER)
+        self.assertEqual(self.lead()["team"]["tenant"], "tenant-a")
+
+    def test_a_verified_team_holds_since_nothing_can_verify_yet(self):
+        members = json.loads((self.teams / TEAM / "team.json").read_text())["members"]
+        for m in members:
+            path = self.passports / m["passport"] / "passport.json"
+            p = json.loads(path.read_text())
+            if "eval" in p:
+                p["eval"]["approval"]["identity"] = "verified"
+                path.write_text(json.dumps(p))
+                m["sha256"] = engine.load_script("agents-hive", "validate_passports").digest(p)
+        self.edit(members=members, approval={"approvers": [APPROVER], "identity": "verified"})
+        self.evidence()
+        self.e.answer_item(self.ask()["id"], "approved", by=APPROVER)
+        with self.assertRaisesRegex(engine.EngineError, "without the proof of who gave it"):
+            self.lead()
+        asked = self.e.team_request(self.team(), self.config(), USE, "tenant-a", {"approval": self.team()["approval"]})
+        with self.assertRaisesRegex(engine.EngineError, "needs proof of who answers it"):
+            self.e.answer_item(asked["id"], "approved", by=APPROVER)
 
     def test_drift_on_a_member_holds_the_team(self):
         self.approved()

@@ -372,6 +372,12 @@ baseline's per case) or `not-run` (an eval the ceiling refused). `status` is `op
 Drift has no `expiresAt`: it is `expired` only when it was asked about again and a newer
 item replaced it.
 
+A drift, team or quality item also presents `approval`, the `approvers` who may answer it
+and the `identity` an answer must prove, copied from the passport, team or evaluation. Its
+ID covers what it presents, so the engine reads the list there without knowing what the item
+is for. It refuses anyone else and writes `answer.refused`; what the item is for checks the
+answer again, against its own definition.
+
 An item no run waits on, drift or a team, quality or package request, takes its ID from
 the digest of its kind, source, presentation and `createdAt`, so an edit to any of them
 shows. `createdAt` is to the second, so the same request made twice in one second would

@@ -129,6 +129,14 @@ class Definition(Base):
              "barry both proposes changes and is a maintainer"),
             ("evaluator adopts", dict(q, roles=dict(roles, adopter=["brief-judge"])),
              "brief-judge both evaluates and adopts"),
+            ("an email adopts", dict(q, roles=dict(roles, adopter=["jo@example.com"])), "who couldn't answer"),
+            ("a handle adopts", dict(q, roles=dict(roles, adopter=["@werkrbee"])), "roles.adopter[0] doesn't match"),
+            ("a passport adopts", dict(q, roles=dict(roles, adopter=["patricia"])), "names patricia, a passport"),
+            ("no identity", {k: v for k, v in q.items() if k != "identity"}, "missing 'identity'"),
+            ("unknown identity", dict(q, identity="typed"), "identity must be one of recorded, verified"),
+            ("independent but typed", dict(q, requires="independent"), "so identity must be verified"),
+            ("verified over a recorded passport", dict(q, identity="verified"),
+             "candidate passport barry's eval.approval.identity isn't"),
             ("model with no configuration", dict(q, evaluator=dict(q["evaluator"], kind="model")),
              "a model evaluator names its model configuration"),
             ("one file in two roles", dict(q, practice=dict(q["heldout"])), "must be four different files"),
@@ -558,16 +566,43 @@ class Approval(Base):
                 self.assertTrue(any("no evaluation is recorded against this configuration" in h for h in self.held()))
                 before = self.config()
 
+    def test_the_item_presents_the_adopters_and_refuses_anyone_else(self):
+        self.record(self.judge().evaluate({t["id"]: good(t) for t in self.heldout}))
+        before = self.held()
+        item = self.e.quality_request(self.q, self.config(), USE, {"approval": qm.presented(self.q)})
+        for by in ("usr_other", "brief-judge", MAINTAINER):
+            with self.subTest(by=by), self.assertRaisesRegex(engine.EngineError, "isn't one of those who may answer"):
+                self.e.answer_item(item["id"], "approved", by=by)
+        self.assertEqual(self.e.item(item["id"])["status"], "open")
+        self.assertNotEqual(self.held(), [])
+        self.e.answer_item(item["id"], "approved", by=OWNER)
+        self.assertEqual(len(self.held()), len(before) - 1)
+        self.assertFalse([h for h in self.held() if "acceptance" in h])
+
+    def test_a_verified_acceptance_holds_since_nothing_can_verify_yet(self):
+        path = self.passports / "barry" / "passport.json"
+        p = json.loads(path.read_text())
+        p["eval"]["approval"]["identity"] = "verified"
+        path.write_text(json.dumps(p))
+        self.assertEqual(self.problems(dict(self.q, identity="verified")), [])
+        self.record(self.judge().evaluate({t["id"]: good(t) for t in self.heldout}))
+        self.accept()  # an item that presents no approvers, answered by an adopter
+        self.assertTrue([h for h in self.held() if "without the proof of who gave it" in h], self.held())
+        item = self.e.quality_request(self.q, self.config(), USE, {"approval": qm.presented(self.q)})
+        with self.assertRaisesRegex(engine.EngineError, "needs proof of who answers it"):
+            self.e.answer_item(item["id"], "approved", by=OWNER)
+
     def test_the_candidates_trust_evaluation_holds_still_apply(self):
         self.record(self.judge().evaluate({t["id"]: good(t) for t in self.heldout}))
         self.accept()
         before = self.held()
+        who = json.loads((self.passports / "barry" / "passport.json").read_text())["eval"]["approval"]["approvers"][0]
         drift = self.e.drift({"passport": "barry", "version": 7, "sha256": "a" * 64}, "r", {"summary": "synthetic"})
         self.assertTrue(any(h.startswith(f"candidate barry: drift {drift['id']} holds") for h in self.held()))
-        self.e.close_item(drift["id"], "answered", {"decision": "approved", "by": OWNER, "via": "cli"})
+        self.e.close_item(drift["id"], "answered", {"decision": "approved", "by": who, "via": "cli"})
         self.assertTrue(any("no approval the audit log backs" in h for h in self.held()))
         self.e.close_item(drift["id"], "open")
-        self.e.answer_item(drift["id"], "approved", by=OWNER)
+        self.e.answer_item(drift["id"], "approved", by=who)
         self.assertEqual(self.held(), before)
 
     def test_the_candidate_is_evaluated_from_the_passports_given_not_the_hives(self):

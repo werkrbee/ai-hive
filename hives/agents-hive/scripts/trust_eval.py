@@ -244,7 +244,7 @@ def presentation(p, entry, baseline_runs=None):
     runs = [r for r in baseline_runs or [] if isinstance(r, dict)]
     scored = {"met": runs[0].get("met"), "of": runs[0].get("of")} if runs else {"met": base["met"], "of": base["of"]}
     return {"summary": entry.get("summary"), "baseline": {"result": entry["eval"].get("baseline"), **scored},
-            "threshold": p["eval"]["threshold"], "runs": entry["eval"].get("runs")}
+            "threshold": p["eval"]["threshold"], "runs": entry["eval"].get("runs"), "approval": p["eval"]["approval"]}
 
 
 def record(e, p, entry, path=None):
@@ -326,11 +326,15 @@ class Answers:
     """What people answered about one agent's findings: the review queue's items against the
     audit log that backs them. A finding is named by its (result, finding). Its answer is the
     one to the last item the log wrote for it, and counts only when that item still gives its
-    own ID and a drift.answered entry backs its approval (why). A denial counts whichever of
-    the two shows it, and asking again never replaces it."""
+    own ID, a drift.answered entry backs its approval, and the passport p names who gave it
+    (why). A denial counts whichever of the two shows it, whoever gave it, and asking again
+    never replaces it."""
 
-    def __init__(self, persona, items, audit):
-        self.persona, self.path = persona, audit
+    def __init__(self, p, items, audit):
+        persona, self.approval = p["passport"], p["eval"]["approval"]
+        # An id that isn't text matches nothing in the log, and what the item says may be a denial.
+        self.nameless = sum(not isinstance(i.get("id"), str) for i in items)
+        items = [i for i in items if isinstance(i.get("id"), str)]
         self.items = [i for i in items if i.get("kind") == "drift" and isinstance(i.get("source"), dict)
                       and i["source"].get("passport") == persona]
         self.by_id = {i.get("id"): i for i in items}  # whatever an edited one now says it is
@@ -400,11 +404,22 @@ class Answers:
             return (f"{finding} {item_id} was edited after it was written, so its answer doesn't count; ask about it "
                     f"again with {again(*key)}")
         if item.get("status") == "open":
+            shown = item.get("present") if isinstance(item.get("present"), dict) else {}
+            if shown.get("approval", self.approval) != self.approval:
+                return (f"{finding} {item_id} asks approvers the passport no longer names as it did, so they can't "
+                        f"clear it; ask about it again with {again(*key)}")
             return f"{finding} {item_id} holds promotion until a person answers it"
         answer = item.get("answer") if isinstance(item.get("answer"), dict) else {}
         want = {"kind": "drift.answered", "item": item_id, "decision": "approved", "by": answer.get("by"),
                 "via": answer.get("via")}
         if answer.get("decision") == "approved" and any(all(e.get(k) == v for k, v in want.items()) for e in self.entries):
+            refused = check_audit.refusal(self.approval, answer.get("by"))
+            if refused == "not-named":
+                return (f"{finding} {item_id} was approved by {answer.get('by')}, who isn't one of the passport's "
+                        f"approvers; ask about it again with {again(*key)}")
+            if refused:
+                return (f"{finding} {item_id} was approved without the proof of who answered that "
+                        "eval.approval.identity needs, and nothing can verify that yet")
             return None
         return (f"{finding} {item_id} has no approval the audit log backs; the queue item alone isn't evidence a "
                 f"person answered, so ask about it again with {again(*key)}")
@@ -422,7 +437,7 @@ def promotion(persona, e, results=()):
     return refusals(p, e.items(None), results, audit=e.audit_path)
 
 
-def refusals(p, items, results=(), *, audit):
+def refusals(p, items, results=(), *, audit, both=False):
     """What holds the checked passport p back from promotion, given the review queue's
     items, more results files and the audit log, as promotion decides. It reads only what it
     is given, so a read-only view (roster.py) reaches the same answer without settling the
@@ -430,10 +445,16 @@ def refusals(p, items, results=(), *, audit):
 
     A finding is looked up in the queue it was sent to. So with results, the drift checked is
     theirs, and the repo's is checked by a call without them, with the local queue: deploy.sh
-    makes both. Evaluations that weren't run are counted across both (unanswered)."""
+    makes both. A view with one queue to look in asks for both at once, so the repo's drift
+    is never left out: it holds until that queue has its answer. Evaluations that weren't run
+    are counted across both either way (unanswered)."""
     own, theirs, problems = gathered(p, results)
-    answers = Answers(p["passport"], items, audit)
-    return (answers.problems + problems + holds(p, baseline(p), items, theirs if results else own, answers)
+    answers = Answers(p, items, audit)
+    if answers.nameless:
+        problems = problems + [f"{answers.nameless} queue item(s) have an id that isn't text, and one may hold a denial; "
+                               "review_queue.py list names the file, for a person to put right or move out"]
+    found = theirs if results and not both else own + theirs
+    return (answers.problems + problems + holds(p, baseline(p), items, found, answers)
             + unanswered(p, critical(cases(p)), own + theirs, items, answers))
 
 
@@ -457,7 +478,7 @@ def unanswered(p, crit, history, items, answers=None):
     given, no approval counts). Any other evaluation ends the streak. An entry whose runs
     are missing, empty or not objects names no case as errored, so only the NOT_RUN_LIMIT
     holds it."""
-    answers = answers or Answers(p["passport"], items, None)
+    answers = answers or Answers(p, items, None)
     streak = []
     for entry in history:
         ev = entry.get("eval") or {}
@@ -516,7 +537,7 @@ def holds(p, entry, items, found=(), answers=None):
     denial holds it until a newer baseline is recorded."""
     problems = []
     persona = p["passport"]
-    answers = answers or Answers(persona, items, None)
+    answers = answers or Answers(p, items, None)
     if entry["eval"]["pins"] != pins_digest(p):
         problems.append(f"passport {persona} v{p['version']}'s baseline, {entry['id']}, was recorded against other "
                         f"pins; run its trust evaluation against these ({pins_digest(p)}) and record the result "
@@ -561,7 +582,7 @@ def ask_again(e, result_id, finding="drift", results=()):
         own, theirs, problems = gathered(p, results)
         entry = next((x for x in theirs + own if x["id"] == result_id
                       and (x.get("eval") or {}).get("passport") == p["passport"]), None)
-        answers = Answers(p["passport"], items, e.audit_path)
+        answers = Answers(p, items, e.audit_path)
         item = next((i for i in answers.items if answers.keys.get(i.get("id")) == key and check_audit.intact(i)), None)
         if entry is not None or item is not None or key in answers.asked:
             break
@@ -587,7 +608,7 @@ def ask_again(e, result_id, finding="drift", results=()):
                 and x["agent"]["passport"] == p["passport"]
                 and (x.get("result") == result_id or x in answers.asked.get(key, []))), agent(p))
     if entry is None:
-        present = item["present"]
+        present = {**item["present"], "approval": p["eval"]["approval"]}  # who the passport names now
     else:
         judged = entry["eval"].get("baseline")
         other = next((x for x in own if x["id"] == judged), None) if judged != base["id"] else None

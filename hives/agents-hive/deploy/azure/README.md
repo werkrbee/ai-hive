@@ -416,6 +416,10 @@ or just after it is caught too. The job pushes your answer's audit entry to the 
 for when promotion says its item is missing or edited, or its answer isn't backed. It needs
 no terminal, since it answers nothing: the finding holds until you approve the new item.
 
+Only an actor the passport names in `eval.approval` can answer. An answer from anyone else
+is refused, and `assurance.sh` uploads only the log, which records the refusal. After the
+approvers change, run `ask-again` so the new one can answer.
+
 ## The audit log's immutable copy
 
 The audit log on the share is a hash chain, which shows tampering but can't prevent it:
@@ -427,15 +431,41 @@ appended and refuses to change or delete them, even for the subscription's owner
 the period ends. `audit_blob.py push` appends only while the log still starts with what
 the copy holds, so a rewritten log stops the job rather than going unnoticed. It also
 refuses a log that fails its own check, so damage never reaches the copy. A person then
-restores the share's `assurance/audit.jsonl` from the blob, unchanged, and runs `ask-again`
-for any answer the copy didn't have yet. The hosted log is never archived, since a new one
-wouldn't start with its copy. Check the copy, and the log against it, with:
+restores the share's `assurance/audit.jsonl` from the blob, unchanged ("Repairing the
+share", below), and runs `ask-again` for any answer the copy didn't have yet. The hosted
+log is never archived, since a new one wouldn't start with its copy. Check the copy, and
+the log against it, with:
 
 ```bash
 ./assurance.sh check <rg>
 ```
 
 That needs read access to the container: put your object id in `auditReaders`.
+
+**Repairing the share.** Only a person does this, while the weekly job isn't running. Keep
+each damaged file until `assurance.sh check` passes. `<data-account>`, `<audit-account>` and
+`<container>` come from the deployment's `dataAccount` and `auditBlobUrl` outputs. The share
+takes the data account's key, so keep it in the environment:
+
+```bash
+export AZURE_STORAGE_KEY=$(az storage account keys list -g <rg> -n <data-account> --query '[0].value' -o tsv)
+az storage file download --account-name <data-account> --share-name hive-a2a-data \
+  --path assurance/audit.jsonl --dest audit.damaged.jsonl
+
+# The log: put back exactly what its immutable copy holds, once that passes its own check.
+env -u AZURE_STORAGE_KEY az storage blob download --account-name <audit-account> --container-name <container> \
+  --name patricia.jsonl --file audit.jsonl --auth-mode login
+python3 ../../../knowledge-hive/scripts/check_audit.py audit.jsonl
+az storage file upload --account-name <data-account> --share-name hive-a2a-data \
+  --source audit.jsonl --path assurance/audit.jsonl
+```
+
+An unreadable or repeated line in the share's `results.jsonl` is put right the same way:
+download `assurance/results.jsonl`, keep a copy, fix that line and nothing else, and upload
+it. It has no immutable copy, so if the line can't be read back, look for the evaluation's
+`eval.ran`, `drift` and `eval.flagged` entries in the audit log, which name the result and
+what it found, and keep any `drift` in the line you write. Then run `assurance.sh list` and
+`ask-again` for what promotion still names.
 
 `deploy.sh` sets the policy after the infrastructure step, as its own confirmed step: 365
 days, protected append writes allowed. An unlocked policy is enforced, but an owner can

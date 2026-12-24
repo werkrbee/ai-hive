@@ -4,7 +4,7 @@
   "title": "Quality evaluation",
   "description": "How the usefulness of work with no one mechanically correct answer is judged: the business outcome and who accepts it, the rubric, the practice and held-out task sets and the evaluator, each pinned by version and digest, who may propose, maintain, evaluate and adopt, what protection the use needs, how people calibrate the judge, and where the task data came from. Design: docs/assurance-loop.md, \"Quality evidence\".",
   "type": "object",
-  "required": ["quality", "version", "outcome", "owner", "candidate", "rubric", "practice", "heldout", "evaluator", "roles", "requires", "calibration", "sources"],
+  "required": ["quality", "version", "outcome", "owner", "candidate", "rubric", "practice", "heldout", "evaluator", "roles", "identity", "requires", "calibration", "sources"],
   "additionalProperties": false,
   "properties": {
     "$schema": { "type": "string" },
@@ -77,6 +77,10 @@
         "adopter": { "$ref": "#/$defs/actors" }
       }
     },
+    "identity": {
+      "description": "What an adopter's answer must prove: recorded takes the by in the audit log; verified needs proof of who answered, which nothing can give yet, so it holds. An evaluation that requires independent separation needs verified.",
+      "enum": ["recorded", "verified"]
+    },
     "requires": {
       "description": "The separation between candidate and judge the use depends on: tamper-evident (pinned digests a change is caught by) or independent (the candidate can't reach the judge or held-out data at all). A use is held while the adapter can't give what it requires.",
       "enum": ["tamper-evident", "independent"]
@@ -124,7 +128,7 @@
     },
     "actors": {
       "type": "array", "minItems": 1, "uniqueItems": true,
-      "items": { "type": "string", "pattern": "^[A-Za-z0-9._:@/+-]+$" }
+      "items": { "type": "string", "pattern": "^[A-Za-z0-9][A-Za-z0-9._:@/+-]{0,127}$" }
     }
   }
 }

@@ -143,8 +143,9 @@ of its writes fails, the finding still holds and the command is run again.
 **The log itself.** With no drift to answer, promotion needs no log, so a new machine isn't
 held. A log that exists and fails its check holds promotion even when the queue is empty, since
 a denial may lie past the break. So does a line of the results file that can't be read, or an
-id it records twice, since either may hide drift. Locally, a person archives it, leaves the intact drift items in
-the queue, so their denials still count, and asks again. The hosted log can't be archived, since
+id it records twice, since either may hide drift; a person puts the line right. Locally, a
+person archives a log that fails, leaves the intact drift items in the queue, so their
+denials still count, and asks again. The hosted log can't be archived, since
 the weekly job stops when it no longer starts with its immutable copy. It is restored from that
 copy, and an answer the copy doesn't hold is asked for again. So that the copy stays good to
 restore from, the job checks the log before each push and pushes nothing that fails.

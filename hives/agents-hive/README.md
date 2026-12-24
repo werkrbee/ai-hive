@@ -93,8 +93,9 @@ list none. `pins` holds the model, each prompt file, the policy file, the eval s
 any lessons (below), with their SHA-256 digests, so a change to the Charter, a skill, the
 policy or a case fails CI until the passports that run on it are updated and their
 `version` bumped. `eval` names the agent's suite, its baseline (the cases met and the
-`results.jsonl` entry that records the run) and its threshold, and only an agent with a
-model pin can have one, since a baseline belongs to a model.
+`results.jsonl` entry that records the run), its threshold and its `approval` ("Who may
+answer", below), and only an agent with a model pin can have one, since a baseline belongs
+to a model.
 
 The schema is [`schema/passport.schema.json`](schema/passport.schema.json).
 `scripts/validate_passports.py` checks every passport against it and against its contract,
@@ -119,6 +120,7 @@ configuration before it is put to work.
 
 A team is one file at `teams/<team>/team.json`, checked against
 [`schema/team.schema.json`](schema/team.schema.json). It names its accountable `owner`;
+its `approval`, who may approve its use ("Who may answer", below);
 its `lead`, the passport the job starts under; each member by passport name, version and
 digest, with its `route` (a harness in `harnesses.json`, or hosted behind its Agent
 Card); the `tools` it connects to, as mcp-hive servers; its `links`, who may delegate to
@@ -159,12 +161,12 @@ depth and budget, and two actions the team forbids together. Its result goes in 
 team's `results.jsonl` as a `check` with a `team` object naming the configuration
 (knowledge-hive's results format).
 
-The approval is a `team` item in the workflows-hive review queue, which a person answers
-with `review_queue.py approve` or `deny`. It names the owner, the permitted use, the
-tenant, the limits, the evidence and the independent review. `approval` and the engine
+The approval is a `team` item in the workflows-hive review queue, which one of the team's
+approvers answers with `review_queue.py approve` or `deny`. It names the owner, the
+approvers, the permitted use, the tenant, the limits, the evidence and the independent review. `approval` and the engine
 hold the use until the team is valid, every required limit is enforced, its latest check
 on this configuration passed, every evaluated member passes its own promotion (exact-pin
-baseline, no drift, no critical hold), and a person has approved this use for this tenant
+baseline, no drift, no critical hold), and one of its approvers has approved this use for this tenant
 on this configuration. One tenant's approval doesn't open another's
 ([running a team's job](../workflows-hive/README.md#run-an-agent-teams-job)). When the
 same use was asked more than once, the answer that counts is the one to the request the
@@ -264,12 +266,41 @@ before it promotes a change: drift it recorded holds her as local drift does.
 `deploy/azure/assurance.sh` answers its queue (`deploy/azure/README.md`, "Weekly
 evaluation").
 
+### Who may answer
+
+A team, and a passport's `eval`, name who may answer their items in the review queue, and
+what the answer must prove:
+
+```json
+"approval": { "approvers": ["usr_7f3a"], "identity": "recorded" }
+```
+
+`approvers` are opaque actor IDs, as the audit log records in `by`: never a name, an email
+address or a passport's name. `owner` stays a GitHub handle, the account accountable for
+the use, and nothing maps one to the other. A quality evaluation names its adopters in
+`roles.adopter` and has only `identity`. A definition that names nobody is invalid.
+
+An item presents its approvers, and the queue refuses anyone else's answer, approval or
+denial: the item stays open, and the log gains an `answer.refused` entry. The check of the
+use decides, since the queue can be written directly: `approval` and `trust_eval.py
+promotion` hold on an approval by anyone the definition doesn't name now. So naming
+someone else voids a team's or an evaluation's approvals, whose digest covers the list,
+and drift has to be asked about again. It never voids a baseline, since `approval` isn't
+one of the pins. A denial of drift holds whoever gave it.
+
+`identity` is `recorded`, which takes the `by` in the log as it is typed, or `verified`,
+which needs proof of who answered. Nothing can verify that yet (#448), so a `verified` use
+is held. A `verified` team needs every evaluated member's passport to say it too, and a
+quality evaluation its candidate's; one that requires `independent` separation must be
+`verified`. The design is in [`design/approvers.md`](design/approvers.md).
+
 ### When an answer to drift stops counting
 
-An approval of drift counts only while three things agree: `results.jsonl` records the
-finding, the last item the audit log names for it is in the queue as it was written, and a
-`drift.answered` entry backs the answer. When an item was edited or lost, or the log that
-held its answer was archived, the finding holds again, and promotion says to ask again:
+An approval of drift counts only while four things agree: `results.jsonl` records the
+finding, the last item the audit log names for it is in the queue as it was written, a
+`drift.answered` entry backs the answer, and the passport names who gave it. When an item
+was edited or lost, the approvers changed, or the log that held its answer was archived,
+the finding holds again, and promotion says to ask again:
 
 ```bash
 python3 scripts/trust_eval.py ask-again 2030-01-15-patricia-eval            # a new item, from the result
@@ -347,7 +378,8 @@ pins by version and digest the `rubric`, the `practice` tasks the candidate may 
 `heldout` tasks that judge it and people's `labels` for some of them. It names the
 `evaluator` (with its model configuration when it is a model), four `roles` (proposer,
 maintainer, evaluator and adopter, where no proposer holds another role and no
-evaluator adopts), the separation the use `requires`, and its `sources` as metadata only.
+evaluator adopts), the `identity` an adopter's answer must prove, the separation the use
+`requires`, and its `sources` as metadata only.
 [`brief-usefulness`](quality/brief-usefulness/quality.json) is a synthetic example.
 `scripts/quality.py` checks and gates it:
 
@@ -435,7 +467,9 @@ python3 hives/agents-hive/scripts/roster.py show patricia \
 It is read-only and needs no credentials beyond reading the files it's given. Promotion is
 trust_eval.py's own rule over the same files, but the roster reads the review queue as it
 is on disk rather than through the engine, so it never settles an item: an approval past
-its expiry shows as overdue, not expired, and an item it can't read is skipped. An agent
+its expiry shows as overdue, not expired, and an item it can't read is skipped. Drift in
+the repo's results and in any given with `--results` holds until the one queue it reads has
+the answer, so drift answered in another queue still reads as held here. An agent
 with no eval reads `no eval`, which promotion refuses, in trust_eval.py's words. Each
 hosted server keeps its own ledger on its file share, which the roster doesn't reach; give
 a copy as `--ledger PERSONA=PATH`. A ledger entry names the passport it was spent under

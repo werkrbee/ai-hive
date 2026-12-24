@@ -367,6 +367,16 @@ class Format(Log):
         audit.append(self.log, dict(refused, decision="denied", why="not-verified"))
         self.assertEqual(self.errors(), [])
 
+    def test_refusal_says_why_an_approval_doesnt_take_an_answer(self):
+        named = {"approvers": ["usr_7f3a"], "identity": "recorded"}
+        for approval, by, why in ((named, "usr_7f3a", None), (named, "usr_other", "not-named"), (named, None, "not-named"),
+                                  (dict(named, identity="verified"), "usr_7f3a", "not-verified"),
+                                  (dict(named, identity="verified"), "usr_other", "not-named"),
+                                  ({"approvers": ["usr_7f3a"]}, "usr_7f3a", "not-verified"), ({}, "usr_7f3a", "not-named"),
+                                  ({"approvers": "usr_7f3a_and_more"}, "usr_7f3a", "not-named"), (None, "u", "not-named")):
+            with self.subTest(approval=approval, by=by):
+                self.assertEqual(audit.refusal(approval, by), why)
+
     def test_a_refused_answer_backs_no_answer(self):
         config = "sha256:" + "c" * 64
         entry = {"kind": "answer.refused", "team": config, "item": self.ITEM, "decision": "approved",

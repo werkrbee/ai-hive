@@ -27,6 +27,7 @@ def load(path, name):
 
 roster = load(HIVE / "scripts" / "roster.py", "roster")
 te = roster.te
+APPROVER = te.passport("patricia")["eval"]["approval"]["approvers"][0]
 NOW = datetime(2030, 1, 20, 12, 0, tzinfo=timezone.utc)  # a month with no real spend or evaluation
 
 
@@ -87,17 +88,34 @@ class Roster(unittest.TestCase):
 
     def test_an_answered_drift_no_longer_waits_on_a_person(self):
         item = self.engine.drift(te.agent(te.passport("patricia")), "2030-01-15-patricia-eval", {})
-        self.engine.answer_item(item["id"], "approved", by="usr_7f3a")
+        self.engine.answer_item(item["id"], "approved", by=APPROVER)
         patricia = self.rows()["patricia"]
         self.assertEqual((patricia["promotion"]["state"], patricia["open"]), ("passes", []))
 
+    def test_the_repos_drift_holds_whatever_other_results_are_given(self):
+        """#567's review: with --results, only those files' drift was looked for."""
+        repo, hosted = self.tmp / "repo.jsonl", self.tmp / "hosted.jsonl"
+        p = te.passport("patricia")
+        drift = {"id": "2030-01-15-patricia-eval", "at": "2030-01-15T09:00:00Z", "kind": "eval",
+                 "eval": {"passport": "patricia", "pins": te.pins_digest(p), "findings": ["drift"], "runs": []}}
+        repo.write_text(te.results_file(p).read_text() + json.dumps(drift) + "\n")
+        hosted.write_text("")
+        with mock.patch.object(roster.te, "results_file", lambda p: repo):
+            for results in ([], [hosted], [repo]):
+                with self.subTest(results=results):
+                    promotion = self.rows(results=results)["patricia"]["promotion"]
+                    self.assertEqual((promotion["state"], len(promotion["refusals"])), ("held", 1))
+                    self.assertIn("2030-01-15-patricia-eval", promotion["refusals"][0])
+        hosted.write_text(json.dumps(drift) + "\n")
+        self.assertEqual(self.rows(results=[hosted])["patricia"]["promotion"]["state"], "held")
+
     def test_an_answer_only_the_queue_shows_still_holds_as_promotion_says(self):
         item = self.engine.drift(te.agent(te.passport("patricia")), "2030-01-15-patricia-eval", {})
-        self.engine.close_item(item["id"], "answered", {"decision": "approved", "by": "usr_7f3a", "via": "cli"})
+        self.engine.close_item(item["id"], "answered", {"decision": "approved", "by": APPROVER, "via": "cli"})
         patricia = self.rows()["patricia"]
         self.assertEqual(patricia["promotion"], {"state": "held", "refusals": te.promotion("patricia", self.engine)})
         self.engine.close_item(item["id"], "open")
-        self.engine.answer_item(item["id"], "approved", by="usr_7f3a")
+        self.engine.answer_item(item["id"], "approved", by=APPROVER)
         self.assertEqual(self.rows()["patricia"]["promotion"]["state"], "passes")
         self.assertEqual(self.rows(audit=self.tmp / "other.jsonl")["patricia"]["promotion"]["state"], "held")
 

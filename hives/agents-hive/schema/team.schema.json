@@ -4,7 +4,7 @@
   "title": "Agent team",
   "description": "A versioned team of agents put to work together: its accountable owner, the passports taking part, where each runs, the tools they reach, which agent may delegate to which and what passes between them, the limits the whole job shares, and the actions it may not combine. It points at passports and never copies them. Design: docs/assurance-loop.md, \"Teams\".",
   "type": "object",
-  "required": ["team", "version", "owner", "lead", "members", "links", "limits"],
+  "required": ["team", "version", "owner", "approval", "lead", "members", "links", "limits"],
   "additionalProperties": false,
   "properties": {
     "$schema": { "type": "string" },
@@ -22,6 +22,25 @@
       "description": "The GitHub account or team accountable for the team's use: @account or @org/team.",
       "type": "string",
       "pattern": "^@[A-Za-z0-9](-?[A-Za-z0-9])*(/[A-Za-z0-9._-]+)?$"
+    },
+    "approval": {
+      "description": "Who may approve the team's use, and what their answer must prove.",
+      "type": "object",
+      "required": ["approvers", "identity"],
+      "additionalProperties": false,
+      "properties": {
+        "approvers": {
+          "description": "At least one opaque actor ID, as the audit log records in by: never a name, an email address or a passport's name.",
+          "type": "array",
+          "minItems": 1,
+          "uniqueItems": true,
+          "items": { "type": "string", "pattern": "^[A-Za-z0-9][A-Za-z0-9._:@/+-]{0,127}$" }
+        },
+        "identity": {
+          "description": "What an answer must prove: recorded takes the by in the audit log; verified needs proof of who answered, which nothing can give yet, so it holds.",
+          "enum": ["recorded", "verified"]
+        }
+      }
     },
     "lead": {
       "description": "The member whose passport the job starts under. Every other member is reached by links from it.",

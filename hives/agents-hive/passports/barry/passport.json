@@ -1,7 +1,7 @@
 {
   "$schema": "../../schema/passport.schema.json",
   "passport": "barry",
-  "version": 9,
+  "version": 10,
   "owner": "@werkrbee",
   "contract": { "capability": "orchestration", "version": 1 },
   "policy": { "ruleset": "hives/rules-hive/rules/queen-charter/policy.json", "version": 4 },
@@ -31,6 +31,7 @@
       "met": 15, "of": 15,
       "result": "hives/agents-hive/deploy/azure/eval/results.jsonl#2026-12-14-barry-eval"
     },
-    "threshold": 0
+    "threshold": 0,
+    "approval": { "approvers": ["usr_07430159"], "identity": "recorded" }
   }
 }

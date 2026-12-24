@@ -1707,8 +1707,8 @@ class Engine:
 
     def team_request(self, team, config, use, tenant, present):
         """Ask a person to approve team's use for tenant on configuration config, through the
-        queue. present names the owner, the use, the limits, the evidence and the review
-        for the person to judge. It doesn't expire: a change to the configuration voids it."""
+        queue. present names the owner, the approvers, the use, the limits, the evidence and
+        the review for the person to judge. It doesn't expire: a change to the configuration voids it."""
         if not all(isinstance(v, str) and v.strip() for v in (use, tenant)):
             raise EngineError("a team's approval names the use it covers and its tenant")
         source = {"team": team["team"], "version": team["version"], "config": config, "use": use, "tenant": tenant}
@@ -1883,7 +1883,8 @@ class Engine:
     def answer_item(self, ref, decision, by=None, reason=None, text=None, via="cli", direction=None):
         """Answer the queue item ref. decision is approved or denied for an approval or
         drift, and answered (with text) for an escalation. An approval in an open run can
-        carry direction (see answer)."""
+        carry direction (see answer). A team, quality or drift item that presents its approvers
+        takes an answer from no one else (refuse_unnamed)."""
         outside_runs()
         item = self.item(ref)
         if (problem := malformed(item)) is not None:
@@ -1900,6 +1901,8 @@ class Engine:
         if direction is not None:
             raise EngineError(f"{kind} has no run to steer, so it takes no direction")
         by, reason = actor_id(by or self.actor), self.reason_for(decision, reason)
+        if kind != "package" and "approval" in item["present"]:  # one asked before approvers were named has none
+            self.refuse_unnamed(item, decision, by, via)
         answer = {"decision": decision, "by": by, "at": now(), "via": via, **({"reason": reason} if reason else {})}
         if kind == "drift":
             self.append_audit({"kind": "drift.answered", "agent": item["agent"], "item": item["id"],
@@ -1911,6 +1914,22 @@ class Engine:
         what = item["source"].get("finding", "drift") if kind == "drift" else f"{kind} {item['source'][kind]}"
         self.log(f"{'approve' if decision == 'approved' else 'deny'} {what} {item['id']}")
         return json.loads(self.item_path(item["id"]).read_text())
+
+    def refuse_unnamed(self, item, decision, by, via):
+        """Refuse an answer to item, an approval or a denial, unless what it presents under
+        approval ({approvers, identity}) lets by give it: log answer.refused, which answers
+        nothing, and raise. The item stays open for the right person. The list is the item's
+        own, covered by its ID; the check of the use (team.py, quality.py, trust_eval.py)
+        reads the definition's, and is the one that decides."""
+        why = check_audit.refusal(item["present"]["approval"], by)
+        if why is None:
+            return
+        self.append_audit({"kind": "answer.refused", "item": item["id"], "decision": decision, "by": by, "via": via,
+                           "why": why})
+        raise EngineError(f"refused: {by} isn't one of those who may answer {item['id']} (show lists them); it stays open, "
+                          "and the audit log has the refusal" if why == "not-named" else
+                          f"refused: {item['id']} needs proof of who answers it, and nothing can verify that yet; it "
+                          "stays open, and the audit log has the refusal")
 
     def stale(self, item):
         """What to do about an approval or an escalation that isn't open, from its run, the

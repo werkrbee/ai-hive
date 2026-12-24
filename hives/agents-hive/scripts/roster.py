@@ -202,7 +202,7 @@ def entry(persona, items, results, ledgers, shared, ceilings, month, now, audit)
         base = p["eval"]["baseline"]
         row["eval"] = {"suite": p["eval"]["suite"], "threshold": p["eval"]["threshold"],
                        "baseline": {"met": base["met"], "of": base["of"], "result": base["result"].split("#", 1)[1]}}
-        refused = te.refusals(p, items, results, audit=audit)
+        refused = te.refusals(p, items, results, audit=audit, both=True)
         row["promotion"] = {"state": "held" if refused else "passes", "refusals": refused}
         row["evaluations"] = [{"id": e["id"], "at": e.get("at"), "outcome": e.get("outcome"),
                                "pins": e["eval"].get("pins"), "commit": e["eval"].get("commit"),
@@ -314,7 +314,8 @@ def main(argv=None):
         c.add_argument("--audit", metavar="PATH",
                        help="The audit log that backs its answers (default: audit.jsonl beside the queue)")
         c.add_argument("--results", action="append", default=[], metavar="PATH",
-                       help="Another results.jsonl whose evaluations count after the repo's")
+                       help="Another results.jsonl whose evaluations count with the repo's; drift in either holds until "
+                            "this queue has its answer")
         c.add_argument("--ledger", action="append", default=[], metavar="[PERSONA=]PATH",
                        help="One agent's usage ledger, or with no PERSONA one several agents share")
         c.add_argument("--ceiling", action="append", default=[], metavar="PERSONA=USD",
