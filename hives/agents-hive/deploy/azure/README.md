@@ -445,15 +445,15 @@ That needs read access to the container: put your object id in `auditReaders`.
 **Repairing the share.** Only a person does this, while the weekly job isn't running. Keep
 each damaged file until `assurance.sh check` passes. `<data-account>`, `<audit-account>` and
 `<container>` come from the deployment's `dataAccount` and `auditBlobUrl` outputs. The share
-takes the data account's key, so keep it in the environment. The `&&` between the last
-three commands matter: the log is uploaded only when its copy was downloaded and passes.
+takes the data account's key, so keep it in the environment. These commands keep the damaged
+log, then put back exactly what its immutable copy holds. Paste the `&&` too: the log is
+uploaded only when the damaged one was kept, and its copy was downloaded and passes its own
+check. If the share has no log at all, leave out the first download.
 
 ```bash
 export AZURE_STORAGE_KEY=$(az storage account keys list -g <rg> -n <data-account> --query '[0].value' -o tsv)
 az storage file download --account-name <data-account> --share-name hive-a2a-data \
-  --path assurance/audit.jsonl --dest audit.damaged.jsonl
-
-# The log: put back exactly what its immutable copy holds, once that passes its own check.
+  --path assurance/audit.jsonl --dest audit.damaged.jsonl &&
 env -u AZURE_STORAGE_KEY az storage blob download --account-name <audit-account> --container-name <container> \
   --name patricia.jsonl --file audit.jsonl --auth-mode login &&
 python3 ../../../knowledge-hive/scripts/check_audit.py audit.jsonl &&

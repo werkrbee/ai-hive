@@ -51,9 +51,10 @@ case "$args" in
     log="$STUB/share/assurance/audit.jsonl"
     # Once $STUB/etag-error exists, every lookup fails with it; $STUB/etag-error-later spares the first.
     if [ -f "$STUB/etag-error" ]; then cat "$STUB/etag-error" >&2; exit 1; fi
+    if [ -f "$STUB/etag-empty" ]; then exit 0; fi
     if [ -f "$STUB/etag-error-later" ]; then mv "$STUB/etag-error-later" "$STUB/etag-error"; fi
     if [ ! -f "$log" ]; then
-      printf 'The specified resource does not exist.\nErrorCode:ResourceNotFound\n' >&2; exit 3
+      printf 'The specified resource does not exist.\nErrorCode:%s\n' "${NOT_FOUND:-ResourceNotFound}" >&2; exit 3
     fi
     if [ -f "$STUB/race" ] && [ ! -f "$STUB/raced" ]; then
       touch "$STUB/raced"
@@ -241,20 +242,31 @@ check "approve when the log's version can't be read: stopped before the download
   eval '[ "$code" -ne 0 ] && has "couldn.t tell which version of the audit log" && has "ErrorCode:AuthorizationFailure" \
    && [ "$(status)" = open ] && ! grep -qE "^storage file (upload|download)" "$STUB/calls"'
 
-for args in "approve $item" "approve $item --by usr_other"; do
+for by in "$approver" usr_other; do
   setup
   echo "ErrorCode:AuthorizationFailure" > "$STUB/etag-error-later"
-  in_terminal ${args%% *} rg-test ${args#* }
-  check "$(echo "$args" | sed 's/sha256:[0-9a-f]*/ID/') when only the second lookup fails: nothing is uploaded" \
+  in_terminal approve rg-test "$item" --by "$by"
+  check "approve by $by when only the second lookup fails: nothing is uploaded" \
     eval '[ "$code" -ne 0 ] && has "couldn.t tell which version of the audit log" && [ "$(status)" = open ] \
      && ! grep -q "^storage file upload" "$STUB/calls"'
 done
 
 setup
-rm "$STUB/share/assurance/audit.jsonl" "$STUB/share/assurance/queue/${item#sha256:}.json"
-assurance ask-again rg-test 2030-11-02-patricia-weekly-eval
-check "ask-again when the share has no log yet: asked, and the new log is uploaded" \
-  eval '[ "$code" -eq 0 ] && has "asked on the share" && [ -f "$STUB/share/assurance/audit.jsonl" ]'
+touch "$STUB/etag-empty"
+in_terminal approve rg-test "$item"
+check "approve when the lookup succeeds but gives no version: nothing is uploaded" \
+  eval '[ "$code" -ne 0 ] && has "couldn.t tell which version of the audit log" && [ "$(status)" = open ] \
+   && ! grep -q "^storage file upload" "$STUB/calls"'
+
+for NOT_FOUND in ResourceNotFound ParentNotFound; do
+  export NOT_FOUND
+  setup
+  rm "$STUB/share/assurance/audit.jsonl" "$STUB/share/assurance/queue/${item#sha256:}.json"
+  assurance ask-again rg-test 2030-11-02-patricia-weekly-eval
+  check "ask-again when the share has no log yet ($NOT_FOUND): asked, and the new log is uploaded" \
+    eval '[ "$code" -eq 0 ] && has "asked on the share" && [ -f "$STUB/share/assurance/audit.jsonl" ]'
+done
+unset NOT_FOUND
 
 # check runs audit_blob.py on each log and its copy. URLs it refuses before any request keep
 # this offline; what's checked is which logs go to which copies.
