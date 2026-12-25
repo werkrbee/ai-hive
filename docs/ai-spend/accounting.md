@@ -1,11 +1,12 @@
 # What AI work used and what it cost: accounting contract
 
-Status: draft (#347). The owner has settled the points marked *Decided*; the rest are open. Nothing here is built. It says what an honest
-account of AI work must record, what the House records today, and how to get from one to the other
-without breaking the ledger. Code was read at `bc217f5` on 2026-12-25. The companion contracts are
-the [forecast](forecast.md), [who may see it](privacy.md) and [what each harness can
-report](reporting-map.md). These are proposed requirements, not decisions stakeholders have
-confirmed.
+Status: draft (#347). Nothing here is built. The owner has settled the points marked *Decided*.
+Apart from those, these are proposed requirements that stakeholders haven't confirmed.
+
+This says what an honest account of AI work must record, what the House records today, and how to
+get from one to the other without breaking the ledger. Code was read at `bc217f5` on 2026-12-25.
+The companion contracts are the [forecast](forecast.md), [who may see it](privacy.md) and [what
+each harness can report](reporting-map.md).
 
 ## In short
 

@@ -1,9 +1,9 @@
 # What each harness can tell us about use and cost
 
-Status: draft (#382). The owner has settled the points marked *Decided*; the rest are open. It extends the [harness
-matrix](../harness-matrix.md), which has prices and setup. This page asks a different question:
-once work is done, what can the product actually report? Vendor documents were read on 2026-12-25.
-Nothing was connected, bought or tested for this page.
+Status: draft (#382). The owner has settled the points marked *Decided*; the rest are open. It
+extends the [harness matrix](../harness-matrix.md), which has prices and setup. This page asks a
+different question: once work is done, what can the product actually report? Vendor documents were
+read on 2026-12-25. Nothing was connected, bought or tested for this page.
 
 ## In short
 
@@ -78,8 +78,9 @@ None of them reports the purpose of the work.
   CLI's. Don't assume one does what the other does. Gemini CLI's telemetry includes prompts unless
   `logPrompts` is set to false. [Telemetry](https://geminicli.com/docs/cli/telemetry/)
 - **Devin Desktop.** An administrator's report gives compute units per day by person, session and
-  product. It shows `0` when a product's figure is *not available*, so a zero can't be trusted as
-  a zero. It is for Enterprise plans only; Teams and self-serve customers are refused.
+  product. For three of its five products (`devin`, `cascade` and `terminal`) it shows `0` when the
+  figure is *not available*, so a zero there can't be trusted as a zero. The other two are left
+  empty. It is for Enterprise plans only; Teams and self-serve customers are refused.
   [Consumption](https://docs.devin.ai/api-reference/v3/consumption/organizations-consumption-daily)
 - **Kiro.** An administrator sets up daily files or live events. Live events are best effort and
   can be lost, so use the daily report for totals. Credits it can't tie to a model are labeled
@@ -170,11 +171,11 @@ The harnesses on the matrix's watch list haven't been checked.
 - Effort is something we send. None of the documents we read promises to confirm what was used.
 - Anthropic has two reports. In the older one, use appears in about 30 minutes and cost is daily,
   and it needs an administrator's key. The newer one, a beta, usually updates within 4 hours and
-  can take
-  24. Claude Enterprise customers read it with an analytics key. The older report leaves out
-      Priority Tier costs, and the newer one counts them as zero because the commitment is billed
-      apart. [Older report](https://platform.claude.com/docs/en/manage-claude/usage-cost-api),
-      [newer report](https://platform.claude.com/docs/en/manage-claude/usage-cost-analytics-api)
+  can take up to 24 hours. Claude Enterprise customers read it with an analytics key. The older
+  report leaves out Priority Tier costs, and the newer one counts them as zero because the
+  commitment is billed apart. [Older
+  report](https://platform.claude.com/docs/en/manage-claude/usage-cost-api), [newer
+  report](https://platform.claude.com/docs/en/manage-claude/usage-cost-analytics-api)
 - Other sources: [OpenAI
   replies](https://developers.openai.com/api/reference/resources/chat/subresources/completions/methods/create),
   [OpenAI

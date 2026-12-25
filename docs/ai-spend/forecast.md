@@ -1,7 +1,8 @@
 # Saying what a job will probably cost, before it runs: forecast contract
 
-Status: draft (#347). The owner has settled the points marked *Decided*; the rest are open. Nothing here is built. It uses the words and rules
-of the [accounting contract](accounting.md). Code was read at `bc217f5` on 2026-12-25.
+Status: draft (#347). The owner has settled the points marked *Decided*; the rest are open.
+Nothing here is built. It uses the words and rules of the [accounting contract](accounting.md).
+Code was read at `bc217f5` on 2026-12-25.
 
 ## In short
 
@@ -25,7 +26,9 @@ probably cost.
 | **Actual** | What did it cost? | The accounts | No, it's history |
 
 A forecast is never permission. A low forecast doesn't raise a budget, and approving a forecast
-doesn't approve the spending or any action the job takes.
+doesn't approve the spending or any action the job takes. A job that passes its high figure keeps
+running and its owner is told. Stopping work
+because of cost is left to budgets and the monthly ceiling.
 
 ## What a forecast contains
 

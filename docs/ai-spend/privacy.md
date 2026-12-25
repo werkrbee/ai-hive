@@ -1,9 +1,9 @@
 # Who may see AI use and cost, and for how long: privacy contract
 
-Status: draft (#351). The owner has settled the points marked *Decided*; the rest are open. Nothing here is built, and publishing it grants
-nobody access and turns on no new collection. It covers the records in the
-[accounting](accounting.md) and [forecast](forecast.md) contracts. Code was read at `bc217f5` on
-2026-12-25.
+Status: draft (#351). The owner has settled the points marked *Decided*; the rest are open.
+Nothing here is built, and publishing it grants nobody access and turns on no new collection. It
+covers the records in the [accounting](accounting.md) and [forecast](forecast.md) contracts. Code
+was read at `bc217f5` on 2026-12-25.
 
 ## In short
 
@@ -45,9 +45,10 @@ isn't enough for a shared dashboard, which is why these rules come before #350 a
 
 ## Roles
 
-Suggested roles, each always tied to a scope. Scopes run from wide to narrow: customer (*tenant*),
-business unit, team, project or application, and a single job. A role in one team says nothing
-about another. Someone with no role sees nothing.
+We start with four roles: requester, lead, finance and auditor. The two marked "later" are
+suggestions, added when someone needs them. Each role is always tied to a scope. Scopes run from
+wide to narrow: customer (*tenant*), business unit, team, project or application, and a single
+job. A role in one team says nothing about another. Someone with no role sees nothing.
 
 | Role | Totals | Job by job | Forecasts | Invoices and shares | Who asked | Export |
 |---|---|---|---|---|---|---|
@@ -56,7 +57,7 @@ about another. Someone with no role sees nothing.
 | **Finance** | Their business units | No | Totals | Yes | No | Totals and invoices |
 | **Platform operator** (later) | Health and volume | Without cost | No | No | No | No |
 | **Auditor** | Assigned scope | Yes | Yes | Yes | Coded ID only | Yes, recorded |
-| **An agent** | No | Jobs it ran | Jobs it ran | No | No | No |
+| **An agent** (later) | No | Jobs it ran | Jobs it ran | No | No | No |
 
 - **Nobody gets content through a role.** That takes the exception below.
 - **"Who asked" is a coded ID**, such as `usr_…`, and only where a record already has one.
@@ -215,9 +216,11 @@ shown as out of date and not relied on.
 ## Decisions for the owner
 
 1. **Are these the right roles?**
-   *Decided 2026-12-25: start with requester, lead, finance and auditor,* and add the others when someone needs them.
+   *Decided 2026-12-25: start with requester, lead, finance and auditor,* and add the others when
+   someone needs them.
 2. **Should finance see individual jobs?** *Decided 2026-12-25: no.* They can ask an area's lead.
-3. **Is five the right smallest group?** *Decided 2026-12-25: yes, to start.* It is a common choice, not a proven one.
+3. **Is five the right smallest group?** *Decided 2026-12-25: yes, to start.* It is a common
+   choice, not a proven one.
 4. **Are 7 days for exports and 30 for content right?**
    *Decided 2026-12-25: yes, to start.* Both are starting points. The code allows
    up to 400 days for content today, so the limit would need tightening.
