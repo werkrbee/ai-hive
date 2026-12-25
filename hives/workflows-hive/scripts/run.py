@@ -1916,6 +1916,9 @@ class Engine:
         if direction is not None:
             raise EngineError(f"{kind} has no run to steer, so it takes no direction")
         by, reason = actor_id(by or self.actor), self.reason_for(decision, reason)
+        asks = item["present"].get("approval")
+        if kind != "package" and (sign is not None or (isinstance(asks, dict) and asks.get("identity") == "verified")):
+            self.genuine(item, ref)
         if kind != "package" and "approval" in item["present"]:  # one asked before approvers were named has none
             self.refuse_unnamed(item, decision, by, via, signing=sign is not None)
         verified = self.signed(item, decision, by, reason, via, sign) if sign is not None else None
@@ -1933,17 +1936,36 @@ class Engine:
         self.log(f"{'approve' if decision == 'approved' else 'deny'} {what} {item['id']}")
         return json.loads(self.item_path(item["id"]).read_text())
 
+    @staticmethod
+    def edited(item):
+        """What a person is told, wherever the queue is shown, of an item that waits on no run
+        and no longer gives its own ID, or None. Its ID is a digest of what it presents, so what
+        it says now isn't what was asked, and a signature covers only the ID."""
+        if not isinstance(item, dict) or item.get("kind") not in ("drift", "team", "quality", "package") \
+                or check_audit.intact(item):
+            return None
+        return "its contents no longer give its ID, so it was edited after it was written: don't go by what it says"
+
+    def genuine(self, item, ref):
+        """Refuse to take proof for item unless it is the one ref names and still says what was
+        asked. The queue folder can be written by those the proof is meant to stop: they could
+        show a person one request and have them sign another."""
+        if (note := self.edited(item)) is not None:
+            raise EngineError(f"item {item['id']} can't be answered with proof: {note}. Ask again for a new item")
+        if not item["id"].split(":", 1)[-1].startswith(ref.split(":", 1)[-1]):
+            raise EngineError(f"the queue file for {ref} holds another item, {item['id']}; it isn't answered")
+
     def signed(self, item, decision, by, reason, via, sign):
         """An answer's proof of who gave it, {method, key, signature}, from the signature sign
-        makes: what a person sees asked for is what is checked, before anything is recorded.
-        A signature that doesn't show it is refused when the item needs one."""
+        makes. The person is told what they sign, from the same item that was just checked
+        (genuine). The proof is checked before anything is recorded, and one that falls short
+        is refused when the item needs it."""
+        self.log(f"signing {decision} of {item['kind']} {item['id']}: {json.dumps(item['source'])}")
         try:
             msg = signed_answers.message(item["id"], decision, by, reason)
             signature = sign(msg)
         except signed_answers.SignatureError as err:  # nobody answered: a cancelled touch, say
             raise EngineError(f"nothing was signed, so {item['id']} isn't answered: {err}") from None
-        except UnicodeEncodeError:
-            raise EngineError("the reason has text that can't be written as UTF-8") from None
         asks = item["present"].get("approval")
         try:
             verified = signed_answers.verify(msg, signature, by, self.approvers)

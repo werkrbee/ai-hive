@@ -6,6 +6,7 @@ machine's own, and verifies them with no key attached.
 Run from the repo root:
   python3 -m unittest discover -s hives/workflows-hive/tests
 """
+import argparse
 import base64
 import contextlib
 import io
@@ -22,6 +23,7 @@ TESTS = Path(__file__).resolve().parent
 SCRIPTS = TESTS.parent / "scripts"
 sys.path[:0] = [str(SCRIPTS), str(TESTS)]
 import run as engine  # noqa: E402
+import review_queue  # noqa: E402
 import synthetic_keys as keys  # noqa: E402
 
 signed = engine.signed_answers
@@ -160,13 +162,37 @@ class KeysFile(Base):
                          (f"usr_a {keys.KIND.decode()} {key}\n", "must be an actor ID"),
                          (good.strip() + " Jane's key\n", "no comment"), ("# Jane\n", "no comment"),
                          (good.replace("namespaces", "cert-authority,namespaces"), "no other option"),
-                         (good.replace("sk-ssh-ed25519@openssh.com", "ssh-ed25519"), "isn't a public key"),
-                         (good.replace(key, "AAAA"), "isn't a public key"), (good.replace(key, "!"), "isn't a public key")):
+                         (good.replace("sk-ssh-ed25519@openssh.com", "ssh-ed25519"), "isn't a whole"),
+                         (good.replace(key, "AAAA"), "isn't a whole"), (good.replace(key, "!"), "isn't a whole"),
+                         (good.replace(key, base64.b64encode(keys.public("one") + b"x").decode()), "isn't a whole"),
+                         (good.replace(key, base64.b64encode(keys.public("one")[:30]).decode()), "isn't a whole"),
+                         (good.replace(key, base64.b64encode(keys.public("one")[:-8]).decode()), "isn't a whole")):
             with self.subTest(bad=bad[:40]):
                 code, out = self.check(keys.line("usr_z", "z"), bad)
                 self.assertEqual(code, 1)
                 self.assertIn("line 2: ", out)
                 self.assertIn(why, out)
+
+    def test_every_type_of_key_ssh_keygen_makes_is_whole_and_no_shorter_one_is(self):
+        for n, args in enumerate((["-t", "ed25519"], ["-t", "rsa", "-b", "2048"], ["-t", "ecdsa", "-b", "256"],
+                                  ["-t", "ecdsa", "-b", "384"], ["-t", "ecdsa", "-b", "521"])):
+            path = self.tmp / f"type-{n}"
+            subprocess.run(["ssh-keygen", "-q", *args, "-N", "", "-C", "", "-f", str(path)], check=True)
+            kind, key = path.with_suffix(".pub").read_text().split()[:2]
+            blob = base64.b64decode(key)
+            with self.subTest(kind=kind):
+                signed.check_key(kind, blob)
+                for bad in (blob[:-1], blob + b"\0", blob + b"\0\0\0\0", blob[:4 + len(kind)]):
+                    with self.assertRaises((ValueError, IndexError)):
+                        signed.check_key(kind, bad)
+        point, text = b"\4" + b"\1" * 64, lambda b: len(b).to_bytes(4, "big") + b
+        kind = "sk-ecdsa-sha2-nistp256@openssh.com"
+        signed.check_key(kind, b"".join(map(text, (kind.encode(), b"nistp256", point, b"ssh:"))))
+        for kind, *parts in ((kind, b"nistp256", point, b""), (kind, b"nistp256", point[:-1], b"ssh:"),
+                             (kind, b"nistp384", point, b"ssh:"), ("ssh-ed25519", b"\1" * 31),
+                             ("sk-ssh-ed25519@openssh.com", b"\1" * 33, b"ssh:")):
+            with self.subTest(kind=kind, parts=parts), self.assertRaises(ValueError):
+                signed.check_key(kind, b"".join(map(text, (kind.encode(), *parts))))
 
     def test_one_key_cant_answer_for_two_people(self):
         code, out = self.check(keys.line("usr_a", "one"), keys.line("usr_b", "one"))
@@ -273,8 +299,9 @@ class Answering(Base):
         for change, why in (({"decision": "approved"}, "doesn't match"), ({"reason": "yes"}, "doesn't match"),
                             ({"by": "usr_b"}, "isn't registered for usr_b"), ({"verified": None}, "isn't signed"),
                             ({"verified": dict(answer["verified"], method="ssh-sk-pin")}, "isn't what the signature shows"),
-                            ({"verified": dict(answer["verified"], extra=1)}, "isn't what the signature shows")):
-            with self.subTest(change=str(change)[:50]):
+                            ({"verified": dict(answer["verified"], extra=1)}, "isn't what the signature shows"),
+                            ({"reason": "\ud800"}, "can't be written as UTF-8")):
+            with self.subTest(change=ascii(change)[:50]):
                 refused = signed.refusal(VERIFIED, dict(item, answer=dict(answer, **change)), self.approvers)
                 self.assertEqual(refused[0], "not-verified")
                 self.assertIn(why, refused[1])
@@ -290,16 +317,64 @@ class Answering(Base):
         key.write_text("one")
         tool.write_text(f'#!/bin/sh\nexec "{sys.executable}" -B "{TESTS / "synthetic_keys.py"}" "$@"\n')
         tool.chmod(0o755)
-        script = ("import sys; sys.path.insert(0, sys.argv.pop(1)); import run; keys = sys.argv.pop(1); real = run.Engine; "
-                  "run.Engine = lambda *a, **k: real(*a, approvers=keys, **k); import review_queue; review_queue.main()")
-        argv = [sys.executable, "-B", "-c", script, str(SCRIPTS), str(self.approvers), "--state-dir", str(self.tmp / "runs"),
-                "approve", item, "--by", "usr_a"]
+        argv = [sys.executable, "-B", str(SCRIPTS / "review_queue.py"), "--approvers", str(self.approvers),
+                "--state-dir", str(self.tmp / "runs"), "approve", item, "--by", "usr_a"]
         code, out = test_queue.at_terminal(*argv)
         self.assertNotEqual(code, 0)
         self.assertIn("Answer it with review_queue.py and --key", out)
         code, out = test_queue.at_terminal(*argv, "--key", str(key), "--ssh-keygen", str(tool))
         self.assertEqual(code, 0, out)
+        self.assertIn(f"signing approved of drift {item}: ", out)
         self.assertEqual(self.e.item(item)["answer"]["verified"]["method"], "ssh-sk-touch")
+
+    # Whoever can write the queue folder mustn't be able to show one request and have another signed.
+
+    def test_an_edited_item_takes_no_proof_and_is_marked_wherever_it_is_shown(self):
+        item = self.ask()
+        path = self.e.item_path(item)
+        good = json.loads(path.read_text())
+        never = lambda m: self.fail("asked to sign")  # noqa: E731
+        for change in ({"source": dict(good["source"], result="harmless")}, {"present": dict(good["present"], summary="ok")},
+                       {"present": {"summary": "ok", "approval": dict(VERIFIED, identity="recorded")}},
+                       {"present": {"summary": "ok"}}, {"createdAt": "2030-01-01T00:00:00Z"}):
+            path.write_text(json.dumps(dict(good, **change)))
+            before = self.e.audit_path.read_bytes()
+            with self.subTest(change=str(change)[:60]):
+                with self.assertRaisesRegex(engine.EngineError, "can't be answered with proof: its contents no longer"):
+                    self.e.answer_item(item, "approved", "usr_a", sign=never)
+                self.assertEqual(self.e.audit_path.read_bytes(), before)
+                self.assertIn("edited since it was asked", review_queue.line(self.e.item(item)))
+                with contextlib.redirect_stdout(io.StringIO()) as out:
+                    review_queue.cmd_show(argparse.Namespace(id=item), self.e)
+                self.assertIn("warning: its contents no longer give its ID", out.getvalue())
+        path.write_text(json.dumps(good))
+        self.assertNotIn("edited", review_queue.line(self.e.item(item)))
+        self.e.answer_item(item, "approved", "usr_a", sign=keys.signer("one"))
+
+    def test_an_edited_verified_item_is_refused_unsigned_too(self):
+        item = self.ask()
+        path = self.e.item_path(item)
+        path.write_text(json.dumps(dict(json.loads(path.read_text()), createdAt="2030-01-01T00:00:00Z")))
+        with self.assertRaisesRegex(engine.EngineError, "can't be answered with proof"):
+            self.e.answer_item(item, "approved", "usr_a")
+
+    def test_a_file_that_holds_another_item_isnt_signed_for_the_one_asked(self):
+        shown, other = self.ask(result="harmless"), self.ask(result="harmful")
+        self.e.item_path(shown).write_bytes(self.e.item_path(other).read_bytes())
+        for ref in (shown, shown[7:19]):
+            with self.subTest(ref=ref), self.assertRaisesRegex(engine.EngineError, "holds another item"):
+                self.e.answer_item(ref, "approved", "usr_a", sign=lambda m: self.fail("asked to sign"))
+        self.assertEqual(self.e.item(other)["status"], "open")
+
+    def test_the_person_is_told_what_they_sign_before_the_key_asks(self):
+        said = []
+        self.e.log = said.append
+        item = self.ask(result="this-result")
+
+        def sign(message):
+            self.assertIn("this-result", said[-1])
+            return keys.signature("one", message)
+        self.e.answer_item(item, "approved", "usr_a", sign=sign)
 
 
 if __name__ == "__main__":

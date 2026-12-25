@@ -671,6 +671,9 @@ def main(argv=None):
         if name in ("request", "approval"):
             p.add_argument("--use", required=True, help="The use the approval covers, in a sentence")
             p.add_argument("--tenant", required=True, help="The tenant the approval covers, as an opaque ID")
+        if name == "approval":
+            p.add_argument("--approvers", metavar="PATH", default=str(signed_answers.KEYS_FILE),
+                           help="The keys people sign answers with (default: this hive's approvers file)")
         if name == "request":
             p.add_argument("--review", required=True,
                            help="The independent review of the team, such as a PR with its Patricia verdict")
@@ -725,7 +728,8 @@ def main(argv=None):
         print(f"asked: {item['id']}; one of its approvers ({', '.join(t['approval']['approvers'])}) answers it with "
               "review_queue.py approve or deny")
         return 0
-    held = approval(t, cfg, args.use, args.tenant, e.items(None), run.ENFORCED_LIMITS, audit=e.audit_path)
+    held = approval(t, cfg, args.use, args.tenant, e.items(None), run.ENFORCED_LIMITS, audit=e.audit_path,
+                    keys=args.approvers)
     for why in held:
         print(f"held: {why}")
     if not held:

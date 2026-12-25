@@ -652,6 +652,9 @@ def main(argv=None):
             p.add_argument("--record", action="store_true", help="Append the result to the evaluation's results.jsonl")
         if name in ("request", "approval"):
             p.add_argument("--use", required=True, help="The use the acceptance covers, in a sentence")
+        if name == "approval":
+            p.add_argument("--approvers", metavar="PATH", default=str(tm.signed_answers.KEYS_FILE),
+                           help="The keys people sign answers with (default: this hive's approvers file)")
         if name == "request":
             p.add_argument("--review", required=True, help="The independent review, such as a PR with its Patricia verdict")
     args = ap.parse_args(argv)
@@ -718,7 +721,7 @@ def main(argv=None):
             "report": report(q, cfg, found)})
         print(f"asked: {item['id']}; an adopter answers it with review_queue.py approve or deny")
         return 0
-    held = approval(q, cfg, args.use, e.items(None), audit=e.audit_path)
+    held = approval(q, cfg, args.use, e.items(None), audit=e.audit_path, keys=args.approvers)
     for why in held:
         print(f"held: {why}")
     if not held:

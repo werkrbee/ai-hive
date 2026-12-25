@@ -189,6 +189,13 @@ Apple's own `ssh-keychain.dylib` offers keys on a smart card or in Apple's hardw
 on a Mac, so nothing here depends on it. The signature's form is the same whichever tool made
 it. That a real key signs this way has still to be shown, when the first one is registered.
 
+**The person signs what they were shown.** The signature covers the item's ID, and only an
+item that still gives its ID says what was asked. Whoever can write the queue folder could
+otherwise show one request, have it signed, and put another back. So an answer that is signed,
+or that needs to be, is refused for an edited item or for a file that holds another item, and
+the command prints what is being signed from the item it checked. The queue marks an edited
+item wherever it is shown.
+
 **Touch has to be checked.** `ssh-keygen -Y verify` reports a good signature from a hardware
 key whether or not it was touched: OpenSSH 9.8 only prints the signature's flags when
 debugging (`sig_verify` in `ssh-keygen.c`), and a key can be made that needs no touch. The

@@ -145,7 +145,7 @@ class Server:
         if name in ("list_items", "show_item"):  # from the log, live; no item is rewritten (#542)
             revoked = self.e.revocations()
             notes = [f"{i['id']}: {note}" for i in (result if name == "list_items" else [result])
-                     if isinstance(i, dict) and (note := self.e.revocation(i, revoked))]
+                     if isinstance(i, dict) for note in (self.e.edited(i), self.e.revocation(i, revoked)) if note]
             if notes:
                 content.append({"type": "text", "text": "\n".join(notes)})
         if unreadable:  # the items listed are complete but for these, which a person should see
@@ -174,7 +174,7 @@ class Server:
                 schema["properties"]["direction"] = {
                     "type": "string", "title": "Direction (optional): what the agent should do next. "
                                                "With deny, the call is declined and the run carries on"}
-        note = self.e.revocation(item, self.e.revocations())
+        note = "; ".join(filter(None, (self.e.edited(item), self.e.revocation(item, self.e.revocations()))))
         reply = self.elicit(f"The review queue asks you to answer this {item['kind']}:\n\n"
                             f"{json.dumps({k: item.get(k) for k in ('id', 'source', 'agent', 'present')}, indent=2)}"
                             + (f"\n\nNote: {note}" if note else ""), schema)

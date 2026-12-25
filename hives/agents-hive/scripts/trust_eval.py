@@ -643,6 +643,8 @@ def main():
     for c in (pr, ask):
         c.add_argument("--state-dir", default=str(engine.DEFAULT_STATE_DIR), help="Where run records live")
         c.add_argument("--queue-dir", help="The review queue (default: queue/ beside --state-dir)")
+        c.add_argument("--approvers", metavar="PATH", default=str(engine.signed_answers.KEYS_FILE),
+                       help="The keys people sign answers with (default: this hive's approvers file)")
         c.add_argument("--audit", metavar="PATH", help="The audit log that backs its answers (default: audit.jsonl "
                                                        "beside the queue)")
         c.add_argument("--results", action="append", default=[], metavar="PATH",
@@ -657,7 +659,8 @@ def main():
             sys.exit(str(err))
         return 0
     audit = args.audit or (Path(args.queue_dir).expanduser().parent / "audit.jsonl" if args.queue_dir else None)
-    e = engine.Engine(args.state_dir, queue=args.queue_dir, audit=audit, log=lambda *a: None)
+    e = engine.Engine(args.state_dir, queue=args.queue_dir, audit=audit, log=lambda *a: None,
+                      approvers=args.approvers)
     if args.command == "ask-again":
         try:
             item = ask_again(e, args.result, args.finding, args.results)

@@ -609,6 +609,8 @@ class Backed(Promotion):
         self.edit(new, lambda i: i["answer"].pop("verified"))
         self.assertIn("no approval the audit log backs", self.held()[0])
         new = self.signed_again(result, "one")
+        with self.assertRaisesRegex(te.EvalError, "approved"):  # with the engine's own keys, it counts already
+            te.ask_again(self.engine, result)
         self.engine.approvers.write_text(keys.line(APPROVER, "two"))  # the first key was lost, and removed
         self.assertEqual(len(self.held()), 1)
         self.assertIn(f"{new} was approved without the proof", self.held()[0])
@@ -622,6 +624,14 @@ class Backed(Promotion):
         self.engine.answer_item(new, "approved", by=APPROVER, sign=keys.signer(key))
         self.assertEqual(self.held(), [])
         return new
+
+    def test_the_command_checks_against_the_keys_it_is_given(self):
+        with mock.patch("sys.argv", ["trust_eval.py", "promotion", "patricia", "--state-dir", str(self.tmp / "runs"),
+                                     "--approvers", str(self.tmp / "their-keys")]), \
+                mock.patch.object(te, "promotion", return_value=["held"]) as asked, \
+                contextlib.redirect_stderr(io.StringIO()):
+            te.main()
+        self.assertEqual(asked.call_args.args[1].approvers, self.tmp / "their-keys")
 
     def test_an_unsigned_denial_of_verified_drift_still_holds(self):
         self.named(identity="verified")

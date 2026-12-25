@@ -68,8 +68,11 @@ class SignatureError(Exception):
 
 def message(item_id, decision, by, reason=None):
     """What an answer's signature covers, as bytes."""
-    return check_audit.canonical({"item": item_id, "decision": decision, "by": by,
-                                  "reason": None if reason is None else check_audit.digest(reason)})
+    try:
+        return check_audit.canonical({"item": item_id, "decision": decision, "by": by,
+                                      "reason": None if reason is None else check_audit.digest(reason)})
+    except UnicodeEncodeError:
+        raise SignatureError("it has text that can't be written as UTF-8") from None
 
 
 # SSH's wire format: a string is its length, as four bytes, then its bytes.
@@ -125,6 +128,28 @@ def parsed(signature):
     return "\n".join([BEGIN, *lines, END, ""]), key, method
 
 
+def check_key(kind, blob):
+    """Raise ValueError unless blob is one whole public key of type kind."""
+    r = Reader(blob)
+    if kind not in KEY_TYPES or r.string() != kind.encode():
+        raise ValueError
+    parts = []
+    while r.data:
+        parts.append(r.string())
+    if kind in HARDWARE and not parts.pop():  # the application it was made for
+        raise ValueError
+    if "ecdsa" in kind:
+        curve = "nistp" + kind.split("nistp")[1][:3]
+        size = {"nistp256": 65, "nistp384": 97, "nistp521": 133}[curve]
+        good = len(parts) == 2 and parts[0] == curve.encode() and len(parts[1]) == size
+    elif kind == "ssh-rsa":
+        good = len(parts) == 2 and all(parts)
+    else:
+        good = len(parts) == 1 and len(parts[0]) == 32
+    if not good:
+        raise ValueError
+
+
 def fingerprint(key):
     """A public key blob's fingerprint, as ssh-keygen prints it."""
     return "SHA256:" + base64.b64encode(hashlib.sha256(key).digest()).decode().rstrip("=")
@@ -148,10 +173,9 @@ def read_keys(text):
             problems.append(f"line {n}: namespaces must be from {', '.join(NAMESPACES)}")
         try:
             blob = base64.b64decode(key, validate=True)
-            if kind not in KEY_TYPES or Reader(blob).string() != kind.encode():
-                raise ValueError
-        except ValueError:  # binascii's error is one
-            problems.append(f"line {n}: isn't a public key of a type this takes ({', '.join(KEY_TYPES)})")
+            check_key(kind, blob)
+        except (ValueError, IndexError):  # binascii's error is a ValueError
+            problems.append(f"line {n}: isn't a whole public key of a type this takes ({', '.join(KEY_TYPES)})")
             continue
         if owners.setdefault(blob, who) != who:
             problems.append(f"line {n}: {who}'s key is {owners[blob]}'s too, so it can't say which of them answered")

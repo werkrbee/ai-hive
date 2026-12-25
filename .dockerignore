@@ -12,6 +12,7 @@
 !hives/skills-hive/skills/patricia/SKILL.md
 !hives/rules-hive/rules/queen-charter/AGENTS.md
 !hives/agents-hive/passports
+!hives/agents-hive/lessons
 !hives/agents-hive/deploy/azure/render_config.py
 !hives/agents-hive/schema
 !hives/agents-hive/scripts/trust_eval.py
@@ -24,6 +25,7 @@
 !hives/workflows-hive/scripts/run.py
 !hives/workflows-hive/scripts/signed_answers.py
 !hives/knowledge-hive/scripts/check_audit.py
+!hives/knowledge-hive/scripts/check_knowledge.py
 !hives/observability-hive/scripts/signals.py
 !hives/observability-hive/scripts/check_signals.py
 !hives/observability-hive/scripts/export.py

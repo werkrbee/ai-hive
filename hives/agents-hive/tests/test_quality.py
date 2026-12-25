@@ -581,6 +581,15 @@ class Approval(Base):
         self.assertEqual(len(self.held()), len(before) - 1)
         self.assertFalse([h for h in self.held() if "acceptance" in h])
 
+    def test_the_approval_command_checks_against_the_keys_it_is_given(self):
+        with mock.patch.object(qm, "load_quality", lambda name: self.q), \
+                mock.patch.object(qm, "engine_module", lambda: engine), \
+                mock.patch.object(engine, "Engine", lambda: self.e), \
+                mock.patch.object(qm, "approval", return_value=["held"]) as asked, \
+                contextlib.redirect_stdout(io.StringIO()):
+            qm.main(["approval", NAME, "--use", USE, "--approvers", "their-keys"])
+        self.assertEqual(asked.call_args.kwargs["keys"], "their-keys")
+
     def test_the_request_command_presents_the_adopters(self):
         with mock.patch.object(qm, "load_quality", lambda name: self.q), \
                 mock.patch.object(qm, "engine_module", lambda: engine), \
@@ -609,6 +618,20 @@ class Approval(Base):
         self.assertFalse([h for h in self.held() if "acceptance" in h], self.held())
         self.e.approvers.write_text(keys.line(OWNER, "two"))
         self.assertTrue([h for h in self.held() if "a key that isn't registered" in h], self.held())
+
+    def test_the_candidates_drift_is_checked_against_the_same_keys(self):
+        path = self.passports / "barry" / "passport.json"
+        p = json.loads(path.read_text())
+        p["eval"]["approval"]["identity"] = "verified"
+        path.write_text(json.dumps(p))
+        [who] = p["eval"]["approval"]["approvers"]
+        self.e.approvers = self.tmp / "approvers"
+        self.e.approvers.write_text(keys.line(who, "one"))
+        drift = self.e.drift({"passport": "barry", "version": 7, "sha256": "a" * 64}, "r",
+                             {"summary": "synthetic", "approval": p["eval"]["approval"]})
+        self.assertTrue([h for h in self.held() if "candidate barry: drift" in h])
+        self.e.answer_item(drift["id"], "approved", by=who, sign=keys.signer("one"))
+        self.assertFalse([h for h in self.held() if "candidate barry: drift" in h], self.held())
 
     def test_the_candidates_trust_evaluation_holds_still_apply(self):
         self.record(self.judge().evaluate({t["id"]: good(t) for t in self.heldout}))

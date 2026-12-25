@@ -117,6 +117,13 @@ class Image(unittest.TestCase):
                 self.assertTrue(covers(sources, path), "no COPY line in the Dockerfile copies it")
                 self.assertTrue(covers(through, path), ".dockerignore keeps it out of the build")
 
+    def test_the_build_is_sent_everything_the_image_copies(self):
+        through = allowed((REPO / ".dockerignore").read_text(encoding="utf-8"))
+        for path in copied((HERE.parent / "Dockerfile").read_text(encoding="utf-8")):
+            with self.subTest(path=path):
+                self.assertTrue((REPO / path).exists(), "the repo doesn't have it")
+                self.assertTrue(covers(through, path), ".dockerignore keeps it out of the build")
+
     def test_the_check_sees_a_missing_file(self):
         self.assertTrue(covers(["a/b"], "a/b/c.json"))
         self.assertTrue(covers(["a/b/c.json"], "a/b/c.json"))
