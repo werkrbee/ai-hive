@@ -191,10 +191,12 @@ it. That a real key signs this way has still to be shown, when the first one is 
 
 **The person signs what they were shown.** The signature covers the item's ID, and only an
 item that still gives its ID says what was asked. Whoever can write the queue folder could
-otherwise show one request, have it signed, and put another back. So an answer that is signed,
-or that needs to be, is refused for an edited item or for a file that holds another item, and
-the command prints what is being signed from the item it checked. The queue marks an edited
-item wherever it is shown.
+otherwise show one request, have it signed, and put another back. So an answer, signed or not,
+is refused for an edited item or for a file that holds another item. A signed one takes the
+item's whole ID, since another item can be made whose ID starts the same, and the command
+prints what is being signed from the item it checked. The queue marks an edited item wherever
+it is shown. The ID doesn't cover the agent a drift item names, so an answer's entry takes that
+from the audit log.
 
 **Touch has to be checked.** `ssh-keygen -Y verify` reports a good signature from a hardware
 key whether or not it was touched: OpenSSH 9.8 only prints the signature's flags when

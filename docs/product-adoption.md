@@ -126,7 +126,8 @@ requires it:
 To ask for more than a typed ID, set `identity` to `verified` and keep your approvers' public
 keys in a file of your own. Give it to `review_queue.py`, `team.py approval`, `quality.py
 approval`, `trust_eval.py` and `roster.py` as `--approvers PATH`, and to an engine you embed as
-`Engine(approvers=PATH)`. Each answer is then signed with a security key
+`Engine(approvers=PATH)`. `review_queue.py` takes it with `approve` and `deny`, or before
+the subcommand. Each answer is then signed with a security key
 ([Signing an answer](../hives/agents-hive/README.md#signing-an-answer)). Upgrade everything
 that reads the audit log first, and keep the file where the agents can't write.
 

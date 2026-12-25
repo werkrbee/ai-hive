@@ -315,13 +315,15 @@ brew install openssh
 "$(brew --prefix)/bin/ssh-keygen" -t ed25519-sk -C "" -f ~/.ssh/ai-hive-answers     # touch the key
 echo "usr_7f3a namespaces=\"queue-answer@ai-hive\" $(cut -d' ' -f1,2 ~/.ssh/ai-hive-answers.pub)"  # its line
 python3 ../workflows-hive/scripts/signed_answers.py                            # check the file
-python3 ../workflows-hive/scripts/review_queue.py approve <id> --by usr_7f3a \
+python3 ../workflows-hive/scripts/review_queue.py show <id>                      # read it, and take its whole ID
+python3 ../workflows-hive/scripts/review_queue.py approve <whole-id> --by usr_7f3a \
   --key ~/.ssh/ai-hive-answers --ssh-keygen "$(brew --prefix)/bin/ssh-keygen"  # touch it again
 ```
 
 `approve` and `deny` print what is being signed, from the item's own contents, before the key
-asks for a touch: read that line. They refuse an item that was edited after it was asked, and
-`list` and `show` mark one.
+asks for a touch: read that line. They refuse an item that was edited after it was asked,
+signed or not, and `list` and `show` mark one. A signed answer takes the item's whole ID,
+since another item can be made whose ID starts the same.
 
 Signing has been tested with synthetic keys only, not yet with a real one. Whoever approves
 the pull request confirms with the key's holder that it was made on a device, because

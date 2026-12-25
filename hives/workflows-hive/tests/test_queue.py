@@ -849,6 +849,47 @@ class Corrupt(Base):
         with self.assertRaises(ValueError):  # what decides on items stops at a corrupt file
             self.engine.items(None)
 
+    def test_an_edited_package_request_takes_no_answer(self):
+        item = self.engine.package_request({"name": "web-discovery", "version": "1.0.0"}, "sha256:" + "c" * 64, "u",
+                                           "shared", "the web team", {})
+        self.engine.item_path(item["id"]).write_text(json.dumps(dict(item, source=dict(item["source"], use="v"))))
+        with self.assertRaisesRegex(engine.EngineError, "can't be answered: its contents"):
+            self.engine.answer_item(item["id"], "approved")
+
+    def test_what_decides_names_a_file_it_cant_read(self):
+        for path in self.engine.queue_dir.glob("*.json"):
+            path.unlink()
+        drift = self.engine.drift({"passport": "barry", "version": 8, "sha256": "e" * 64}, "r", {})
+        path = self.engine.item_path(drift["id"])
+        for change in ([], "x", *({k: v for k, v in drift.items() if k != gone}
+                                  for gone in ("id", "kind", "status", "createdAt")),
+                       dict(drift, createdAt=5), dict(drift, kind="approval", source=["x"]),
+                       dict(drift, kind="approval", source={}), dict(drift, kind="escalation", source={"runId": 5})):
+            path.write_text(json.dumps(change))
+            with self.subTest(change=str(change)[:60]), \
+                    self.assertRaisesRegex(engine.ItemUnreadable, f"{path.name} can't be read as an item"):
+                self.engine.items(None)
+        path.write_text(json.dumps(dict(drift, status=5)))
+        self.assertEqual(len(self.engine.items(None)), 1)  # the log's answer decides, not the status
+
+    def test_nothing_in_a_queue_file_reaches_the_terminal_as_a_control(self):
+        self.assertEqual(review_queue.plain("a\x1b[8mb\nc\u202ed\x9b\ud800 é"), "a\\x1b[8mb\\nc\\u202ed\\x9b\\ud800 é")
+        for name in ("d" * 64, "e" * 64):
+            self.engine.item_path("sha256:" + name).write_text(json.dumps(
+                {"id": "sha256:" + name, "kind": "team", "status": "open", "createdAt": "2026-12-12T00:00:00Z", "expiresAt": None,
+                 "source": {"team": "a\x1b[8m", "version": 1, "config": "c", "use": "u", "tenant": "t\x1b[8m"}, "present": {}}
+                if name[0] == "d" else {"id": "x\x1b[8m"}))
+        self.engine.item_path("sha256:" + "f" * 64).write_text(json.dumps(
+            {"id": "sha256:" + "f" * 64, "kind": "approval", "status": "open", "createdAt": "2026-12-12T00:00:00Z",
+             "expiresAt": None, "present": {}, "source": {"runId": "\x1b[8m", "step": "s"}}))
+        (self.engine.queue_dir / "x\x1b[8m.json").write_text("{")
+        with contextlib.redirect_stdout(io.StringIO()) as out:
+            review_queue.cmd_list(argparse.Namespace(all=True), self.engine)
+        self.assertIn("unreadable queue file x\\x1b[8m.json", out.getvalue())
+        self.assertNotIn("\x1b", out.getvalue())
+        self.assertIn("team a\\x1b[8m v1", out.getvalue())
+        self.assertIn("edited since it was asked", out.getvalue())
+
     def test_the_mcp_lists_survive_a_corrupt_file(self):
         self.start()
         result = self.request("tools/call", {"name": "list_items", "arguments": {}})
@@ -1068,8 +1109,13 @@ class Corrupt(Base):
         holds promotion until a person answers it (agents-hive's trust_eval.py)."""
         drift = self.engine.drift({"passport": "barry", "version": 8, "sha256": "e" * 64}, "eval_2026-12-01",
                                   {"baseline": 12, "runs": [9]})
-        self.edit(drift["id"], lambda item: item["source"].pop("finding"))
-        self.assertIn("passport barry v8: drift", review_queue.line(self.engine.item(drift["id"])))
+        old = dict(drift, source={k: v for k, v in drift["source"].items() if k != "finding"})
+        old["id"] = engine.check_audit.digest({k: old[k] for k in ("kind", "source", "present", "createdAt")})
+        self.engine.item_path(drift["id"]).unlink()
+        self.engine.write(self.engine.item_path(old["id"]), old)  # as the engine wrote one then
+        drift = old
+        line = review_queue.line(self.engine.item(drift["id"]))
+        self.assertTrue(line.endswith("passport barry v8: drift"), line)
         self.assertIsNone(engine.malformed(self.engine.item(drift["id"])))
         self.engine.answer_item(drift["id"], "denied", reason="still below its baseline")
         self.assertEqual("answered", self.engine.item(drift["id"])["status"])

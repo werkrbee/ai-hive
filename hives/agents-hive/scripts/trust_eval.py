@@ -444,14 +444,18 @@ def promotion(persona, e, results=()):
         p = passport(persona)
     except EvalError as err:
         return [str(err)]
-    return refusals(p, e.items(None), results, audit=e.audit_path, keys=e.approvers)
+    try:
+        items = e.items(None)
+    except engine.EngineError as err:  # a file that may hold a denial
+        return [str(err)]
+    return refusals(p, items, results, audit=e.audit_path, keys=e.approvers)
 
 
 def refusals(p, items, results=(), *, audit, both=False, keys=engine.signed_answers.KEYS_FILE):
     """What holds the checked passport p back from promotion, given the review queue's
-    items, more results files, the audit log and the approvers' keys, as promotion decides. It reads only what it
-    is given, so a read-only view (roster.py) reaches the same answer without settling the
-    queue.
+    items, more results files, the audit log and the approvers' keys, as promotion decides.
+    It reads only what it is given, so a read-only view (roster.py) reaches the same answer
+    without settling the queue.
 
     A finding is looked up in the queue it was sent to. So with results, the drift checked is
     theirs, and the repo's is checked by a call without them, with the local queue: deploy.sh

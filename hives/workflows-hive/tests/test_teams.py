@@ -416,6 +416,16 @@ class Gate(TeamBase):
             tm.main(["approval", TEAM, "--use", USE, "--tenant", "tenant-a", "--approvers", "their-keys"])
         self.assertEqual(asked.call_args.kwargs["keys"], "their-keys")
 
+    def test_the_approval_command_holds_on_a_file_it_cant_read(self):
+        team = self.team()
+        self.e.queue_dir.mkdir(parents=True, exist_ok=True)
+        (self.e.queue_dir / "bad.json").write_text("[]")
+        with mock.patch.object(tm, "load_team", lambda name: team), \
+                mock.patch.object(tm, "engine_module", lambda: engine), \
+                mock.patch.object(engine, "Engine", lambda: self.e), contextlib.redirect_stdout(io.StringIO()) as out:
+            self.assertEqual(tm.main(["approval", TEAM, "--use", USE, "--tenant", "tenant-a"]), 1)
+        self.assertIn("held: queue file bad.json can't be read", out.getvalue())
+
     def test_the_request_command_presents_the_teams_approvers(self):
         team = self.team()
         with mock.patch.object(tm, "load_team", lambda name: team), \
@@ -496,7 +506,7 @@ class Gate(TeamBase):
         path = self.e.item_path(asked["id"])
         genuine = path.read_bytes()
         path.write_text(json.dumps(dict(asked, source=dict(asked["source"], use="read a README", tenant="sandbox"))))
-        with self.assertRaisesRegex(engine.EngineError, "can't be answered with proof"):
+        with self.assertRaisesRegex(engine.EngineError, "can't be answered: its contents"):
             self.e.answer_item(asked["id"], "approved", by=APPROVER, sign=keys.signer("one"))
         path.write_bytes(genuine)
         with self.assertRaisesRegex(engine.EngineError, "is waiting for a person"):
