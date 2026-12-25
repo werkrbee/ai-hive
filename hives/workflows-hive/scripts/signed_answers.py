@@ -31,6 +31,7 @@ import binascii
 import hashlib
 import importlib.util
 import re
+import shutil
 import struct
 import subprocess
 import sys
@@ -262,6 +263,17 @@ def weak(method):
             "signed it" if method == "ssh-key" else f"its approval doesn't take a signature made by {method}")
 
 
+def works(line):
+    """Whether ssh-keygen can read the key on an approvers file's line. check_key sees that a
+    key is whole, and this that it can be one: that its point is on its curve, for one."""
+    kind, key = line.split()[-2:]
+    try:
+        return subprocess.run(["ssh-keygen", "-l", "-f", "-"], input=f"{kind} {key}\n".encode(),
+                              capture_output=True, timeout=30).returncode == 0
+    except (OSError, subprocess.TimeoutExpired):
+        return False
+
+
 def main(argv=None):
     args = sys.argv[1:] if argv is None else argv
     path = Path(args[0]) if args else KEYS_FILE
@@ -269,6 +281,11 @@ def main(argv=None):
         keys, problems = read_keys(path.read_text(encoding="utf-8"))
     except (OSError, UnicodeDecodeError) as err:
         keys, problems = [], [f"can't be read ({type(err).__name__})"]
+    if keys and shutil.which("ssh-keygen") is None:
+        problems.append("ssh-keygen isn't on PATH, so its keys can't be checked")
+    else:
+        problems += [f"{who}'s key {fingerprint(blob)} isn't one ssh-keygen can read" for who, _, blob, line in keys
+                     if not works(line)]
     for p in problems:
         print(f"FAIL  {path.name}: {p}")
     if not problems:

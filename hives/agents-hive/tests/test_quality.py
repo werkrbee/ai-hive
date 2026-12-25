@@ -590,6 +590,25 @@ class Approval(Base):
             qm.main(["approval", NAME, "--use", USE, "--approvers", "their-keys"])
         self.assertEqual(asked.call_args.kwargs["keys"], "their-keys")
 
+    def test_an_edited_request_takes_no_answer(self):
+        item = self.e.quality_request(self.q, self.config(), USE, {"approval": qm.presented(self.q)})
+        path = self.e.item_path(item["id"])
+        path.write_text(json.dumps(dict(item, source=dict(item["source"], use="something else"))))
+        with self.assertRaisesRegex(engine.EngineError, "can't be answered: its contents"):
+            self.e.answer_item(item["id"], "approved", by=OWNER)
+        path.write_text(json.dumps(dict(item, agent={"passport": "barry"})))
+        with self.assertRaisesRegex(engine.EngineError, "can't be answered: its agent"):
+            self.e.answer_item(item["id"], "approved", by=OWNER)
+
+    def test_the_approval_command_holds_on_a_file_it_cant_read(self):
+        self.e.queue_dir.mkdir(parents=True, exist_ok=True)
+        (self.e.queue_dir / "bad.json").write_text("[]")
+        with mock.patch.object(qm, "load_quality", lambda name: self.q), \
+                mock.patch.object(qm, "engine_module", lambda: engine), \
+                mock.patch.object(engine, "Engine", lambda: self.e), contextlib.redirect_stdout(io.StringIO()) as out:
+            self.assertEqual(qm.main(["approval", NAME, "--use", USE]), 1)
+        self.assertIn("held: queue file bad.json can't be read", out.getvalue())
+
     def test_the_request_command_presents_the_adopters(self):
         with mock.patch.object(qm, "load_quality", lambda name: self.q), \
                 mock.patch.object(qm, "engine_module", lambda: engine), \

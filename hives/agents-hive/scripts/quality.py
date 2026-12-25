@@ -721,7 +721,12 @@ def main(argv=None):
             "report": report(q, cfg, found)})
         print(f"asked: {item['id']}; an adopter answers it with review_queue.py approve or deny")
         return 0
-    held = approval(q, cfg, args.use, e.items(None), audit=e.audit_path, keys=args.approvers)
+    try:
+        items = e.items(None)
+    except run.EngineError as err:  # a file that may hold a denial
+        print(f"held: {err}")
+        return 1
+    held = approval(q, cfg, args.use, items, audit=e.audit_path, keys=args.approvers)
     for why in held:
         print(f"held: {why}")
     if not held:

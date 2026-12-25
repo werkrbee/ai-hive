@@ -625,6 +625,12 @@ class Backed(Promotion):
         self.assertEqual(self.held(), [])
         return new
 
+    def test_a_queue_file_that_cant_be_read_holds_promotion(self):
+        self.engine.queue_dir.mkdir(parents=True, exist_ok=True)
+        (self.engine.queue_dir / "bad.json").write_text("[]")
+        [problem] = te.promotion("patricia", self.engine)
+        self.assertIn("queue file bad.json can't be read", problem)
+
     def test_the_command_checks_against_the_keys_it_is_given(self):
         with mock.patch("sys.argv", ["trust_eval.py", "promotion", "patricia", "--state-dir", str(self.tmp / "runs"),
                                      "--approvers", str(self.tmp / "their-keys")]), \

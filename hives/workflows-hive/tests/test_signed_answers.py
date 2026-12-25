@@ -18,6 +18,7 @@ import sys
 import tempfile
 import unittest
 from pathlib import Path
+from unittest import mock
 
 TESTS = Path(__file__).resolve().parent
 SCRIPTS = TESTS.parent / "scripts"
@@ -199,6 +200,24 @@ class KeysFile(Base):
         self.assertEqual(code, 1)
         self.assertIn("usr_b's key is usr_a's too", out)
 
+    def test_a_key_that_is_whole_but_cant_be_one_is_refused(self):
+        def text(b):
+            return len(b).to_bytes(4, "big") + b
+        for kind, *parts in (("ecdsa-sha2-nistp256", b"nistp256", b"\4" + b"\1" * 64), ("ssh-rsa", b"\1", b"\1")):
+            blob = b"".join(map(text, (kind.encode(), *parts)))
+            signed.check_key(kind, blob)  # it looks whole
+            code, out = self.check(keys.line("usr_a", "one"),
+                                   f'usr_b namespaces="{signed.NAMESPACE}" {kind} {base64.b64encode(blob).decode()}\n')
+            with self.subTest(kind=kind):
+                self.assertEqual((code, out.count("FAIL")), (1, 1), out)
+                self.assertIn("usr_b's key SHA256:", out)
+
+    def test_keys_cant_be_called_valid_without_ssh_keygen(self):
+        with mock.patch.dict(os.environ, PATH=str(self.tmp)):
+            code, out = self.check(keys.line("usr_a", "one"))
+            self.assertEqual((code, "ssh-keygen isn't on PATH" in out), (1, True), out)
+            self.assertEqual(self.check()[0], 0, "a file with no key needs none")
+
     def test_a_missing_file_fails(self):
         with contextlib.redirect_stdout(io.StringIO()) as out:
             self.assertEqual(signed.main([str(self.tmp / "none")]), 1)
@@ -317,8 +336,8 @@ class Answering(Base):
         key.write_text("one")
         tool.write_text(f'#!/bin/sh\nexec "{sys.executable}" -B "{TESTS / "synthetic_keys.py"}" "$@"\n')
         tool.chmod(0o755)
-        argv = [sys.executable, "-B", str(SCRIPTS / "review_queue.py"), "--approvers", str(self.approvers),
-                "--state-dir", str(self.tmp / "runs"), "approve", item, "--by", "usr_a"]
+        argv = [sys.executable, "-B", str(SCRIPTS / "review_queue.py"), "--state-dir", str(self.tmp / "runs"),
+                "approve", item, "--by", "usr_a", "--approvers", str(self.approvers)]
         code, out = test_queue.at_terminal(*argv)
         self.assertNotEqual(code, 0)
         self.assertIn("Answer it with review_queue.py and --key", out)
@@ -340,7 +359,7 @@ class Answering(Base):
             path.write_text(json.dumps(dict(good, **change)))
             before = self.e.audit_path.read_bytes()
             with self.subTest(change=str(change)[:60]):
-                with self.assertRaisesRegex(engine.EngineError, "can't be answered with proof: its contents no longer"):
+                with self.assertRaisesRegex(engine.EngineError, "can't be answered: its contents no longer"):
                     self.e.answer_item(item, "approved", "usr_a", sign=never)
                 self.assertEqual(self.e.audit_path.read_bytes(), before)
                 self.assertIn("edited since it was asked", review_queue.line(self.e.item(item)))
@@ -351,20 +370,48 @@ class Answering(Base):
         self.assertNotIn("edited", review_queue.line(self.e.item(item)))
         self.e.answer_item(item, "approved", "usr_a", sign=keys.signer("one"))
 
-    def test_an_edited_verified_item_is_refused_unsigned_too(self):
+    def test_an_edited_item_is_refused_unsigned_too_even_when_it_no_longer_asks_for_proof(self):
         item = self.ask()
         path = self.e.item_path(item)
-        path.write_text(json.dumps(dict(json.loads(path.read_text()), createdAt="2030-01-01T00:00:00Z")))
-        with self.assertRaisesRegex(engine.EngineError, "can't be answered with proof"):
+        path.write_text(json.dumps(dict(json.loads(path.read_text()), present={"summary": "ok"})))
+        with self.assertRaisesRegex(engine.EngineError, "can't be answered: its contents"):
             self.e.answer_item(item, "approved", "usr_a")
 
     def test_a_file_that_holds_another_item_isnt_signed_for_the_one_asked(self):
         shown, other = self.ask(result="harmless"), self.ask(result="harmful")
         self.e.item_path(shown).write_bytes(self.e.item_path(other).read_bytes())
-        for ref in (shown, shown[7:19]):
-            with self.subTest(ref=ref), self.assertRaisesRegex(engine.EngineError, "holds another item"):
-                self.e.answer_item(ref, "approved", "usr_a", sign=lambda m: self.fail("asked to sign"))
+        for ref in (shown, shown[7:], shown[7:19]):
+            for sign in (lambda m: self.fail("asked to sign"), None):
+                with self.subTest(ref=ref, sign=sign), self.assertRaisesRegex(engine.EngineError, "holds another item"):
+                    self.e.answer_item(ref, "approved", "usr_a", sign=sign)
         self.assertEqual(self.e.item(other)["status"], "open")
+
+    def test_signing_takes_the_whole_id(self):
+        item = self.ask()
+        for ref in (item[7:15], item[:-1], item[7:-1]):
+            with self.subTest(ref=ref), self.assertRaisesRegex(engine.EngineError, "give the whole ID") as refused:
+                self.e.answer_item(ref, "approved", "usr_a", sign=lambda m: self.fail("asked to sign"))
+            self.assertNotIn(item, str(refused.exception), "it doesn't hand over an ID nobody read")
+        self.e.answer_item(item[7:], "approved", "usr_a", sign=keys.signer("one"))
+
+    def test_a_field_the_id_doesnt_cover_cant_be_edited_unseen(self):
+        self.e.drift(dict(AGENT, passport="barry"), "other", {})  # another agent's, first in the log
+        item = self.ask(dict(VERIFIED, identity="recorded"))
+        path = self.e.item_path(item)
+        good = json.loads(path.read_text())
+        for change, why in (({"reviewed": "security says it's safe"}, "fields the queue doesn't write"),
+                            ({"agent": dict(good["agent"], passport="barry")}, "its agent isn't the one"),
+                            ({"agent": dict(good["agent"], version=99)}, "its agent isn't the one"),
+                            ({"agent": None}, "its agent isn't the one"), ({"agent": "patricia"}, "its agent isn't the one")):
+            path.write_text(json.dumps(dict(good, **change)))
+            with self.subTest(change=str(change)[:50]):
+                self.assertIn("edited since it was asked", review_queue.line(self.e.item(item)))
+                with self.assertRaisesRegex(engine.EngineError, "can't be answered: .*" + why):
+                    self.e.answer_item(item, "approved", "usr_a")
+        path.write_text(json.dumps(dict(good, agent=dict(good["agent"], sha256="f" * 64))))
+        self.e.answer_item(item, "approved", "usr_a")
+        entry = json.loads(self.e.audit_path.read_text().splitlines()[-1])
+        self.assertEqual((entry["kind"], entry["agent"]), ("drift.answered", good["agent"]), "as the log named it")
 
     def test_the_person_is_told_what_they_sign_before_the_key_asks(self):
         said = []

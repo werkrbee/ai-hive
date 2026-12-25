@@ -186,6 +186,11 @@ class EngineError(Exception):
     """A plan, policy, input or command the engine refuses. The CLI prints it and exits 1."""
 
 
+class ItemUnreadable(EngineError, ValueError):
+    """A queue file that can't be read as an item. What decides on the queue stops at it, with
+    its name, since it may hold a denial (items)."""
+
+
 class ExpiryUnreadable(EngineError):
     """A paused run whose expiry time can't be read (expire_if_due). Showing the queue lists
     its item as unreadable and goes on; any other refusal, such as an audit log that can't be
@@ -200,6 +205,8 @@ ITEM_SOURCE = {"approval": ("runId", "step"), "escalation": ("runId", "ask"),
                "quality": ("quality", "version", "config", "use"),
                "package": ("package", "version", "config", "use", "scope", "audience")}
 ITEM_PRESENT = {"escalation": ("question",)}
+# Every field new_item writes: any other was added since.
+ITEM_WRITTEN = {*ITEM_FIELDS, "agent", "expiresAt", "answer"}
 
 
 def malformed(item):
@@ -1844,10 +1851,22 @@ class Engine:
 
     def items(self, status="open"):
         """The queue's items with status (all of them for None), oldest first, each brought
-        up to date with its run."""
+        up to date with its run. Raises ItemUnreadable at a file that isn't an item."""
         found = []
         for path in sorted(self.queue_dir.glob("*.json")):
-            item = self.settle(json.loads(path.read_text()))
+            try:
+                item = json.loads(path.read_text())
+                # A status that isn't text is no reason to stop: the audit log's answer decides (#549).
+                if not isinstance(item, dict) or not all(k in item for k in ("id", "kind", "status")) \
+                        or not isinstance(item.get("createdAt"), str):
+                    raise ValueError("it has no id, kind or status, or no createdAt as text")
+                if item["kind"] in ("approval", "escalation") and (
+                        not isinstance(item.get("source"), dict) or not isinstance(item["source"].get("runId"), str)):
+                    raise ValueError("its source names no run")
+            except ValueError as err:
+                raise ItemUnreadable(f"queue file {path.name} can't be read as an item ({err}), and it may hold a "
+                                     f"denial: {CAUTION}") from None
+            item = self.settle(item)
             if status is None or item["status"] == status:
                 found.append(item)
         return sorted(found, key=lambda i: i["createdAt"])
@@ -1916,9 +1935,7 @@ class Engine:
         if direction is not None:
             raise EngineError(f"{kind} has no run to steer, so it takes no direction")
         by, reason = actor_id(by or self.actor), self.reason_for(decision, reason)
-        asks = item["present"].get("approval")
-        if kind != "package" and (sign is not None or (isinstance(asks, dict) and asks.get("identity") == "verified")):
-            self.genuine(item, ref)
+        self.genuine(item, ref, whole=sign is not None)
         if kind != "package" and "approval" in item["present"]:  # one asked before approvers were named has none
             self.refuse_unnamed(item, decision, by, via, signing=sign is not None)
         verified = self.signed(item, decision, by, reason, via, sign) if sign is not None else None
@@ -1926,7 +1943,7 @@ class Engine:
                   **({"verified": verified} if verified else {})}
         proof = check_audit.logged_proof(verified)
         if kind == "drift":
-            self.append_audit({"kind": "drift.answered", "agent": item["agent"], "item": item["id"],
+            self.append_audit({"kind": "drift.answered", "agent": self.agent_asked_about(item), "item": item["id"],
                                "decision": decision, "by": by, "via": via}, verified=proof)
         else:
             self.append_anchored({"kind": f"{kind}.answered", kind: item["source"]["config"], "item": item["id"],
@@ -1939,21 +1956,49 @@ class Engine:
     @staticmethod
     def edited(item):
         """What a person is told, wherever the queue is shown, of an item that waits on no run
-        and no longer gives its own ID, or None. Its ID is a digest of what it presents, so what
-        it says now isn't what was asked, and a signature covers only the ID."""
-        if not isinstance(item, dict) or item.get("kind") not in ("drift", "team", "quality", "package") \
-                or check_audit.intact(item):
+        and isn't as the engine wrote it, or None. Its ID is a digest of what it asks and
+        presents, so when it no longer gives it, what it says isn't what was asked, and a
+        signature covers only the ID. The ID leaves out the other fields, so those are held to
+        what new_item writes: no more of them, and the agent the source names."""
+        if not isinstance(item, dict) or item.get("kind") not in ("drift", "team", "quality", "package"):
             return None
-        return "its contents no longer give its ID, so it was edited after it was written: don't go by what it says"
+        if not check_audit.intact(item):
+            what = "its contents no longer give its ID"
+        elif extra := sorted(set(item) - ITEM_WRITTEN):
+            what = f"it has fields the queue doesn't write ({', '.join(map(ascii, extra))})"
+        else:
+            agent, source = item.get("agent"), item.get("source")
+            if item["kind"] != "drift":
+                same = agent is None
+            else:
+                same = isinstance(agent, dict) and isinstance(source, dict) and all(
+                    agent.get(k) == source.get(k) for k in ("passport", "version"))
+            if same:
+                return None
+            what = "its agent isn't the one it asks about"
+        return f"{what}, so it was edited after it was written: don't go by what it says"
 
-    def genuine(self, item, ref):
-        """Refuse to take proof for item unless it is the one ref names and still says what was
-        asked. The queue folder can be written by those the proof is meant to stop: they could
-        show a person one request and have them sign another."""
+    def genuine(self, item, ref, whole):
+        """Refuse an answer to item unless it is the one ref names and still says what was
+        asked. The queue folder can be written by those an answer is meant to stop: they could
+        show a person one request and have them answer another. whole, for a signed answer,
+        takes nothing short of the whole ID: another item can be made that starts the same."""
         if (note := self.edited(item)) is not None:
-            raise EngineError(f"item {item['id']} can't be answered with proof: {note}. Ask again for a new item")
-        if not item["id"].split(":", 1)[-1].startswith(ref.split(":", 1)[-1]):
+            raise EngineError(f"item {item['id']} can't be answered: {note}. Ask again for a new item")
+        hexes = ref.split(":", 1)[-1]
+        if not item["id"].split(":", 1)[-1].startswith(hexes):
             raise EngineError(f"the queue file for {ref} holds another item, {item['id']}; it isn't answered")
+        if whole and len(hexes) != 64:
+            raise EngineError(f"{ref} is the start of an ID, and another item can be made to start the same: to sign, "
+                              "give the whole ID of the item you read, as review_queue.py show prints it")
+
+    def agent_asked_about(self, item):
+        """The agent a drift item is about, for its answer's entry: as the audit log named it
+        when it was asked, since the item's own copy isn't covered by its ID. An item the log
+        doesn't name keeps its own, and its answer counts for nothing anyway."""
+        entries, _ = check_audit.chained_entries(self.audit_path)
+        return next((e["agent"] for e in entries or [] if e.get("item") == item["id"]
+                     and e.get("kind") in ("drift", "eval.flagged") and "agent" in e), item["agent"])
 
     def signed(self, item, decision, by, reason, via, sign):
         """An answer's proof of who gave it, {method, key, signature}, from the signature sign

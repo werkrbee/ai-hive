@@ -47,6 +47,12 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 import run as engine  # noqa: E402
 
 
+def plain(text):
+    """text with every character that doesn't print shown as its escape, so that nothing in a
+    queue file can move the cursor, hide what follows it or reorder it at the terminal."""
+    return "".join(c if c.isprintable() else ascii(c)[1:-1] for c in text)
+
+
 def summary(item):
     source = item["source"]
     # present is what a person needs to judge the item. An item whose file lacks it, or holds
@@ -97,12 +103,12 @@ def cmd_list(args, e):
     items, unreadable = e.readable_items(None if args.all else "open")
     revoked = e.revocations()  # read live: a revocation after the item was asked shows too (#542)
     for item in items:
-        text = line(item)
+        text = plain(line(item))
         if e.revocation(item, revoked) and ", revoked: " not in text:
             text += ", a release of this configuration was revoked: see show"  # maybe not for this use
         print(text)
     for bad in unreadable:
-        print(f"unreadable queue file {bad['file']}: {bad['problem']}; {engine.CAUTION}")
+        print(plain(f"unreadable queue file {bad['file']}: {bad['problem']}; {engine.CAUTION}"))
     if not items and not unreadable:
         print("the queue is empty" if args.all else "nothing is waiting for a person")
     return 1 if unreadable else 0
@@ -173,8 +179,10 @@ def main():
                                 "with deny, the call is declined and the run carries on. Only an open run "
                                 "(an agent's loop) takes direction")
             p.add_argument("--key", metavar="FILE",
-                           help="Sign the answer with this SSH key. An item that needs a verified identity takes "
+                           help="Sign the answer with this SSH key, given the item's whole ID. An item that needs a verified identity takes "
                                 "only a security key's signature")
+            p.add_argument("--approvers", metavar="PATH", default=argparse.SUPPRESS,  # taken before it too
+                           help="The keys people sign answers with (default: agents-hive's approvers file)")
             p.add_argument("--ssh-keygen", metavar="PATH",
                            default=os.environ.get("WORKFLOWS_HIVE_SSH_KEYGEN", "ssh-keygen"),
                            help="The ssh-keygen that signs, when the one on PATH can't use a security key "
