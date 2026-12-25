@@ -541,13 +541,15 @@ def presented(q):
     return {"approvers": q["roles"]["adopter"], "identity": q["identity"]}
 
 
-def approval(q, cfg, use, items, adapter="checkout", qdir=QUALITY_DIR, passports_dir=PASSPORTS_DIR, *, audit):
+def approval(q, cfg, use, items, adapter="checkout", qdir=QUALITY_DIR, passports_dir=PASSPORTS_DIR, *, audit,
+             keys=tm.signed_answers.KEYS_FILE):
     """What holds the use back, given the review queue's items, or [] when it is accepted.
     Missing or stale evidence holds it, as does an answer from anyone but an adopter who
     isn't also an evaluator; nothing here opens it. audit is the audit log, whose
     quality.requested entries say which request is the latest; while it can't say
-    (check_audit.unordered), the use is held."""
-    held = []
+    (check_audit.unordered), the use is held. keys is the approvers file, which a verified
+    acceptance's signature is checked against."""
+    items, held = ck.check_audit.usable(items)
     met, gives, says = boundary(q, adapter)
     if not met:
         held.append(f"the use requires {q['requires']} separation, but {says}")
@@ -565,7 +567,8 @@ def approval(q, cfg, use, items, adapter="checkout", qdir=QUALITY_DIR, passports
         if "eval" in p:
             try:
                 held += [f"candidate {persona}: {why}"
-                         for why in te.refusals(te.passport(persona, passports_dir=passports_dir), items, audit=audit)]
+                         for why in te.refusals(te.passport(persona, passports_dir=passports_dir), items, audit=audit,
+                                                keys=keys)]
             except te.EvalError as e:
                 held.append(f"candidate {persona}: {e}")
     asked = [i for i in items if i["kind"] == "quality" and i["source"].get("quality") == q["quality"]
@@ -593,9 +596,9 @@ def approval(q, cfg, use, items, adapter="checkout", qdir=QUALITY_DIR, passports
     elif answer.get("by") in q["roles"]["evaluator"] or answer.get("by") not in q["roles"]["adopter"]:
         held.append(f"its acceptance {latest['id']} was answered by {answer.get('by')}, who isn't one of its "
                     "adopters; an evaluator's own result, or anyone else's word, isn't business acceptance")
-    elif ck.check_audit.refusal(presented(q), answer.get("by")):
+    elif (proof := tm.signed_answers.refusal(presented(q), latest, keys)[1]):
         held.append(f"its acceptance {latest['id']} was answered without the proof of who gave it that identity "
-                    "needs, and nothing can verify that yet")
+                    f"needs: {proof}; ask again with quality.py request")
     return held
 
 
@@ -649,6 +652,9 @@ def main(argv=None):
             p.add_argument("--record", action="store_true", help="Append the result to the evaluation's results.jsonl")
         if name in ("request", "approval"):
             p.add_argument("--use", required=True, help="The use the acceptance covers, in a sentence")
+        if name == "approval":
+            p.add_argument("--approvers", metavar="PATH", default=str(tm.signed_answers.KEYS_FILE),
+                           help="The keys people sign answers with (default: this hive's approvers file)")
         if name == "request":
             p.add_argument("--review", required=True, help="The independent review, such as a PR with its Patricia verdict")
     args = ap.parse_args(argv)
@@ -715,11 +721,13 @@ def main(argv=None):
             "report": report(q, cfg, found)})
         print(f"asked: {item['id']}; an adopter answers it with review_queue.py approve or deny")
         return 0
-    held = approval(q, cfg, args.use, e.items(None), audit=e.audit_path)
+    held = approval(q, cfg, args.use, e.items(None), audit=e.audit_path, keys=args.approvers)
     for why in held:
         print(f"held: {why}")
     if not held:
         print(f"{q['quality']} v{q['version']} is accepted for {args.use!r} ({cfg})")
+        if q["identity"] == "verified":
+            print(f"note: {tm.signed_answers.LIMIT}")
     return 1 if held else 0
 
 

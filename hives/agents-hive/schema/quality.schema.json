@@ -78,7 +78,7 @@
       }
     },
     "identity": {
-      "description": "What an adopter's answer must prove: recorded takes the by in the audit log; verified needs proof of who answered, which nothing can give yet, so it holds. An evaluation that requires independent separation needs verified.",
+      "description": "What an adopter's answer must prove: recorded takes the by in the audit log; verified needs the answer signed with a security key the approvers file lists. An evaluation that requires independent separation needs verified.",
       "enum": ["recorded", "verified"]
     },
     "requires": {

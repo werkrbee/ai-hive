@@ -178,7 +178,7 @@ def refused_by(persona):
     return []
 
 
-def entry(persona, items, results, ledgers, shared, ceilings, month, now, audit):
+def entry(persona, items, results, ledgers, shared, ceilings, month, now, audit, approvers):
     """One agent's row: everything the listing shows, from its passport and the files given."""
     path = HIVE / "passports" / persona / "passport.json"
     problems = vp.check(path)
@@ -202,7 +202,7 @@ def entry(persona, items, results, ledgers, shared, ceilings, month, now, audit)
         base = p["eval"]["baseline"]
         row["eval"] = {"suite": p["eval"]["suite"], "threshold": p["eval"]["threshold"],
                        "baseline": {"met": base["met"], "of": base["of"], "result": base["result"].split("#", 1)[1]}}
-        refused = te.refusals(p, items, results, audit=audit, both=True)
+        refused = te.refusals(p, items, results, audit=audit, both=True, keys=approvers)
         row["promotion"] = {"state": "held" if refused else "passes", "refusals": refused}
         row["evaluations"] = [{"id": e["id"], "at": e.get("at"), "outcome": e.get("outcome"),
                                "pins": e["eval"].get("pins"), "commit": e["eval"].get("commit"),
@@ -229,16 +229,18 @@ def entry(persona, items, results, ledgers, shared, ceilings, month, now, audit)
 
 
 def roster(queue_dir=DEFAULT_QUEUE, results=(), ledgers=None, ceilings=None, month=None, now=None, shared=(),
-           audit=None):
+           audit=None, approvers=None):
     """Every agent's row. ledgers are each agent's own, by persona, and shared the ledgers
     several agents share. now is a UTC datetime, by default the present; month defaults to
-    its. audit is the log that backs the queue's answers, by default the one beside it."""
+    its. audit is the log that backs the queue's answers, by default the one beside it, and
+    approvers the keys they are signed with, by default the hive's."""
     audit = Path(audit or Path(queue_dir).parent / "audit.jsonl").expanduser()
     now = now or datetime.now(timezone.utc)
     month = month or now.strftime("%Y-%m")
     items = queue(queue_dir)
     stamp = now.strftime("%Y-%m-%dT%H:%M:%SZ")
-    return [entry(persona, items, list(results), ledgers or {}, list(shared), ceilings or {}, month, stamp, audit)
+    return [entry(persona, items, list(results), ledgers or {}, list(shared), ceilings or {}, month, stamp, audit,
+                  approvers or te.engine.signed_answers.KEYS_FILE)
             for persona in personas()]
 
 
@@ -311,6 +313,8 @@ def main(argv=None):
     commands[1].add_argument("persona")
     for c in commands:
         c.add_argument("--queue-dir", default=str(DEFAULT_QUEUE), help="The workflows-hive review queue")
+        c.add_argument("--approvers", metavar="PATH",
+                       help="The keys people sign answers with (default: this hive's approvers file)")
         c.add_argument("--audit", metavar="PATH",
                        help="The audit log that backs its answers (default: audit.jsonl beside the queue)")
         c.add_argument("--results", action="append", default=[], metavar="PATH",
@@ -343,7 +347,8 @@ def main(argv=None):
             raise RosterError(f"no passport at passports/{args.persona}/passport.json")
     except RosterError as err:
         sys.exit(str(err))
-    rows = roster(args.queue_dir, args.results, ledgers, ceilings, args.month, shared=shared, audit=args.audit)
+    rows = roster(args.queue_dir, args.results, ledgers, ceilings, args.month, shared=shared, audit=args.audit,
+                  approvers=args.approvers)
     if args.command == "show":
         [row] = [r for r in rows if r["passport"] == args.persona]
         print(json.dumps(row, indent=2) if args.json else "\n".join(detail(row)))

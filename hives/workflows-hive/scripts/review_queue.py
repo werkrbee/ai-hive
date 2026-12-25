@@ -17,6 +17,12 @@ attached to an interactive terminal, or when it runs inside an engine run. That 
 lock: on one machine an agent with a shell can get around both, so each answer's audit
 entry records who answered and how (via), as evidence.
 
+A team, quality or drift item whose approval says "identity": "verified" needs an answer
+signed with a security key that agents-hive's approvers file lists (signed_answers.py):
+--key names its key file, and the key asks for a touch. Apple's ssh-keygen can check such a
+signature and can't make one, so --ssh-keygen names another, such as Homebrew's OpenSSH.
+It prints what is being signed before the key asks, and refuses an item that was edited.
+
 Standard library only. (It isn't named queue.py, which would shadow Python's own queue
 module for run.py beside it.)
 
@@ -26,6 +32,7 @@ Usage:
   python3 scripts/review_queue.py approve ID [--direction TEXT] [--by ACTOR-ID]
   python3 scripts/review_queue.py deny ID --reason TEXT [--direction TEXT] [--by ACTOR-ID]
   python3 scripts/review_queue.py answer ID --text TEXT [--by ACTOR-ID]
+  approve and deny also take --key FILE [--ssh-keygen PATH], to sign the answer
 
 ID is an item's ID (sha256:...), or its first 8 or more hex digits. The queue lives in
 queue/ beside --state-dir (default: ~/.local/state/workflows-hive/queue).
@@ -79,6 +86,8 @@ def line(item):
                 f"malformed: {problem or 'its source is incomplete'}; see show")
     if problem is not None and ", malformed: " not in text:
         text += f", malformed: {problem}; see show"
+    if problem is None and engine.Engine.edited(item):
+        text += ", edited since it was asked: see show"
     return text
 
 
@@ -102,6 +111,8 @@ def cmd_list(args, e):
 def cmd_show(args, e):
     item = e.item(args.id)
     print(json.dumps(item, indent=2))
+    if note := e.edited(item):
+        print(f"warning: {note}")
     if note := e.revocation(item, e.revocations()):  # from the log, live; the item isn't rewritten
         print(f"note: {note}")
     return 0
@@ -110,8 +121,10 @@ def cmd_show(args, e):
 def answer(decision, text_of=lambda args: None, reason_of=lambda args: None):
     def cmd(args, e):
         engine.answering_here("cli")
+        key = getattr(args, "key", None)
         result = e.answer_item(args.id, decision, args.by, reason_of(args), text_of(args), "cli",
-                               getattr(args, "direction", None))
+                               getattr(args, "direction", None),
+                               (lambda msg: engine.signed_answers.sign(msg, key, args.ssh_keygen)) if key else None)
         if "runId" in result:
             print(json.dumps({k: result[k] for k in ("runId", "status", "pending", "result", "error")}, indent=2))
         else:
@@ -136,6 +149,8 @@ def main():
     ap.add_argument("--workflows-dir", default=str(engine.WORKFLOWS_DIR), help="Where plans live")
     ap.add_argument("--contracts-dir", default=str(engine.CONTRACTS_DIR), help="Where execution contracts live")
     ap.add_argument("--audit", metavar="PATH", help="The audit log (default: audit.jsonl beside --state-dir)")
+    ap.add_argument("--approvers", metavar="PATH", default=str(engine.signed_answers.KEYS_FILE),
+                    help="The keys people sign answers with (default: agents-hive's approvers file)")
     sub = ap.add_subparsers(dest="command", required=True)
     ls = sub.add_parser("list", help="List the items waiting for a person")
     ls.add_argument("--all", action="store_true", help="Include answered and expired items")
@@ -157,13 +172,21 @@ def main():
                            help="What the agent should do next, given to its model with the call's result; "
                                 "with deny, the call is declined and the run carries on. Only an open run "
                                 "(an agent's loop) takes direction")
+            p.add_argument("--key", metavar="FILE",
+                           help="Sign the answer with this SSH key. An item that needs a verified identity takes "
+                                "only a security key's signature")
+            p.add_argument("--ssh-keygen", metavar="PATH",
+                           default=os.environ.get("WORKFLOWS_HIVE_SSH_KEYGEN", "ssh-keygen"),
+                           help="The ssh-keygen that signs, when the one on PATH can't use a security key "
+                                "(default: $WORKFLOWS_HIVE_SSH_KEYGEN)")
         if name == "answer":
             p.add_argument("--text", required=True, help="The answer, recorded in the run for its agent")
     args = ap.parse_args()
 
     try:
         e = engine.Engine(args.state_dir, args.workflows_dir, args.contracts_dir, audit=args.audit,
-                          actor=os.environ.get("WORKFLOWS_HIVE_ACTOR"), queue=args.queue_dir)
+                          actor=os.environ.get("WORKFLOWS_HIVE_ACTOR"), queue=args.queue_dir,
+                          approvers=args.approvers)
         sys.exit(COMMANDS[args.command](args, e))
     except engine.EngineError as err:
         sys.exit(str(err))

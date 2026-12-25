@@ -351,7 +351,8 @@ def held(name, target, use, scope, audience, items, hives=HIVES, targets=export_
         out.append(f"the audit log fails its check ({problems[0]}{more}); new use is held until a person "
                    f"looks at it with knowledge-hive's check_audit.py, as plugins-hive's README says under "
                    f"\"{RECOVERY}\"")
-    out += queue_tampered(name, cfg, items, entries)
+    items, unusable = ck.check_audit.usable(items)
+    out += unusable + queue_tampered(name, cfg, items, entries)
     mine = in_request_order(asked(items, name, cfg, use, scope, audience), entries, cfg)
     latest = mine[-1] if mine else None
     answer = (latest or {}).get("answer") or {}
@@ -362,7 +363,7 @@ def held(name, target, use, scope, audience, items, hives=HIVES, targets=export_
                   and i["source"].get("config") != cfg and (i.get("answer") or {}).get("decision") == "approved"]
         if others:
             out.append(f"an approval exists for other contents ({others[-1]['source']['version']}, "
-                       f"{others[-1]['id'][:19]}…); something changed since, so it doesn't carry over, "
+                       f"{str(others[-1].get('id'))[:19]}…); something changed since, so it doesn't carry over, "
                        "whatever the version says")
     elif latest["status"] == "open":
         out.append(f"its approval {latest['id']} is waiting for a person")

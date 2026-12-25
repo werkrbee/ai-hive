@@ -289,10 +289,51 @@ and drift has to be asked about again. It never voids a baseline, since `approva
 one of the pins. A denial of drift holds whoever gave it.
 
 `identity` is `recorded`, which takes the `by` in the log as it is typed, or `verified`,
-which needs proof of who answered. Nothing can verify that yet (#448), so a `verified` use
-is held. A `verified` team needs every evaluated member's passport to say it too, and a
+which needs the answer signed with a security key ("Signing an answer", below). A
+`verified` team needs every evaluated member's passport to say it too, and a
 quality evaluation its candidate's; one that requires `independent` separation must be
 `verified`. The design is in [`design/approvers.md`](design/approvers.md).
+
+### Signing an answer
+
+A `verified` item takes only an answer signed at the person's terminal with an SSH key that
+is held on a security key and reports a touch, a PIN or a biometric. The keys that may sign
+are in [`approvers`](approvers), one to a line, in OpenSSH's allowed-signers format:
+
+```
+usr_7f3a namespaces="queue-answer@ai-hive" sk-ssh-ed25519@openssh.com AAAA…
+```
+
+The file starts empty: nobody can give a verified answer until a key is added in a reviewed
+pull request. It takes no comments, which often hold a name, and no other option. Checking a
+signature needs any `ssh-keygen` from OpenSSH 8.2 or later, and no key attached. Making one
+needs an `ssh-keygen` that can use a security key. Apple's can't by itself, so on a Mac
+install Homebrew's OpenSSH and name it:
+
+```bash
+brew install openssh
+"$(brew --prefix)/bin/ssh-keygen" -t ed25519-sk -C "" -f ~/.ssh/ai-hive-answers     # touch the key
+echo "usr_7f3a namespaces=\"queue-answer@ai-hive\" $(cut -d' ' -f1,2 ~/.ssh/ai-hive-answers.pub)"  # its line
+python3 ../workflows-hive/scripts/signed_answers.py                            # check the file
+python3 ../workflows-hive/scripts/review_queue.py approve <id> --by usr_7f3a \
+  --key ~/.ssh/ai-hive-answers --ssh-keygen "$(brew --prefix)/bin/ssh-keygen"  # touch it again
+```
+
+`approve` and `deny` print what is being signed, from the item's own contents, before the key
+asks for a touch: read that line. They refuse an item that was edited after it was asked, and
+`list` and `show` mark one.
+
+Signing has been tested with synthetic keys only, not yet with a real one. Whoever approves
+the pull request confirms with the key's holder that it was made on a device, because
+software can make a key that says it is of the hardware type.
+
+The signature covers the item, the decision, who answers and the reason, and is checked again
+each time the use is. So removing a key stops everything it approved from counting, until the
+use is requested, or the drift asked about, again and signed with a key still listed. A key
+in a file or an agent can sign too: the log records which key it was, and it never counts as
+`verified`, since software can use it with nobody there. A signature shows that a listed key
+signed. It doesn't show that the right key is listed or that the check ran unmodified, so it
+is as strong as the control over who can change the checkout.
 
 ### When an answer to drift stops counting
 

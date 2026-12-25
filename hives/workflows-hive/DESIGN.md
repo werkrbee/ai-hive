@@ -378,6 +378,13 @@ ID covers what it presents, so the engine reads the list there without knowing w
 is for. It refuses anyone else and writes `answer.refused`; what the item is for checks the
 answer again, against its own definition.
 
+A signed answer has `verified`: the `method`, the key's fingerprint as `key`, and the
+`signature` itself, whose digest is in the audit entry. The engine checks the signature
+before it records anything, and looks again at the item's status after the person has signed,
+since that can take a while. A cancelled touch records nothing. What is signed is canonical
+JSON with the `item`, the `decision`, `by` and the digest of the `reason`, or `null`, in the
+SSH signature namespace `queue-answer@ai-hive` (`scripts/signed_answers.py`).
+
 An item no run waits on, drift or a team, quality or package request, takes its ID from
 the digest of its kind, source, presentation and `createdAt`, so an edit to any of them
 shows. `createdAt` is to the second, so the same request made twice in one second would

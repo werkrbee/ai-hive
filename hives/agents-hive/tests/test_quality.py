@@ -32,6 +32,7 @@ def load(path, name):
 qm = load(HIVE / "scripts" / "quality.py", "quality")
 engine = qm.engine_module()
 audit = load(REPO_ROOT / "hives" / "knowledge-hive" / "scripts" / "check_audit.py", "check_audit")
+keys = load(REPO_ROOT / "hives" / "workflows-hive" / "tests" / "synthetic_keys.py", "synthetic_keys")
 signals = load(REPO_ROOT / "hives" / "observability-hive" / "scripts" / "check_signals.py", "check_signals")
 NAME = "brief-usefulness"
 OWNER, MAINTAINER = "usr_example_owner", "usr_example_maintainer"
@@ -361,7 +362,8 @@ class Approval(Base):
 
     def held(self, use=USE, items=None):
         return qm.approval(self.q, self.config(), use, self.e.items(None) if items is None else items,
-                           qdir=self.qdir, passports_dir=self.passports, audit=self.e.audit_path)
+                           qdir=self.qdir, passports_dir=self.passports, audit=self.e.audit_path,
+                           keys=self.e.approvers)
 
     def archive(self):
         """Archive the audit log as a person does: the log and its approval anchor move
@@ -579,6 +581,15 @@ class Approval(Base):
         self.assertEqual(len(self.held()), len(before) - 1)
         self.assertFalse([h for h in self.held() if "acceptance" in h])
 
+    def test_the_approval_command_checks_against_the_keys_it_is_given(self):
+        with mock.patch.object(qm, "load_quality", lambda name: self.q), \
+                mock.patch.object(qm, "engine_module", lambda: engine), \
+                mock.patch.object(engine, "Engine", lambda: self.e), \
+                mock.patch.object(qm, "approval", return_value=["held"]) as asked, \
+                contextlib.redirect_stdout(io.StringIO()):
+            qm.main(["approval", NAME, "--use", USE, "--approvers", "their-keys"])
+        self.assertEqual(asked.call_args.kwargs["keys"], "their-keys")
+
     def test_the_request_command_presents_the_adopters(self):
         with mock.patch.object(qm, "load_quality", lambda name: self.q), \
                 mock.patch.object(qm, "engine_module", lambda: engine), \
@@ -589,7 +600,7 @@ class Approval(Base):
         with self.assertRaisesRegex(engine.EngineError, "isn't one of those who may answer"):
             self.e.answer_item(item["id"], "approved", by="usr_other")
 
-    def test_a_verified_acceptance_holds_since_nothing_can_verify_yet(self):
+    def test_a_verified_acceptance_counts_only_when_signed(self):
         path = self.passports / "barry" / "passport.json"
         p = json.loads(path.read_text())
         p["eval"]["approval"]["identity"] = "verified"
@@ -601,6 +612,26 @@ class Approval(Base):
         item = self.e.quality_request(self.q, self.config(), USE, {"approval": qm.presented(self.q)})
         with self.assertRaisesRegex(engine.EngineError, "needs proof of who answers it"):
             self.e.answer_item(item["id"], "approved", by=OWNER)
+        self.e.approvers = self.tmp / "approvers"
+        self.e.approvers.write_text(keys.line(OWNER, "one"))
+        self.e.answer_item(item["id"], "approved", by=OWNER, sign=keys.signer("one"))
+        self.assertFalse([h for h in self.held() if "acceptance" in h], self.held())
+        self.e.approvers.write_text(keys.line(OWNER, "two"))
+        self.assertTrue([h for h in self.held() if "a key that isn't registered" in h], self.held())
+
+    def test_the_candidates_drift_is_checked_against_the_same_keys(self):
+        path = self.passports / "barry" / "passport.json"
+        p = json.loads(path.read_text())
+        p["eval"]["approval"]["identity"] = "verified"
+        path.write_text(json.dumps(p))
+        [who] = p["eval"]["approval"]["approvers"]
+        self.e.approvers = self.tmp / "approvers"
+        self.e.approvers.write_text(keys.line(who, "one"))
+        drift = self.e.drift({"passport": "barry", "version": 7, "sha256": "a" * 64}, "r",
+                             {"summary": "synthetic", "approval": p["eval"]["approval"]})
+        self.assertTrue([h for h in self.held() if "candidate barry: drift" in h])
+        self.e.answer_item(drift["id"], "approved", by=who, sign=keys.signer("one"))
+        self.assertFalse([h for h in self.held() if "candidate barry: drift" in h], self.held())
 
     def test_the_candidates_trust_evaluation_holds_still_apply(self):
         self.record(self.judge().evaluate({t["id"]: good(t) for t in self.heldout}))

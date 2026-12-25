@@ -20,8 +20,8 @@
 # Usage:
 #   ./assurance.sh list    <resource-group> [--all]
 #   ./assurance.sh show    <resource-group> ID
-#   ./assurance.sh approve <resource-group> ID [--by ACTOR-ID]
-#   ./assurance.sh deny    <resource-group> ID --reason TEXT [--by ACTOR-ID]
+#   ./assurance.sh approve <resource-group> ID [--by ACTOR-ID] [--key FILE [--ssh-keygen PATH]]
+#   ./assurance.sh deny    <resource-group> ID --reason TEXT [--by ACTOR-ID] [--key FILE [--ssh-keygen PATH]]
 #   ./assurance.sh ask-again <resource-group> RESULT-ID [--finding not-run]
 #   ./assurance.sh check   <resource-group>    # each audit log against its immutable copy
 # Needs: az login, as someone who can read the data account's key; check also needs

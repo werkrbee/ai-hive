@@ -18,8 +18,9 @@ from pathlib import Path
 from unittest import mock
 
 SCRIPTS = Path(__file__).resolve().parent.parent / "scripts"
-sys.path.insert(0, str(SCRIPTS))
+sys.path[:0] = [str(SCRIPTS), str(Path(__file__).resolve().parent)]
 import run as engine  # noqa: E402
+import synthetic_keys as keys  # noqa: E402
 
 tm = engine.team_module()
 TEAM = "review-team"
@@ -405,6 +406,16 @@ class Gate(TeamBase):
         self.e.answer_item(asked["id"], "approved", by=APPROVER)
         self.assertEqual(self.lead()["team"]["tenant"], "tenant-a")
 
+    def test_the_approval_command_checks_against_the_keys_it_is_given(self):
+        team = self.team()
+        with mock.patch.object(tm, "load_team", lambda name: team), \
+                mock.patch.object(tm, "engine_module", lambda: engine), \
+                mock.patch.object(engine, "Engine", lambda: self.e), \
+                mock.patch.object(tm, "approval", return_value=["held"]) as asked, \
+                contextlib.redirect_stdout(io.StringIO()):
+            tm.main(["approval", TEAM, "--use", USE, "--tenant", "tenant-a", "--approvers", "their-keys"])
+        self.assertEqual(asked.call_args.kwargs["keys"], "their-keys")
+
     def test_the_request_command_presents_the_teams_approvers(self):
         team = self.team()
         with mock.patch.object(tm, "load_team", lambda name: team), \
@@ -433,7 +444,7 @@ class Gate(TeamBase):
         self.e.answer_item(self.ask()["id"], "approved", by=APPROVER)
         self.assertEqual(self.lead()["team"]["tenant"], "tenant-a")
 
-    def test_a_verified_team_holds_since_nothing_can_verify_yet(self):
+    def test_a_verified_team_opens_only_on_a_signed_answer_whose_key_is_still_listed(self):
         members = json.loads((self.teams / TEAM / "team.json").read_text())["members"]
         for m in members:
             path = self.passports / m["passport"] / "passport.json"
@@ -448,8 +459,85 @@ class Gate(TeamBase):
         with self.assertRaisesRegex(engine.EngineError, "without the proof of who gave it"):
             self.lead()
         asked = self.e.team_request(self.team(), self.config(), USE, "tenant-a", {"approval": self.team()["approval"]})
+        self.e.approvers = self.tmp / "approvers"
+        self.e.approvers.write_text(keys.line(APPROVER, "one"))
         with self.assertRaisesRegex(engine.EngineError, "needs proof of who answers it"):
             self.e.answer_item(asked["id"], "approved", by=APPROVER)
+        said = []
+        self.e.log = said.append
+        self.e.answer_item(asked["id"], "approved", by=APPROVER, sign=keys.signer("one"))
+        self.assertEqual(self.lead()["team"]["tenant"], "tenant-a")
+        self.assertTrue([s for s in said if engine.signed_answers.LIMIT in s])
+        self.e.approvers.write_text("")
+        with self.assertRaisesRegex(engine.EngineError, "no key is registered for .*; ask again with team.py request"):
+            self.lead()
+
+    def verified(self):
+        """The team and its evaluated members ask for proof, with APPROVER's key registered."""
+        members = json.loads((self.teams / TEAM / "team.json").read_text())["members"]
+        for m in members:
+            path = self.passports / m["passport"] / "passport.json"
+            p = json.loads(path.read_text())
+            if "eval" in p:
+                p["eval"]["approval"]["identity"] = "verified"
+                path.write_text(json.dumps(p))
+                m["sha256"] = engine.load_script("agents-hive", "validate_passports").digest(p)
+        self.edit(members=members, approval={"approvers": [APPROVER], "identity": "verified"})
+        self.evidence()
+        self.e.approvers = self.tmp / "approvers"
+        self.e.approvers.write_text(keys.line(APPROVER, "one"))
+
+    def test_a_request_dressed_up_for_the_person_and_put_back_never_opens(self):
+        """The queue folder's writer asks for a harmful use, edits the item to look harmless, has
+        it signed, and restores it: the signature covers only the ID (#572's review)."""
+        self.verified()
+        harmful = "give the agent production write access"
+        asked = self.e.team_request(self.team(), self.config(), harmful, "tenant-prod", {"approval": self.team()["approval"]})
+        path = self.e.item_path(asked["id"])
+        genuine = path.read_bytes()
+        path.write_text(json.dumps(dict(asked, source=dict(asked["source"], use="read a README", tenant="sandbox"))))
+        with self.assertRaisesRegex(engine.EngineError, "can't be answered with proof"):
+            self.e.answer_item(asked["id"], "approved", by=APPROVER, sign=keys.signer("one"))
+        path.write_bytes(genuine)
+        with self.assertRaisesRegex(engine.EngineError, "is waiting for a person"):
+            self.lead("tenant-prod", harmful)
+
+    def test_a_members_drift_is_checked_against_the_same_keys(self):
+        self.verified()
+        asked = self.e.team_request(self.team(), self.config(), USE, "tenant-a", {"approval": self.team()["approval"]})
+        self.e.answer_item(asked["id"], "approved", by=APPROVER, sign=keys.signer("one"))
+        passport, sha = engine.load_passport("patricia", self.passports)
+        drift = self.e.drift({"passport": "patricia", "version": passport["version"], "sha256": sha}, "2026-12-04-patricia-eval",
+                             {"summary": "fell", "approval": passport["eval"]["approval"]})
+        with self.assertRaisesRegex(engine.EngineError, "member patricia: drift .* holds promotion"):
+            self.lead()
+        self.e.answer_item(drift["id"], "approved", by=APPROVER, sign=keys.signer("one"))
+        self.assertEqual(self.lead()["team"]["tenant"], "tenant-a")
+
+    def test_a_signed_answer_and_its_log_entry_must_agree(self):
+        self.evidence()
+        self.e.approvers = self.tmp / "approvers"
+        self.e.approvers.write_text(keys.line(APPROVER, "one"))
+        item = self.e.answer_item(self.ask()["id"], "approved", by=APPROVER, sign=keys.signer("one"))
+        self.lead()
+        for proof in (None, dict(item["answer"]["verified"], method="ssh-sk-pin"), "\ud800",
+                      dict(item["answer"]["verified"], signature="\ud800")):
+            answer = {k: v for k, v in item["answer"].items() if k != "verified"}
+            self.e.item_path(item["id"]).write_text(json.dumps(dict(item, answer=dict(answer, verified=proof))))
+            with self.subTest(proof=str(proof)[:30].encode("ascii", "replace")), \
+                    self.assertRaisesRegex(engine.EngineError, "no matching team.answered entry"):
+                self.lead()
+
+    def test_an_item_that_cant_be_read_holds_the_team(self):
+        self.approved()
+        asked, = self.e.items(None)
+        for change, why in (({"source": ["x"]}, "its source isn't an object"),
+                            ({"answer": ["x"]}, "its answer isn't an object"),
+                            ({"present": {"review": "\ud800"}}, "was edited after it was written")):
+            (self.e.queue_dir / "copy.json").write_text(json.dumps(dict(asked, **change)))
+            with self.subTest(change=str(change).encode("ascii", "replace")), \
+                    self.assertRaisesRegex(engine.EngineError, why):
+                self.lead()
 
     def test_drift_on_a_member_holds_the_team(self):
         self.approved()

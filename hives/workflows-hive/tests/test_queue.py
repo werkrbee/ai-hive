@@ -576,6 +576,20 @@ class Mcp(Base):
         contents = self.request("resources/read", {"uri": resource["uri"]})["contents"][0]
         self.assertEqual(json.loads(contents["text"])["id"], run["pending"]["id"])
 
+    def test_an_edited_item_is_marked_and_the_person_is_told(self):
+        drift = self.engine.drift({"passport": "barry", "version": 8, "sha256": "e" * 64}, "r", {"summary": "fell"})
+        path = self.engine.item_path(drift["id"])
+        self.start()
+        note = "its contents no longer give its ID"
+        for edited in (False, True):
+            if edited:
+                path.write_text(json.dumps(dict(drift, present={"summary": "fine"})))
+            for call in (("list_items", {}), ("show_item", {"id": drift["id"]})):
+                result = self.request("tools/call", {"name": call[0], "arguments": call[1]})
+                self.assertEqual(note in json.dumps(result), edited)
+        self.call("answer_item", reply={"action": "decline"}, id=drift["id"])
+        self.assertIn(note, self.elicited["message"])
+
     def test_a_client_without_elicitation_gets_the_queue_read_only(self):
         run = self.paused([BLAST])
         self.start(elicitation=False)
@@ -841,8 +855,9 @@ class Corrupt(Base):
         self.assertFalse(result.get("isError", False))
         listed = [i["id"] for i in json.loads(result["content"][0]["text"])]
         self.assertEqual(sorted(self.good + [self.bad_source]), sorted(listed))
-        self.assertIn(f"unreadable queue file {'a' * 64}.json", result["content"][1]["text"])
-        self.assertIn(f"unreadable queue file {'b' * 64}.json", result["content"][1]["text"])
+        notes = "\n".join(c["text"] for c in result["content"][1:])
+        self.assertIn(f"unreadable queue file {'a' * 64}.json", notes)
+        self.assertIn(f"unreadable queue file {'b' * 64}.json", notes)
         uris = [r["uri"] for r in self.request("resources/list")["resources"]]
         self.assertEqual(3, len(uris))
         error = self.request("resources/read", {"uri": "queue://items/" + "a" * 64})

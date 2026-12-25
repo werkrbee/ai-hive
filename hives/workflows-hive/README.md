@@ -44,6 +44,7 @@ workflows-hive/
 │   ├── run.py                    # reference engine: run, checkpoint, resume, approve, budget, cancel
 │   ├── install.py                # place named plans in a product's workflows/, never overwriting
 │   ├── review_queue.py           # the human review queue: list, show and answer
+│   ├── signed_answers.py         # sign an answer, verify it, and check the approvers' keys
 │   └── queue_mcp.py              # the review queue as an MCP server, answered by elicitation
 ├── tests/
 │   ├── read-only-policy/         # a test approval policy for the engine's checks
@@ -252,7 +253,8 @@ approval or an escalation unanswered for seven days expires, which fails its run
 doesn't expire: when its finding is `drift`, it holds promotion of the agent until a
 person answers it, and a denial holds it until a newer baseline is recorded (agents-hive's
 `scripts/trust_eval.py`). One that was asked about again is closed as `expired`. Every
-answer, and every other expiry, is written to the audit log before the run moves on, with how the answer came: `via` is `cli`, `mcp` or `a2a`.
+answer, and every other expiry, is written to the audit log before the run moves on, with how
+the answer came: `via` is `cli`, `mcp` or `a2a`.
 
 A team, quality or drift item that names its approvers, under `approval` in what it
 presents, takes an answer from no one else. The queue refuses the answer, approval or
@@ -260,6 +262,12 @@ denial, logs it as `answer.refused` and leaves the item open. An item asked befo
 approvers were named presents none and can still be answered, but the use it is for checks
 who did ([who may answer](../agents-hive/README.md#who-may-answer)). A package's approvers
 aren't named yet.
+
+When the item's `identity` is `verified`, the answer must also be signed with a security key.
+Only `review_queue.py` can do that, with `--key`; an answer from the MCP server carries no
+signature and is refused. [Signing an answer](../agents-hive/README.md#signing-an-answer) has
+the steps. An engine reads the keys from agents-hive's `approvers` file, or from the one
+given as `Engine(approvers=PATH)`.
 
 One corrupt file in the queue doesn't hide the rest of it. `list` marks each item that
 answering would refuse, one whose source or presentation is missing what its kind needs

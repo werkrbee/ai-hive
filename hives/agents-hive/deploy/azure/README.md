@@ -418,7 +418,10 @@ no terminal, since it answers nothing: the finding holds until you approve the n
 
 Only an actor the passport names in `eval.approval` can answer. An answer from anyone else
 is refused, and `assurance.sh` uploads only the log, which records the refusal. After the
-approvers change, run `ask-again` so the new one can answer.
+approvers change, run `ask-again` so the new one can answer. If the passport's `identity` is
+`verified`, add `--key` and, on a Mac, `--ssh-keygen` to `approve` or `deny`
+([Signing an answer](../../README.md#signing-an-answer)). The signature is checked on your
+machine, against the `approvers` file in your checkout.
 
 ## The audit log's immutable copy
 
@@ -448,12 +451,13 @@ each damaged file until `assurance.sh check` passes. `<data-account>`, `<audit-a
 takes the data account's key, so keep it in the environment. These commands keep the damaged
 log, then put back exactly what its immutable copy holds. Paste the `&&` too: the log is
 uploaded only when the damaged one was kept, and its copy was downloaded and passes its own
-check. If the share has no log at all, leave out the first download.
+check. Each run keeps the log it found under a new name, so running them again replaces no
+earlier copy. If the share has no log at all, leave out the first download.
 
 ```bash
 export AZURE_STORAGE_KEY=$(az storage account keys list -g <rg> -n <data-account> --query '[0].value' -o tsv)
 az storage file download --account-name <data-account> --share-name hive-a2a-data \
-  --path assurance/audit.jsonl --dest audit.damaged.jsonl &&
+  --path assurance/audit.jsonl --dest "audit.damaged.$(date +%Y%m%dT%H%M%S).jsonl" &&
 env -u AZURE_STORAGE_KEY az storage blob download --account-name <audit-account> --container-name <container> \
   --name patricia.jsonl --file audit.jsonl --auth-mode login &&
 python3 ../../../knowledge-hive/scripts/check_audit.py audit.jsonl &&

@@ -180,6 +180,22 @@ made for a git commit from being used here.
 | A review on GitHub | No | Yes, at sign-in | Ties the gate to one host, and approves a commit rather than a use |
 | A passphrase or one-time code | Yes | Partly | The checker holds the secret, so whoever can read it can forge |
 
+**Signing and checking use different tools.** Checked on macOS 15.3.1, with OpenSSH 9.8:
+Apple's `ssh-keygen` verifies a hardware key's signature with no key attached, and can't make
+one. It stops at "No FIDO SecurityKeyProvider specified", since it is built without support
+for security keys. So the gate verifies with the `ssh-keygen` on `PATH`, and the person may
+name another to sign with (`--ssh-keygen`). Homebrew's OpenSSH is built with that support.
+Apple's own `ssh-keychain.dylib` offers keys on a smart card or in Apple's hardware, but only
+on a Mac, so nothing here depends on it. The signature's form is the same whichever tool made
+it. That a real key signs this way has still to be shown, when the first one is registered.
+
+**The person signs what they were shown.** The signature covers the item's ID, and only an
+item that still gives its ID says what was asked. Whoever can write the queue folder could
+otherwise show one request, have it signed, and put another back. So an answer that is signed,
+or that needs to be, is refused for an edited item or for a file that holds another item, and
+the command prints what is being signed from the item it checked. The queue marks an edited
+item wherever it is shown.
+
 **Touch has to be checked.** `ssh-keygen -Y verify` reports a good signature from a hardware
 key whether or not it was touched: OpenSSH 9.8 only prints the signature's flags when
 debugging (`sig_verify` in `ssh-keygen.c`), and a key can be made that needs no touch. The
@@ -193,12 +209,13 @@ itself. The method is then one of:
 | `ssh-sk-pin` | The same, and reports a PIN or a biometric | Yes |
 
 **The keys.** Approvers' public keys are in `hives/agents-hive/approvers`, in OpenSSH's own
-allowed-signers format: an actor ID, the namespaces it may sign in, and the key. That needs
-no new schema, and a product points the engine at its own file. A validator refuses wildcard
-IDs, IDs the log would refuse, keys with no namespace, and comments, which often hold a name
-or an email. The file isn't part of a configuration's digest. The signature is verified again
-at every check, so removing a key holds everything it approved until the use is requested, or
-the drift asked about, again and answered with a key that is still listed.
+allowed-signers format: an actor ID, the namespaces it may sign in, and the key. That needs no
+new schema, and a product points the engine at its own file. A validator refuses wildcard IDs,
+one key listed for two people, IDs the log would refuse, keys with no namespace, and comments,
+which often hold a name or an email. The file isn't part of a configuration's digest. The
+signature is verified again at every check, so removing a key holds everything it approved
+until the use is requested, or the drift asked about, again and answered with a key that is
+still listed.
 
 **Registering a key.** The type and the flags don't prove hardware: a program can make a key
 of the hardware type and set the flags itself. They are only as good as the check made when
@@ -232,7 +249,7 @@ without asking. What changes is that forging an answer now takes a visible edit 
 file instead of a typed name. The result can be relied on where the gate and the key file are
 read from a place the agent can't write, such as a deployment built from a reviewed commit,
 and it is then as strong as the control over who may change that commit. The engine and
-`approval` print this limit beside a `verified` result in a checkout.
+`approval` print this limit beside a `verified` result.
 
 ## A protected evaluator
 
@@ -337,10 +354,11 @@ Each is offline, uses synthetic fixtures, and needs green CI and a Patricia revi
 #447 also changes what a quality configuration's digest covers. Landing it before 5 avoids
 re-recording the example twice.
 
-The hardware signatures in 4's tests are recorded fixtures, since CI has no key to touch. Two
-things need checking on real machines there: that signing works with the `ssh-keygen` each
-platform ships, since some builds leave out hardware keys, and that verifying works without
-one attached. If either fails, 4 stops and this note is revised.
+The hardware signatures in 4's tests are made by software, since CI has no key to touch and
+an item's ID changes with the second it was made. This note first asked that signing work
+with the `ssh-keygen` each platform ships, and that verifying work with no key attached. On
+macOS the first failed and the second held, so the note was revised to let the person name
+the tool that signs ("How identity is verified").
 
 ## Out of scope here
 

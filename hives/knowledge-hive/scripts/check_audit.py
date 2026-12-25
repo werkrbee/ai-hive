@@ -86,6 +86,7 @@ FINDINGS = {"drift": ("drift",), "eval.flagged": ("unconfirmed-miss", "cost", "n
 # file or an agent, or one of the hardware type that reports a touch, or a PIN or biometric.
 VERIFIABLE = ("team.answered", "quality.answered", "drift.answered")
 METHODS = ("ssh-key", "ssh-sk-touch", "ssh-sk-pin")
+PERSONAL = METHODS[1:]  # the ones that show a person acted, which "identity": "verified" needs
 FINGERPRINT = re.compile(r"SHA256:[A-Za-z0-9+/]{43}")  # as ssh-keygen prints a key's
 
 
@@ -112,15 +113,17 @@ def opaque(by):
     return isinstance(by, str) and bool(ACTOR.fullmatch(by)) and not EMAIL.fullmatch(by)
 
 
-def refusal(approval, by):
+def refusal(approval, by, method=None):
     """Why approval, an item's or a definition's {approvers, identity}, doesn't take an answer
-    from by, as one of WHY, or None when it does. Nothing can prove who answered yet, so an
-    identity other than recorded refuses everyone."""
+    from by, as one of WHY, or None when it does. method is how a checked signature was made,
+    one of METHODS (workflows-hive's signed_answers.py), or None with no such signature."""
     approval = approval if isinstance(approval, dict) else {}
     approvers = approval.get("approvers")
     if not isinstance(approvers, list) or by not in approvers:
         return "not-named"
-    return None if approval.get("identity") == "recorded" else "not-verified"
+    identity = approval.get("identity")
+    proven = identity == "recorded" or (identity == "verified" and method in PERSONAL)
+    return None if proven else "not-verified"
 
 
 def utc(value):
@@ -331,25 +334,59 @@ REQUESTS = {"package": ("package.requested", "package"), "team": ("team.requeste
 ANSWERS = {"package": "package.answered", "team": "team.answered", "quality": "quality.answered"}
 
 
+def logged_proof(verified):
+    """What an answer's audit entry carries for the item's verified: the same, with the
+    signature's digest in its place. None when there is none, or it isn't one, which no entry
+    that has one matches."""
+    if not isinstance(verified, dict) or not isinstance(verified.get("signature"), str):
+        return verified
+    try:
+        return dict(verified, signature=digest(verified["signature"]))
+    except UnicodeEncodeError:
+        return verified
+
+
 def answer_logged(entries, kind, item):
     """Whether the log's entries back a person's answer to item, a queue item of kind: an
     entry of ANSWERS[kind] among entries (the unbroken part of the chain, from
-    chained_entries) naming the item and its configuration, with the same decision, person
-    and channel. The queue item alone isn't evidence a person answered, since anyone who can
+    chained_entries) naming the item and its configuration, with the same decision, person,
+    channel and proof of who answered. The queue item alone isn't evidence a person answered, since anyone who can
     write the queue folder can write an answer there; the engine writes this entry when a
     person answers. False with no readable log (entries None)."""
     if entries is None:
         return False
     answer = item.get("answer") or {}
     want = {"kind": ANSWERS[kind], "item": item.get("id"), REQUESTS[kind][1]: (item.get("source") or {}).get("config"),
-            "decision": answer.get("decision"), "by": answer.get("by"), "via": answer.get("via")}
+            "decision": answer.get("decision"), "by": answer.get("by"), "via": answer.get("via"),
+            "verified": logged_proof(answer.get("verified"))}
     return any(all(e.get(k) == v for k, v in want.items()) for e in entries)
 
 
 def intact(item):
     """Whether a queue item still gives its own ID: the engine names each item by the digest
-    of its kind, source, presentation and creation time, so an edit to any of them shows."""
-    return item.get("id") == digest({k: item.get(k) for k in ("kind", "source", "present", "createdAt")})
+    of its kind, source, presentation and creation time, so an edit to any of them shows.
+    Text that can't be written as UTF-8 was never the engine's."""
+    try:
+        return item.get("id") == digest({k: item.get(k) for k in ("kind", "source", "present", "createdAt")})
+    except UnicodeEncodeError:
+        return False
+
+
+def usable(items):
+    """(the items a gate can read, why the others hold its use). An item whose source or answer
+    isn't an object can't say what it is about, or what a person decided, and it may be a
+    denial, so it holds every use checked with this queue."""
+    good, problems = [], []
+    for i in items:
+        wrong = ("it isn't an object" if not isinstance(i, dict) else
+                 "its source isn't an object" if not isinstance(i.get("source"), dict) else
+                 "its answer isn't an object" if not isinstance(i.get("answer"), (dict, type(None))) else None)
+        if wrong is None:
+            good.append(i)
+        else:
+            problems.append(f"queue item {i.get('id') if isinstance(i, dict) else i!r} can't be read ({wrong}), and it "
+                            "may hold a denial; a person restores it from a copy")
+    return good, problems
 
 
 def text_id(item):

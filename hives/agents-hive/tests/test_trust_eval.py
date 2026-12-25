@@ -13,7 +13,7 @@ import shutil
 import tempfile
 import unittest
 from unittest import mock
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
 HIVE = Path(__file__).resolve().parent.parent
@@ -29,6 +29,7 @@ def load(path, name):
 
 te = load(HIVE / "scripts" / "trust_eval.py", "trust_eval")
 knowledge = load(REPO_ROOT / "hives" / "knowledge-hive" / "scripts" / "check_knowledge.py", "check_knowledge")
+keys = load(REPO_ROOT / "hives" / "workflows-hive" / "tests" / "synthetic_keys.py", "synthetic_keys")
 audit = load(REPO_ROOT / "hives" / "knowledge-hive" / "scripts" / "check_audit.py", "check_audit")
 
 PATRICIA = te.passport("patricia")
@@ -513,7 +514,7 @@ class Backed(Promotion):
 
     def refuses(self, item, decision="approved", by="usr_other", why="not-named", **kw):
         before = self.path(item).read_bytes()
-        with self.assertRaisesRegex(te.engine.EngineError, "it stays open, and the audit log has the refusal"):
+        with self.assertRaisesRegex(te.engine.EngineError, "[Ii]t stays open, and the audit log has the refusal"):
             self.engine.answer_item(item, decision, by=by, **kw)
         entry = self.entries("answer.refused")[-1]
         self.assertEqual({k: entry[k] for k in ("item", "decision", "by", "via", "why")},
@@ -590,7 +591,9 @@ class Backed(Promotion):
         self.named(approvers=["usr_next"])
         self.assertEqual(te.ask_again(self.engine, result)["present"]["approval"]["approvers"], ["usr_next"])
 
-    def test_verified_identity_holds_since_nothing_can_verify_yet(self):
+    def test_verified_identity_takes_only_a_signed_answer_and_only_while_its_key_is_listed(self):
+        self.engine.approvers = self.tmp / "approvers"
+        self.engine.approvers.write_text(keys.line(APPROVER, "one"))
         result, item = self.drift()
         self.engine.answer_item(item, "approved")
         self.named(identity="verified")
@@ -599,7 +602,55 @@ class Backed(Promotion):
         new = te.ask_again(self.engine, result)["id"]
         self.refuses(new, by=APPROVER, why="not-verified")
         self.refuses(new, by="usr_other", why="not-named")
+        self.refuses(new, by=APPROVER, why="not-verified", sign=keys.signer("one", 0))
         self.assertEqual(len(self.held()), 1)
+        self.engine.answer_item(new, "approved", by=APPROVER, sign=keys.signer("one"))
+        self.assertEqual(self.held(), [])
+        self.edit(new, lambda i: i["answer"].pop("verified"))
+        self.assertIn("no approval the audit log backs", self.held()[0])
+        new = self.signed_again(result, "one")
+        with self.assertRaisesRegex(te.EvalError, "approved"):  # with the engine's own keys, it counts already
+            te.ask_again(self.engine, result)
+        self.engine.approvers.write_text(keys.line(APPROVER, "two"))  # the first key was lost, and removed
+        self.assertEqual(len(self.held()), 1)
+        self.assertIn(f"{new} was approved without the proof", self.held()[0])
+        self.assertIn(f"ask-again {result}", self.held()[0])
+        self.signed_again(result, "two")
+
+    def signed_again(self, result, key):
+        self.engine.clock = lambda at=self.engine.clock() + timedelta(seconds=5): at
+        new = te.ask_again(self.engine, result)["id"]
+        self.assertEqual(len(self.held()), 1, "asking clears nothing")
+        self.engine.answer_item(new, "approved", by=APPROVER, sign=keys.signer(key))
+        self.assertEqual(self.held(), [])
+        return new
+
+    def test_the_command_checks_against_the_keys_it_is_given(self):
+        with mock.patch("sys.argv", ["trust_eval.py", "promotion", "patricia", "--state-dir", str(self.tmp / "runs"),
+                                     "--approvers", str(self.tmp / "their-keys")]), \
+                mock.patch.object(te, "promotion", return_value=["held"]) as asked, \
+                contextlib.redirect_stderr(io.StringIO()):
+            te.main()
+        self.assertEqual(asked.call_args.args[1].approvers, self.tmp / "their-keys")
+
+    def test_an_unsigned_denial_of_verified_drift_still_holds(self):
+        self.named(identity="verified")
+        self.engine.approvers = self.tmp / "approvers"
+        self.engine.approvers.write_text(keys.line(APPROVER, "one"))
+        result = self.drift()[0]
+        plain = self.engine.drift(te.agent(PATRICIA), result, {})["id"]
+        self.engine.answer_item(plain, "denied", by=APPROVER, reason="no")
+        self.assertIn("was denied", self.held()[0])
+
+    def test_an_item_that_cant_be_read_holds_and_doesnt_crash(self):
+        _, item = self.drift()
+        self.engine.answer_item(item, "approved")
+        good = self.engine.item(item)
+        for change in ({"source": ["x"]}, {"source": None}, {"answer": ["denied"]}, {"answer": "denied"}):
+            with self.subTest(change=change):
+                self.path("sha256:" + "f" * 64).write_text(json.dumps(dict(good, id="sha256:" + "f" * 64, **change)))
+                self.assertEqual(len(self.held()), 1)
+                self.assertIn("can't be read", self.held()[0])
 
     def test_a_not_run_approval_comes_from_a_named_approver_too(self):
         items = [self.not_run() for _ in range(te.NOT_RUN_LIMIT)]

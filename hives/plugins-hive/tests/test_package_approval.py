@@ -476,6 +476,21 @@ class Approval(unittest.TestCase):
         self.assertTrue(any("no person has approved" in h for h in held))
         self.assertTrue(any("whatever the version says" in h for h in held), held)
 
+    def test_an_item_whose_id_or_source_cant_be_read_holds_and_doesnt_crash(self):
+        self.ship()
+        path, = self.e.queue_dir.glob("*.json")
+        good = json.loads(path.read_text())
+        for change in ({"id": {"x": 1}}, {"id": 7}, {"id": None}, {"source": ["x"]}, {"answer": ["x"]}):
+            (path.parent / "copy.json").write_text(json.dumps(dict(good, **change)))
+            with self.subTest(change=change):
+                self.assertTrue(self.held())
+                self.assertTrue(self.held(use="another use"))
+        self.reference().write_text(self.reference().read_text() + "\nA new rule.\n")
+        for bad in ({"x": 1}, 7, None):
+            path.write_text(json.dumps(dict(good, id=bad)))
+            with self.subTest(changed_contents=bad):
+                self.assertTrue(any("whatever the version says" in h for h in self.held()))
+
     def test_a_changed_dependency_needs_a_fresh_review(self):
         self.pack(mcp=["fetch"])
         self.approve(self.request())

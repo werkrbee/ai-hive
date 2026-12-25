@@ -216,6 +216,13 @@ class Roster(unittest.TestCase):
         self.assertEqual(listing["unattributed"]["read"], listing["agents"][0]["spend"]["read"],
                          "one name for the ledgers read")
 
+    def test_answers_are_checked_against_the_keys_it_is_given(self):
+        for args, keys in ((["--approvers", "their-keys"], "their-keys"), ([], te.engine.signed_answers.KEYS_FILE)):
+            with self.subTest(args=args), mock.patch.object(te, "refusals", return_value=[]) as asked, \
+                    contextlib.redirect_stdout(io.StringIO()):
+                roster.main(["list", "--queue-dir", str(self.queue), *args])
+            self.assertEqual({c.kwargs["keys"] for c in asked.call_args_list}, {keys})
+
     def test_spend_with_no_ledger_is_unknown_never_zero(self):
         s = self.rows(ceilings={"barry": 15})["barry"]["spend"]
         self.assertEqual((s["usd"], s["ceiling"]), (None, 15))

@@ -69,6 +69,7 @@ def load(path, name):
 
 vp = load(HIVE / "scripts" / "validate_passports.py", "validate_passports")
 ck = load(REPO_ROOT / "hives" / "knowledge-hive" / "scripts" / "check_knowledge.py", "check_knowledge")
+signed_answers = load(REPO_ROOT / "hives" / "workflows-hive" / "scripts" / "signed_answers.py", "signed_answers")
 
 
 def engine_module():
@@ -329,15 +330,19 @@ def evidence(t, cfg, teams_dir=TEAMS_DIR):
     return found
 
 
-def approval(t, cfg, use, tenant, items, enforced, teams_dir=TEAMS_DIR, *, audit, passports_dir=PASSPORTS_DIR):
+def approval(t, cfg, use, tenant, items, enforced, teams_dir=TEAMS_DIR, *, audit, passports_dir=PASSPORTS_DIR,
+             keys=signed_answers.KEYS_FILE):
     """What holds the team's use back for tenant, given the review queue's items, or []
     when it is approved. Missing or stale evidence holds it, as does an answer from anyone but
     one of the team's approvers; nothing here opens it. audit
     is the audit log, whose team.requested entries say which request is the latest; while
     it can't say (check_audit.unordered), the use is held. Members' passports are read
-    from passports_dir, the same ones load_team and config checked (#449)."""
+    from passports_dir, the same ones load_team and config checked (#449). keys is the
+    approvers file, which a verified approval's signature is checked against."""
     held = [f"it requires {k}, which the engine doesn't enforce; a limit only written in the team "
             "isn't a control" for k in limits(t, enforced)["unsupported"]]
+    items, unusable = ck.check_audit.usable(items)
+    held += unusable
     found = evidence(t, cfg, teams_dir)
     if found is None:
         held.append(f"no check is recorded against this configuration ({cfg}); run team.py check "
@@ -353,7 +358,7 @@ def approval(t, cfg, use, tenant, items, enforced, teams_dir=TEAMS_DIR, *, audit
         try:
             held += [f"member {m['passport']}: {why}"
                      for why in te.refusals(te.passport(m["passport"], passports_dir=passports_dir), items,
-                                            audit=audit)]
+                                            audit=audit, keys=keys)]
         except te.EvalError as e:
             held.append(f"member {m['passport']}: {e}")
     asked = [i for i in items if i["kind"] == "team" and i["source"].get("team") == t["team"]
@@ -379,12 +384,14 @@ def approval(t, cfg, use, tenant, items, enforced, teams_dir=TEAMS_DIR, *, audit
         # with no readable log, unordered has already held it and said why
         held.append(f"its approval {latest['id']} has no matching team.answered entry in the unbroken part of "
                     f"the audit log; the queue item alone isn't evidence a person answered")
-    elif (why := ck.check_audit.refusal(t["approval"], answer.get("by"))) == "not-named":
-        held.append(f"its approval {latest['id']} was answered by {answer.get('by')}, who isn't one of its approvers; "
-                    "ask again with team.py request")
-    elif why:
-        held.append(f"its approval {latest['id']} was answered without the proof of who gave it that "
-                    "approval.identity needs, and nothing can verify that yet")
+    else:
+        why, proof = signed_answers.refusal(t["approval"], latest, keys)
+        if why == "not-named":
+            held.append(f"its approval {latest['id']} was answered by {answer.get('by')}, who isn't one of its "
+                        "approvers; ask again with team.py request")
+        elif why:
+            held.append(f"its approval {latest['id']} was answered without the proof of who gave it that "
+                        f"approval.identity needs: {proof}; ask again with team.py request")
     return held
 
 
@@ -664,6 +671,9 @@ def main(argv=None):
         if name in ("request", "approval"):
             p.add_argument("--use", required=True, help="The use the approval covers, in a sentence")
             p.add_argument("--tenant", required=True, help="The tenant the approval covers, as an opaque ID")
+        if name == "approval":
+            p.add_argument("--approvers", metavar="PATH", default=str(signed_answers.KEYS_FILE),
+                           help="The keys people sign answers with (default: this hive's approvers file)")
         if name == "request":
             p.add_argument("--review", required=True,
                            help="The independent review of the team, such as a PR with its Patricia verdict")
@@ -718,11 +728,14 @@ def main(argv=None):
         print(f"asked: {item['id']}; one of its approvers ({', '.join(t['approval']['approvers'])}) answers it with "
               "review_queue.py approve or deny")
         return 0
-    held = approval(t, cfg, args.use, args.tenant, e.items(None), run.ENFORCED_LIMITS, audit=e.audit_path)
+    held = approval(t, cfg, args.use, args.tenant, e.items(None), run.ENFORCED_LIMITS, audit=e.audit_path,
+                    keys=args.approvers)
     for why in held:
         print(f"held: {why}")
     if not held:
         print(f"{t['team']} v{t['version']} is approved for {args.use!r} for tenant {args.tenant} ({cfg})")
+        if t["approval"]["identity"] == "verified":
+            print(f"note: {signed_answers.LIMIT}")
     return 1 if held else 0
 
 

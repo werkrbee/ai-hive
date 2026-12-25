@@ -326,12 +326,13 @@ class Answers:
     """What people answered about one agent's findings: the review queue's items against the
     audit log that backs them. A finding is named by its (result, finding). Its answer is the
     one to the last item the log wrote for it, and counts only when that item still gives its
-    own ID, a drift.answered entry backs its approval, and the passport p names who gave it
-    (why). A denial counts whichever of the two shows it, whoever gave it, and asking again
-    never replaces it."""
+    own ID, a drift.answered entry backs its approval, and the passport p names who gave it,
+    with the proof its identity needs, against the approvers' keys (why). A denial counts
+    whichever of the two shows it, whoever gave it, and asking again never replaces it."""
 
-    def __init__(self, p, items, audit):
-        persona, self.approval = p["passport"], p["eval"]["approval"]
+    def __init__(self, p, items, audit, keys=engine.signed_answers.KEYS_FILE):
+        persona, self.approval, self.approvers = p["passport"], p["eval"]["approval"], keys
+        items, self.unusable = check_audit.usable(items)
         # An id that isn't text matches nothing in the log, and what the item says may be a denial.
         self.nameless = sum(not isinstance(i.get("id"), str) for i in items)
         items = [i for i in items if isinstance(i.get("id"), str)]
@@ -407,8 +408,11 @@ class Answers:
             shown = item.get("present") if isinstance(item.get("present"), dict) else {}
             asks = shown.get("approval", self.approval)
             if asks != self.approval:
+                # An item that asks for no signature takes an answer that can't prove who gave it.
+                proves = isinstance(asks, dict) and asks.get("identity") == "verified" \
+                    or self.approval["identity"] == "recorded"
                 still = [who for who in self.approval["approvers"]
-                         if not check_audit.refusal(self.approval, who) and not check_audit.refusal(asks, who)]
+                         if proves and check_audit.refusal(asks, who, "ssh-sk-touch") is None]
                 if still:
                     return (f"{finding} {item_id} holds promotion until {' or '.join(still)} answers it; the passport's "
                             f"approvers changed since it was asked, so to ask those named now, use {again(*key)}")
@@ -417,15 +421,15 @@ class Answers:
             return f"{finding} {item_id} holds promotion until a person answers it"
         answer = item.get("answer") if isinstance(item.get("answer"), dict) else {}
         want = {"kind": "drift.answered", "item": item_id, "decision": "approved", "by": answer.get("by"),
-                "via": answer.get("via")}
+                "via": answer.get("via"), "verified": check_audit.logged_proof(answer.get("verified"))}
         if answer.get("decision") == "approved" and any(all(e.get(k) == v for k, v in want.items()) for e in self.entries):
-            refused = check_audit.refusal(self.approval, answer.get("by"))
+            refused, proof = engine.signed_answers.refusal(self.approval, item, self.approvers)
             if refused == "not-named":
                 return (f"{finding} {item_id} was approved by {answer.get('by')}, who isn't one of the passport's "
                         f"approvers; ask about it again with {again(*key)}")
             if refused:
                 return (f"{finding} {item_id} was approved without the proof of who answered that "
-                        "eval.approval.identity needs, and nothing can verify that yet")
+                        f"eval.approval.identity needs: {proof}; ask about it again with {again(*key)}")
             return None
         return (f"{finding} {item_id} has no approval the audit log backs; the queue item alone isn't evidence a "
                 f"person answered, so ask about it again with {again(*key)}")
@@ -440,12 +444,12 @@ def promotion(persona, e, results=()):
         p = passport(persona)
     except EvalError as err:
         return [str(err)]
-    return refusals(p, e.items(None), results, audit=e.audit_path)
+    return refusals(p, e.items(None), results, audit=e.audit_path, keys=e.approvers)
 
 
-def refusals(p, items, results=(), *, audit, both=False):
+def refusals(p, items, results=(), *, audit, both=False, keys=engine.signed_answers.KEYS_FILE):
     """What holds the checked passport p back from promotion, given the review queue's
-    items, more results files and the audit log, as promotion decides. It reads only what it
+    items, more results files, the audit log and the approvers' keys, as promotion decides. It reads only what it
     is given, so a read-only view (roster.py) reaches the same answer without settling the
     queue.
 
@@ -455,7 +459,8 @@ def refusals(p, items, results=(), *, audit, both=False):
     is never left out: it holds until that queue has its answer. Evaluations that weren't run
     are counted across both either way (unanswered)."""
     own, theirs, problems = gathered(p, results)
-    answers = Answers(p, items, audit)
+    answers = Answers(p, items, audit, keys)
+    items, problems = check_audit.usable(items)[0], problems + answers.unusable
     if answers.nameless:
         problems = problems + [f"{answers.nameless} queue item(s) have an id that isn't text, and one may hold a denial; "
                                "review_queue.py list names the file, for a person to put right or move out"]
@@ -588,7 +593,7 @@ def ask_again(e, result_id, finding="drift", results=()):
         own, theirs, problems = gathered(p, results)
         entry = next((x for x in theirs + own if x["id"] == result_id
                       and (x.get("eval") or {}).get("passport") == p["passport"]), None)
-        answers = Answers(p, items, e.audit_path)
+        answers = Answers(p, items, e.audit_path, e.approvers)
         item = next((i for i in answers.items if answers.keys.get(i.get("id")) == key and check_audit.intact(i)), None)
         if entry is not None or item is not None or key in answers.asked:
             break
@@ -638,6 +643,8 @@ def main():
     for c in (pr, ask):
         c.add_argument("--state-dir", default=str(engine.DEFAULT_STATE_DIR), help="Where run records live")
         c.add_argument("--queue-dir", help="The review queue (default: queue/ beside --state-dir)")
+        c.add_argument("--approvers", metavar="PATH", default=str(engine.signed_answers.KEYS_FILE),
+                       help="The keys people sign answers with (default: this hive's approvers file)")
         c.add_argument("--audit", metavar="PATH", help="The audit log that backs its answers (default: audit.jsonl "
                                                        "beside the queue)")
         c.add_argument("--results", action="append", default=[], metavar="PATH",
@@ -652,7 +659,8 @@ def main():
             sys.exit(str(err))
         return 0
     audit = args.audit or (Path(args.queue_dir).expanduser().parent / "audit.jsonl" if args.queue_dir else None)
-    e = engine.Engine(args.state_dir, queue=args.queue_dir, audit=audit, log=lambda *a: None)
+    e = engine.Engine(args.state_dir, queue=args.queue_dir, audit=audit, log=lambda *a: None,
+                      approvers=args.approvers)
     if args.command == "ask-again":
         try:
             item = ask_again(e, args.result, args.finding, args.results)
@@ -665,6 +673,8 @@ def main():
         print(f"refused: {problem}", file=sys.stderr)
     if not problems:
         print(f"{args.persona}: baseline recorded against its pins, and no drift holds it")
+        if passport(args.persona)["eval"]["approval"]["identity"] == "verified":
+            print(f"note: {engine.signed_answers.LIMIT}")
     return 1 if problems else 0
 
 

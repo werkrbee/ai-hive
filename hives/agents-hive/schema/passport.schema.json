@@ -179,7 +179,7 @@
               "items": { "type": "string", "pattern": "^[A-Za-z0-9][A-Za-z0-9._:@/+-]{0,127}$" }
             },
             "identity": {
-              "description": "What an answer must prove: recorded takes the by in the audit log; verified needs proof of who answered, which nothing can give yet, so it holds.",
+              "description": "What an answer must prove: recorded takes the by in the audit log; verified needs the answer signed with a security key the approvers file lists.",
               "enum": ["recorded", "verified"]
             }
           }
