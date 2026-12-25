@@ -253,7 +253,7 @@ for one `config` says nothing about another.
 One JSON object per line for each piece of metered work, appended when the work ends.
 
 ```json
-{"at": "2026-10-08T14:02:12Z", "runId": "run_01J9Z…", "step": "summarize", "capability": "summarize", "provider": "openai", "api": "chat-completions", "model": "…", "usd": 0.0071, "tokens": 2152, "tokenDetail": {"input": 1840, "output": 312}, "basis": "metered"}
+{"at": "2026-10-08T14:02:12Z", "runId": "run_01J9Z…", "step": "summarize", "capability": "summarize", "provider": "openai", "api": "chat-completions", "model": "…", "usd": 0.0071, "tokens": 2152, "tokenDetail": {"input": 1840, "output": 312, "cacheRead": 1024, "reasoning": 128}, "servedModel": "…", "requestId": "req_…", "usage": {"prompt_tokens": 1840, "completion_tokens": 312}, "missing": {"cacheWrite": "not-exposed"}, "basis": "metered"}
 ```
 
 `at` (an ISO 8601 date-time in UTC), `basis`, and at least one of `usd` and `tokens` are
@@ -278,6 +278,27 @@ caller's record of the task can be matched to what it cost. `evaluation` is the
 `results.jsonl` id of the trust evaluation the call was part of, which the evaluation's
 runner sets on each of its calls, so the evaluation's cost is the ledger's; older entries
 have none.
+
+What the provider said about a call is optional too, and none of it changes a total:
+
+- **`servedModel`** is the model the reply says answered. `model` stays what was asked for,
+  and is never copied here.
+- **`requestId`** is the provider's own ID for the request, for matching an invoice line or
+  asking its support. Both are identifiers of up to 128 characters, never text.
+- **`tokenDetail`** can also hold `cacheRead` and `cacheWrite`, which are inside `input`, and
+  `reasoning`, inside `output`. They are never added on top. For a provider that reports
+  cached text beside its input count, `input` is all three together.
+- **`usage`** is the provider's usage numbers as it gave them, with one level of breakdown.
+  Numbers only.
+- **`missing`** says why `servedModel`, `requestId`, `cacheRead`, `cacheWrite` or `reasoning`
+  isn't there: `not-exposed` (the provider didn't give it), `not-collected` (it did, and it
+  wasn't kept or couldn't be used) or `pending` (it should arrive later). A missing fact is
+  unknown, never zero.
+
+An entry with none of these is older, or is for a call that ended without a reply. Read its
+facts as `not-collected`. The full contract is a draft
+([`docs/ai-spend/accounting.md`](../../docs/ai-spend/accounting.md)).
+
 Older entries from the hosted Patricia server
 have no `api`, and their `provider` is the vendor it was set up for, `openai` or
 `anthropic`, which groups with the publisher. (Builds from 2026-10-15 to 2026-10-18,

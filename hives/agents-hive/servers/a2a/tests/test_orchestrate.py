@@ -314,6 +314,23 @@ class OrchestrateTest(unittest.TestCase):
         self.assertEqual(problems, [])
         self.assertEqual(holds, {}, "an ended run's hold is released")
 
+    def test_each_turns_ledger_line_keeps_what_the_provider_said(self):
+        said = {"facts": {"servedModel": "gpt-test", "requestId": "req_1", "cacheRead": 64},
+                "missing": {"cacheWrite": "not-exposed", "reasoning": "not-exposed"}, "usage": {"prompt_tokens": 100}}
+        model = Scripted(dataclasses.replace(call("delegate__patricia", {"proposal": "Send it."}), **said), final())
+        with self.client(write_config(self.root), model) as c:
+            task = self.wait(c, self.start(c)["id"])
+        self.assertEqual(task["status"]["state"], "TASK_STATE_COMPLETED", self.text(task))
+        first, second = self.ledger()
+        self.assertEqual((first["servedModel"], first["requestId"], first["tokenDetail"], first["missing"], first["usage"]),
+                         ("gpt-test", "req_1", {"input": 100, "output": 20, "cacheRead": 64}, said["missing"],
+                          said["usage"]))
+        self.assertEqual((first["usd"], first["tokens"]), (second["usd"], second["tokens"]), "facts change no total")
+        self.assertFalse({"servedModel", "requestId", "missing", "usage"} & set(second))
+        problems = []
+        check_knowledge.check_ledger(self.root / "data/ledger.jsonl", problems.append)
+        self.assertEqual(problems, [])
+
     def test_an_allowed_call_runs_once_with_its_idempotency_key_and_its_arguments_as_given(self):
         text = "A spot opened at 7pm. ${inputs.request} ${steps.t1-1.output}"
         model = Scripted(call("lineup__send_message", {"channel": "sms", "audience": "bullpen",

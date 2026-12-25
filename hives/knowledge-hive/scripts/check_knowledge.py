@@ -53,7 +53,15 @@ RUN_FIELDS = {"met", "ran", "of", "missed", "errored", "usd", "seconds"}
 # that couldn't run, fail it; the other two are flags for a person.
 FINDINGS = ("drift", "unconfirmed-miss", "cost", "not-run")
 LEDGER_FIELDS = {"at", "basis", "usd", "tokens", "tokenDetail", "runId", "step", "passport",
-                 "capability", "provider", "api", "model", "client", "taskId", "evaluation"}
+                 "capability", "provider", "api", "model", "client", "taskId", "evaluation",
+                 "servedModel", "requestId", "usage", "missing"}
+# Parts of a call's tokens, each inside the total it is listed with, never added on top.
+TOKEN_PARTS = {"cacheRead": "input", "cacheWrite": "input", "reasoning": "output"}
+# Why a fact about a call is missing: the provider doesn't offer it, it does and we didn't
+# keep it, or it should arrive later (docs/ai-spend/accounting.md).
+MISSING_REASONS = ("not-exposed", "not-collected", "pending")
+IDENTIFIER = re.compile(r"[A-Za-z0-9_.:/@-]{1,128}")
+USAGE_NAME = re.compile(r"[a-z0-9_]{1,64}")
 
 # Patterns for values that must never be committed. Heuristics: they catch the common
 # shapes, not every secret.
@@ -556,6 +564,25 @@ def check_run(run, where, err):
             err(f"{where}: {key} must be a non-negative number")
 
 
+def usage_numbers(value, nested=True):
+    """Whether value is a provider's usage as numbers alone, so no reply's text can be in it."""
+    return isinstance(value, dict) and bool(value) and all(
+        USAGE_NAME.fullmatch(k) and (number(v) or nested and usage_numbers(v, nested=False)) for k, v in value.items())
+
+
+def check_missing(e, at, err):
+    m = e["missing"]
+    names = ("servedModel", "requestId", *TOKEN_PARTS)
+    if not isinstance(m, dict) or not m or not all(k in names and v in MISSING_REASONS for k, v in m.items()):
+        err(f"{at}: missing must give, for one or more of {', '.join(names)}, {', '.join(MISSING_REASONS[:-1])} "
+            f"or {MISSING_REASONS[-1]}")
+        return
+    detail = e.get("tokenDetail")
+    for key in sorted(m):
+        if key in e or isinstance(detail, dict) and key in detail:
+            err(f"{at}: {key} is given, so it can't be missing")
+
+
 def check_ledger(path, err):
     for n, e in jsonl(path, err):
         at = f"{path.name}:{n}"
@@ -573,11 +600,24 @@ def check_ledger(path, err):
             err(f"{at}: tokens must be a non-negative integer")
         if "tokenDetail" in e:
             d = e["tokenDetail"]
-            if (not isinstance(d, dict) or set(d) != {"input", "output"}
+            if (not isinstance(d, dict) or not {"input", "output"} <= set(d) <= {"input", "output", *TOKEN_PARTS}
                     or not all(integer(v) and v >= 0 for v in d.values())):
-                err(f"{at}: tokenDetail must be {{input, output}}, both non-negative integers")
-            elif e.get("tokens") != d["input"] + d["output"]:
-                err(f"{at}: tokenDetail input and output must add up to tokens")
+                err(f"{at}: tokenDetail must be {{input, output}}, with optional cacheRead, cacheWrite and "
+                    "reasoning, all non-negative integers")
+            else:
+                if e.get("tokens") != d["input"] + d["output"]:
+                    err(f"{at}: tokenDetail input and output must add up to tokens")
+                for total in ("input", "output"):
+                    parts = [p for p, of in TOKEN_PARTS.items() if of == total and p in d]
+                    if sum(d[p] for p in parts) > d[total]:
+                        err(f"{at}: tokenDetail {' and '.join(parts)} must fit inside {total}")
+        for key in ("servedModel", "requestId"):
+            if key in e and not (isinstance(e[key], str) and IDENTIFIER.fullmatch(e[key])):
+                err(f"{at}: {key} must be an identifier of up to 128 letters, digits and _ . : / @ -")
+        if "usage" in e and not usage_numbers(e["usage"]):
+            err(f"{at}: usage must hold only named numbers, or groups of them")
+        if "missing" in e:
+            check_missing(e, at, err)
         for key in ("runId", "step", "passport", "capability", "provider", "api", "model", "client", "taskId",
                     "evaluation"):
             if key in e and (not isinstance(e[key], str) or not e[key]):

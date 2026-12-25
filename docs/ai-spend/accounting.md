@@ -1,7 +1,9 @@
 # What AI work used and what it cost: accounting contract
 
-Status: draft (#347). Nothing here is built. The owner has settled the points marked *Decided*.
-Apart from those, these are proposed requirements that stakeholders haven't confirmed.
+Status: draft (#347). One part is built: hosted agents' ledger lines keep the model that
+answered, cached and reasoning tokens, the request ID and the provider's usage numbers. The owner
+has settled the points marked *Decided*. Apart from those, these are proposed requirements that
+stakeholders haven't confirmed.
 
 This says what an honest account of AI work must record, what the House records today, and how to
 get from one to the other without breaking the ledger. Code was read at `bc217f5` on 2026-12-25.
@@ -13,7 +15,7 @@ each harness can report](reporting-map.md).
 An owner should be able to ask of any piece of work: what did it use, what did that cost, who is
 paying, and how sure are we? Today the House can answer the first two roughly, for its own hosted
 agents, in US dollars worked out from a price in a settings file. It can't say which price was
-used, what was cached, or what an invoice later said.
+used or what an invoice later said.
 
 Five rules carry the whole contract:
 
@@ -52,10 +54,10 @@ gaps:
 
 | Question | Today | Where |
 |---|---|---|
-| Which model answered? | Only the one we *asked for*. The reply's own model name is dropped | `providers.py:67` |
+| Which model answered? | Kept as `servedModel` when the reply says. Older lines have only the one we *asked for* | `providers.py`, `_said()` |
 | Who made it, hosts it, bills for it? | Publisher only (`provider`) | `orchestrate.py`, `who()` |
-| How much input was cached? | Not kept | `providers.py:193`, `:236` |
-| How much was reasoning? | Not kept | same |
+| How much input was cached? | Kept for the Messages API and for OpenAI. Other publishers' raw numbers are kept, not sorted | same |
+| How much was reasoning? | The same | same |
 | What effort was used? | No effort setting is sent or recorded | `providers.py` |
 | At what price? | The dollars are kept, not the price, its date or source | `config.py:128` |
 | Are the figures measured? | One label (`basis`) covers both, so a real token count is marked as an estimate because its dollars are one | `orchestrate.py:770-773` |
@@ -67,9 +69,9 @@ gaps:
 
 **Is today's dollar figure wrong?** For providers that cache automatically and include cached text
 in the input count, it can be too high: all input is charged at the full price. For providers that
-report cached text *beside* the input count it would be too low, but the House doesn't ask those
-for caching, so nothing should be missing today. That would change the day someone turned caching
-on.
+report cached text *beside* the input count, that text is now added to the input and charged at the
+same full price: too much for a cache read, too little for a cache write. The House doesn't ask
+those for caching, so there should be none today. Price each kind before turning caching on.
 
 ## What an account records
 
@@ -79,8 +81,8 @@ that applies but couldn't be had is listed as missing, with one of three reasons
 should arrive later).
 
 **1. What the work was.** Links from job to request to attempt to artifact, using the IDs that
-exist (`runId`, `step`, `taskId`) and adding a job, a request, an attempt number, artifacts with
-their versions, and the provider's own request ID. An artifact is linked by an ID, never by its
+exist (`runId`, `step`, `taskId` and the provider's `requestId`) and adding a job, a request, an
+attempt number, and artifacts with their versions. An artifact is linked by an ID, never by its
 title, file name or address, which can give away the work. A helper's job names its parent. Every
 record says which version of this contract it follows. When it started, when it ended and how:
 completed, failed, cancelled or refused.
@@ -193,13 +195,13 @@ another dollar line would be counted twice by all three. So:
    refuses unknown files as well as unknown fields. One fixed set of old lines must produce the
    same totals before and after.
 
-How a line looks today, and what the same call would add:
+How a line looks today, and what the same call would still add:
 
 | | Today | Added |
 |---|---|---|
-| Identity | `runId`, `step`, `taskId` | line ID, job, request, attempt, provider request ID, artifacts |
-| Model | `provider`, `api`, `model` | served model, host, biller, effort asked for and used |
-| Tokens | `tokens`, `tokenDetail` {input, output} | cached, written, reasoning, the provider's own usage numbers |
+| Identity | `runId`, `step`, `taskId`, `requestId` | line ID, job, request, attempt, artifacts |
+| Model | `provider`, `api`, `model`, `servedModel` | host, biller, effort asked for and used |
+| Tokens | `tokens`, `tokenDetail` {input, output, cacheRead, cacheWrite, reasoning}, `usage`, `missing` | the same for other publishers, once their rules are read |
 | Money | `usd`, `basis` | price reference; separate evidence for tokens and dollars |
 | Attribution | `client`, `passport`, `capability` | customer, project, application, workload, team, business unit, purpose |
 

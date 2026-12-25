@@ -180,6 +180,51 @@ class Outcomes(unittest.TestCase):
         knowledge.check_results(knowledge_dir / "results.jsonl", problems.append)
         self.assertEqual(problems, [])
 
+    def check_line(self, **fields):
+        path, problems = self.tmp / "ledger.jsonl", []
+        path.write_text(json.dumps(spent(0.1, **fields)) + "\n")
+        knowledge.check_ledger(path, problems.append)
+        return problems
+
+    def test_the_checker_reads_what_a_provider_said_about_a_call(self):
+        detail = {"input": 100, "output": 20}
+        good = {"tokens": 120, "tokenDetail": {**detail, "cacheRead": 60, "cacheWrite": 40, "reasoning": 20},
+                "servedModel": "gpt-test-2030-01-01", "requestId": "req_1",
+                "usage": {"prompt_tokens": 100, "prompt_tokens_details": {"cached_tokens": 60}}}
+        self.assertEqual(self.check_line(**good), [])
+        self.assertEqual(self.check_line(tokens=120, tokenDetail=detail), [], "a line from before the new fields")
+        self.assertEqual(self.check_line(tokens=120, tokenDetail=detail, missing={
+            "servedModel": "not-exposed", "requestId": "not-collected", "cacheRead": "pending"}), [])
+        cases = (
+            ({"tokenDetail": {**detail, "cacheRead": 61, "cacheWrite": 40}}, "cacheRead and cacheWrite must fit inside input"),
+            ({"tokenDetail": {**detail, "reasoning": 21}}, "reasoning must fit inside output"),
+            ({"tokenDetail": {**detail, "reasoning": None}}, "all non-negative integers"),
+            ({"tokenDetail": {**detail, "audio": 1}}, "all non-negative integers"),
+            ({"tokenDetail": {"input": 100, "cacheRead": 1}}, "all non-negative integers"),
+            ({"servedModel": "Dear Sam, here is"}, "servedModel must be an identifier"),
+            ({"requestId": ""}, "requestId must be an identifier"),
+            ({"usage": {}}, "only named numbers"),
+            ({"usage": {"note": "text"}}, "only named numbers"),
+            ({"usage": {"Dear Sam": 1}}, "only named numbers"),
+            ({"usage": {"a": {"b": {"c": 1}}}}, "only named numbers"),
+            ({"missing": {}}, "missing must give"),
+            ({"missing": {"cacheRead": "unknown"}}, "missing must give"),
+            ({"missing": {"usd": "pending"}}, "missing must give"),
+            ({"missing": {"requestId": "pending"}}, "requestId is given, so it can't be missing"),
+            ({"missing": {"reasoning": "pending"}}, "reasoning is given, so it can't be missing"),
+        )
+        for change, expected in cases:
+            with self.subTest(change=change):
+                [problem] = self.check_line(**{**good, **change})
+                self.assertIn(expected, problem)
+
+    def test_the_new_fields_change_no_total(self):
+        old = [spent(0.1, runId="r1", tokens=120, tokenDetail={"input": 100, "output": 20}), spent(0.2, taskId="t1")]
+        new = [{**old[0], "tokenDetail": {"input": 100, "output": 20, "cacheRead": 60, "reasoning": 5},
+                "servedModel": "gpt-test", "requestId": "req_1", "usage": {"prompt_tokens": 100}},
+               {**old[1], "missing": {"cacheRead": "not-exposed"}}]
+        self.assertEqual(self.run_report(old), self.run_report(new))
+
 
 if __name__ == "__main__":
     unittest.main()
