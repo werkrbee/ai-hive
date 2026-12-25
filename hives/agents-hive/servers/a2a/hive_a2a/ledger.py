@@ -85,6 +85,20 @@ def next_month(at):
             else first.replace(month=first.month + 1)).isoformat()
 
 
+def measured(completion):
+    """What a ledger line says a reply used, and what else its provider said about the call:
+    the fields knowledge-hive's DESIGN.md describes, without the ones that have no value."""
+    facts = dict(completion.facts)
+    parts = {name: facts.pop(name) for name in ("cacheRead", "cacheWrite", "reasoning") if name in facts}
+    line = {"tokens": completion.input_tokens + completion.output_tokens,
+            "tokenDetail": {"input": completion.input_tokens, "output": completion.output_tokens, **parts}, **facts}
+    if completion.usage:
+        line["usage"] = completion.usage
+    if completion.missing:
+        line["missing"] = completion.missing
+    return line
+
+
 def read_totals(path):
     """A ledger file's spending by month ("YYYY-MM"). Fails loud on an entry it can't sum:
     a ledger that can't be summed can't enforce the ceiling."""

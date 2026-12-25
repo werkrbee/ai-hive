@@ -37,6 +37,7 @@ from a2a.utils.errors import InvalidParamsError
 from a2a.utils.input_mode_validator import validate_input_modes
 
 from . import contract, limits, telemetry
+from .ledger import measured
 from .providers import ProviderError
 
 log = logging.getLogger("hive_a2a")
@@ -158,14 +159,12 @@ class Reviewer:
 
     def entry(self, completion, client=None, task=None):
         """The ledger entry for a call that reported its usage."""
-        tokens = completion.input_tokens + completion.output_tokens
         usd = self.config.price(completion.input_tokens, completion.output_tokens)
         if usd > self.config.contract.get("budget", {}).get("usd", math.inf):
             log.warning("a call cost $%.4f, over the contract's per-call budget", usd)
         return {
             **self._who(client, task),
-            "usd": round(usd, 6), "tokens": tokens,
-            "tokenDetail": {"input": completion.input_tokens, "output": completion.output_tokens},
+            "usd": round(usd, 6), **measured(completion),
             # usd is computed from configured prices, not billed figures
             "basis": "estimated",
         }

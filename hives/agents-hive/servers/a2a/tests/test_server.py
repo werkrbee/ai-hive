@@ -910,6 +910,102 @@ class ServerTest(unittest.TestCase):
                         self.assertIn(expected, got)
                         self.assertEqual(tokens, None if "usage" in expected else (11, 7))
 
+    def replies(self, api, response, publisher="Test Labs"):
+        """What a provider makes of one HTTP response: a Completion, or the error's."""
+        config = write_config(self.root, api=api, publisher=publisher)
+        p = providers.create(config.model, transport=httpx.MockTransport(lambda request: response))
+
+        async def run():
+            try:
+                return await p.complete("sys", "user", 100)
+            except providers.ProviderError as e:
+                return e.completion
+            finally:
+                await p.aclose()
+        self.enterContext(unittest.mock.patch.dict("os.environ", {"HIVE_TEST_KEY": "test-key"}))
+        return asyncio.run(run())
+
+    def line(self, completion):
+        """The ledger line a review writes for completion, once knowledge-hive's checker passes it."""
+        r = review.Reviewer(write_config(self.root), None, providers.create(write_config(self.root).model))
+        entry = {"at": "2030-03-05T10:00:00Z", **r.entry(completion)}
+        path, problems = self.root / "line.jsonl", []
+        path.write_text(json.dumps(entry) + "\n")
+        check_knowledge.check_ledger(path, problems.append)
+        self.assertEqual(problems, [])
+        return entry
+
+    def test_the_ledger_keeps_what_each_provider_said_about_a_call(self):
+        # The contract's two worked examples: cached text inside the input count, and beside it.
+        chat = {"prompt_tokens": 12000, "completion_tokens": 900, "total_tokens": 12900,
+                "prompt_tokens_details": {"cached_tokens": 8000, "cache_write_tokens": 0},
+                "completion_tokens_details": {"reasoning_tokens": 600}}
+        entry = self.line(self.replies("chat-completions", sse(
+            {"model": "", "choices": []},
+            {"model": "gpt-test-2030-01-01", "choices": [{"delta": {"content": "{}"}}]},
+            {"model": "gpt-test-2030-01-01", "choices": [], "usage": chat},
+            headers={"x-request-id": "req_chat"}), publisher="OpenAI"))
+        self.assertEqual((entry["servedModel"], entry["requestId"], entry["tokens"], entry["usage"]),
+                         ("gpt-test-2030-01-01", "req_chat", 12900, chat))
+        self.assertEqual(entry["tokenDetail"], {"input": 12000, "output": 900, "cacheRead": 8000, "cacheWrite": 0,
+                                                "reasoning": 600}, "a reported 0 is kept as 0")
+        self.assertNotIn("missing", entry)
+        self.assertEqual(entry["model"], "test-model", "model stays what was asked for")
+
+        usage = {"input_tokens": 1000, "cache_read_input_tokens": 10000, "cache_creation_input_tokens": 2000,
+                 "output_tokens": 500, "output_tokens_details": {"thinking_tokens": 200}}
+        entry = self.line(self.replies("messages", httpx.Response(
+            200, headers={"request-id": "req_messages"},
+            json={"model": "claude-test", "content": [{"type": "text", "text": "{}"}],
+                  "usage": {**usage, "service_tier": "standard"}})))
+        self.assertEqual((entry["servedModel"], entry["requestId"], entry["tokens"], entry["usage"]),
+                         ("claude-test", "req_messages", 13500, usage), "text in usage isn't kept")
+        self.assertEqual(entry["tokenDetail"], {"input": 13000, "output": 500, "cacheRead": 10000,
+                                                "cacheWrite": 2000, "reasoning": 200})
+
+    def test_a_fact_a_provider_leaves_out_is_missing_not_zero(self):
+        facts = ("servedModel", "requestId", "cacheRead", "cacheWrite", "reasoning")
+        silent = dict.fromkeys(facts, "not-exposed")
+        chat = {"choices": [{"delta": {"content": "{}"}}]}
+        for api, response in (
+                ("messages", httpx.Response(200, json={"content": [{"type": "text", "text": "{}"}], "usage": {
+                    "input_tokens": 11, "output_tokens": 7, "cache_read_input_tokens": None,
+                    "output_tokens_details": None}})),
+                ("chat-completions", sse(chat, {"choices": [], "usage": {
+                    "prompt_tokens": 11, "completion_tokens": 7, "prompt_tokens_details": None}}))):
+            with self.subTest(api=api):
+                entry = self.line(self.replies(api, response, publisher="OpenAI"))
+                self.assertEqual(entry["missing"], silent)
+                self.assertEqual(entry["tokenDetail"], {"input": 11, "output": 7})
+                self.assertFalse({"servedModel", "requestId"} & set(entry))
+
+        # Another publisher's counts: nothing we have read says what they are inside, so only
+        # the provider's own numbers are kept. Foundry's documented header names the request.
+        usage = {"prompt_tokens": 100, "completion_tokens": 20,
+                 "prompt_tokens_details": {"cached_tokens": 64}, "completion_tokens_details": {"reasoning_tokens": 9}}
+        entry = self.line(self.replies("chat-completions", sse(
+            {**chat, "model": "deepseek-test"}, {"choices": [], "usage": usage},
+            headers={"apim-request-id": "0f1e-2d3c"}), publisher="DeepSeek"))
+        self.assertEqual((entry["servedModel"], entry["requestId"], entry["usage"]), ("deepseek-test", "0f1e-2d3c", usage))
+        self.assertEqual(entry["tokenDetail"], {"input": 100, "output": 20})
+        self.assertEqual(entry["missing"], {"cacheRead": "not-collected", "cacheWrite": "not-exposed",
+                                            "reasoning": "not-collected"})
+
+        # Facts that can't be right: text where a name belongs, and parts larger than their total.
+        entry = self.line(self.replies("chat-completions", sse(
+            {**chat, "model": "Dear Sam, here is"}, {"choices": [], "usage": {
+                "prompt_tokens": 100, "completion_tokens": 20, "prompt_tokens_details": {
+                    "cached_tokens": 90, "cache_write_tokens": 20}, "completion_tokens_details": {
+                    "reasoning_tokens": "9"}}}, headers={"x-request-id": "a b"}), publisher="OpenAI"))
+        self.assertEqual(entry["missing"], dict.fromkeys(facts, "not-collected"))
+        self.assertNotIn("Sam", json.dumps(entry))
+
+    def test_a_refused_reply_that_was_billed_keeps_its_facts(self):
+        entry = self.line(self.replies("chat-completions", sse(
+            {"model": "gpt-test", "choices": [], "usage": {"prompt_tokens": 13, "completion_tokens": 5}},
+            headers={"x-request-id": "req_1"}), publisher="OpenAI"))
+        self.assertEqual((entry["servedModel"], entry["requestId"], entry["tokens"]), ("gpt-test", "req_1", 18))
+
     def test_the_stub_converses_without_calling_a_tool(self):
         config = write_config(self.root)
         p = providers.create(config.model)
@@ -917,10 +1013,10 @@ class ServerTest(unittest.TestCase):
         self.assertEqual((c.tool_calls, json.loads(c.text)["verdict"]), ((), "allow-with-conditions"))
 
 
-def sse(*chunks):
+def sse(*chunks, headers=None):
     """A Chat Completions stream: one data event per chunk, then [DONE]."""
     body = "".join(f"data: {json.dumps(c)}\n\n" for c in chunks) + "data: [DONE]\n\n"
-    return httpx.Response(200, text=body, headers={"content-type": "text/event-stream"})
+    return httpx.Response(200, text=body, headers={"content-type": "text/event-stream", **(headers or {})})
 
 
 if __name__ == "__main__":

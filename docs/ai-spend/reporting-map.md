@@ -18,8 +18,8 @@ read on 2026-12-25. Nothing was connected, bought or tested for this page.
   has to come from the person or program asking.
 - **No harness gives an invoice.** Most give an estimate, a credit count or nothing. Real charges
   come from the biller's own reports.
-- **The House itself drops facts it is given**: the served model, cached and reasoning tokens and
-  the provider's request ID. That is the cheapest gap to close, because it needs no vendor.
+- **The House's own agents now keep facts they used to drop**: the served model, cached and
+  reasoning tokens and the provider's request ID. This is tested offline, not on a live reply.
 
 ## How to read the tables
 
@@ -190,10 +190,10 @@ The harnesses on the matrix's watch list haven't been checked.
 | | Available from the provider | The House keeps today |
 |---|---|---|
 | Model asked for | Yes | Yes: the model or deployment called |
-| Model that answered | Yes | **No** |
+| Model that answered | Yes | Yes, when the reply says |
 | Input and output | Yes | Yes |
-| Cached, reasoning | Yes | **No** |
-| Request ID | Yes | **No** |
+| Cached, reasoning | Yes | Yes for the Messages API and OpenAI. For others, only the raw numbers |
+| Request ID | Yes | Yes, when the reply carries one |
 | Effort | Only what we send | **No**, and none is sent |
 | Time, outcome | Yes | In the run record and trace, not on the ledger line |
 | Cost | Rarely | Worked out from a price in settings |
@@ -266,8 +266,8 @@ are short forms of the matrix's; #290, #279 and #280 are open, so their permanen
 
 ## Decisions for the owner
 
-1. **Start with our own agents?** *Decided 2026-12-25: yes.* Four dropped facts, no vendor, no new
-   access.
+1. **Start with our own agents?** *Decided 2026-12-25: yes*, and built. Four dropped
+   facts, no vendor, no new access.
 2. **Which harnesses matter most next?** *Recommended:* the ones in use, and those with a token
    count already seen.
 3. **Is a model name without proof good enough for reports?** *Recommended: yes, if labeled "model

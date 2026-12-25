@@ -99,6 +99,18 @@ vendor the server was set up for (`openai` or `anthropic`), which groups with ne
 (Builds between PRs #84 and #90, 2026-10-15 to 2026-10-18, wrote the API into `provider`;
 none was deployed.) The Azure budget alert in #55 is the billed backstop.
 
+An entry also keeps what the provider said about the call: the model that answered
+(`servedModel`), the request's ID (`requestId`), the cached and reasoning tokens inside the
+totals, and the provider's own usage numbers (`usage`). A fact the provider left out is
+listed under `missing`, never recorded as 0. Cached and reasoning tokens are split out only
+where we have read how they are counted: on `messages`, and on `chat-completions` for
+OpenAI's models. For another publisher's, `usage` keeps the numbers and `missing` says
+`not-collected`. The request ID is the response's `request-id` or `x-request-id` header, or
+`apim-request-id`, which Microsoft documents for Foundry. No price uses any of this: `usd` is
+still all input and all output at the configured prices, so it can be too high when input was
+cached. The server asks for no caching on `messages`, where a cache write costs more than new
+input. These fields are tested offline only. What Foundry's replies carry is unverified.
+
 **Per-client limits.** A reviewer holds each client, by the client ID its token names, to
 two limits under the ceiling, over every binding (`limits.py`, #304). The MCP revision of
 2026-07-28 requires a server to rate limit tool calls, and without these one looping
@@ -483,7 +495,8 @@ cover:
   `sub` stored or logged; metadata a review doesn't read kept out of the task
   store and the model's call, and a review's ledger entry naming its task
 - restarts
-- the HTTP providers' request shapes
+- the HTTP providers' request shapes, and what the ledger keeps of each reply: cached and
+  reasoning tokens counted once under both APIs' rules, and missing facts marked missing
 - MCP (`tests/test_mcp.py`): the Server Card, checked against mcp-hive's validator, and the
   resource metadata; auth refusals and the challenge; the tool's schemas; header and version
   checks, both eras and the methods refused; the verdict, contract refusals and metering;

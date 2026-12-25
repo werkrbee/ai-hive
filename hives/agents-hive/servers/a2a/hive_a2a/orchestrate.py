@@ -98,6 +98,7 @@ from a2a.utils.input_mode_validator import validate_input_modes
 
 from . import contract
 from .config import REPO_ROOT, _registrations
+from .ledger import measured
 from .providers import Completion, ProviderError, Result, Tool, ToolCall, User
 from .review import keep_metadata, read_input
 
@@ -767,10 +768,8 @@ class Orchestrator:
                 "model": self.provider.model}
 
     def entry(self, run_id, completion):
-        tokens = completion.input_tokens + completion.output_tokens
         return {**self.who(run_id), "usd": round(self.config.price(completion.input_tokens, completion.output_tokens), 6),
-                "tokens": tokens, "tokenDetail": {"input": completion.input_tokens, "output": completion.output_tokens},
-                "basis": "estimated"}  # usd is computed from configured prices, not billed figures
+                **measured(completion), "basis": "estimated"}  # usd is computed from configured prices, not billed figures
 
     def act(self, run, n, calls, reg, offered):
         """Append a step for each tool call that names an offered tool and run them. Returns
