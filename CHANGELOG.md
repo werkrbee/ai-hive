@@ -1,5 +1,35 @@
 # Changelog
 
+## [0.38.0](https://github.com/werkrbee/ai-hive/compare/v0.37.0...v0.38.0) (2026-12-26)
+
+
+### ⚠ BREAKING CHANGES
+
+* **agents-hive:** a team and a passport with an eval must have approval, and a quality evaluation must have identity. docs/product-adoption.md has the upgrade steps.
+
+### Features
+
+* **agents-hive:** hold promotion on recorded drift until a logged answer ([#567](https://github.com/werkrbee/ai-hive/issues/567)) ([9411490](https://github.com/werkrbee/ai-hive/commit/9411490c9d83bafaafe7cf777ddd2ea751f5d2ca)), refs [#448](https://github.com/werkrbee/ai-hive/issues/448) [#563](https://github.com/werkrbee/ai-hive/issues/563)
+* **agents-hive:** keep what the provider said about each model call ([#576](https://github.com/werkrbee/ai-hive/issues/576)) ([336cfb2](https://github.com/werkrbee/ai-hive/commit/336cfb20c8d818085fad33f24726f083fff98e6b))
+* **agents-hive:** only named approvers can answer for a team, drift or quality use ([#568](https://github.com/werkrbee/ai-hive/issues/568)) ([ae0bf78](https://github.com/werkrbee/ai-hive/commit/ae0bf78cae31c277fdca3c52d78b0c6792a520d7)), refs [#448](https://github.com/werkrbee/ai-hive/issues/448) [#563](https://github.com/werkrbee/ai-hive/issues/563)
+* **knowledge-hive:** accept refused and verified answers in the audit log ([#566](https://github.com/werkrbee/ai-hive/issues/566)) ([cccac40](https://github.com/werkrbee/ai-hive/commit/cccac400f64da0896d2c3a86f798cfb8c250cb55)), refs [#448](https://github.com/werkrbee/ai-hive/issues/448) [#563](https://github.com/werkrbee/ai-hive/issues/563)
+* **workflows-hive:** sign answers with a security key, and verify them at each use ([#572](https://github.com/werkrbee/ai-hive/issues/572)) ([bc217f5](https://github.com/werkrbee/ai-hive/commit/bc217f5d40810b372818f6e4192abe05d5938842)), refs [#448](https://github.com/werkrbee/ai-hive/issues/448) [#563](https://github.com/werkrbee/ai-hive/issues/563)
+
+
+### Bug fixes
+
+* **agents-hive:** close the gaps the review of named approvers found ([#569](https://github.com/werkrbee/ai-hive/issues/569)) ([fb35adf](https://github.com/werkrbee/ai-hive/commit/fb35adf561f428ed62a955fdad5bfa4873b01321)), refs [#448](https://github.com/werkrbee/ai-hive/issues/448) [#563](https://github.com/werkrbee/ai-hive/issues/563)
+* **agents-hive:** read team members' passports from the engine's folder, and pin same-second answer order ([#564](https://github.com/werkrbee/ai-hive/issues/564)) ([785d40d](https://github.com/werkrbee/ai-hive/commit/785d40dbf066e8c7f638014d0601cdc34eb73120))
+* don't blame a queue file for a failed audit write, and keep the A2A sweep going past one bad run ([#561](https://github.com/werkrbee/ai-hive/issues/561)) ([72bcc20](https://github.com/werkrbee/ai-hive/commit/72bcc209984c33c68582f2ab6808fcba11076ede)), refs [#560](https://github.com/werkrbee/ai-hive/issues/560)
+* **workflows-hive:** catch more edits to a queue item, and say what works when one is refused ([#578](https://github.com/werkrbee/ai-hive/issues/578)) ([ad7242d](https://github.com/werkrbee/ai-hive/commit/ad7242dc338dd191315ecda0d4fe33dfbf07a206)), refs [#448](https://github.com/werkrbee/ai-hive/issues/448) [#563](https://github.com/werkrbee/ai-hive/issues/563) [#570](https://github.com/werkrbee/ai-hive/issues/570)
+* **workflows-hive:** take no answer to an edited item, and sign only by its whole ID ([#573](https://github.com/werkrbee/ai-hive/issues/573)) ([a932b5c](https://github.com/werkrbee/ai-hive/commit/a932b5c4dfbc6e8f432a904065405b2c33273c92)), refs [#448](https://github.com/werkrbee/ai-hive/issues/448) [#563](https://github.com/werkrbee/ai-hive/issues/563)
+
+
+### Documentation
+
+* **agents-hive:** design named and verified approvers and a protected evaluator ([#565](https://github.com/werkrbee/ai-hive/issues/565)) ([dd13822](https://github.com/werkrbee/ai-hive/commit/dd138228a233f6c8f09592b2d4a5679eeee1f82a))
+* draft AI spend accounting, forecast and privacy contracts, and a harness reporting map ([#574](https://github.com/werkrbee/ai-hive/issues/574)) ([b999597](https://github.com/werkrbee/ai-hive/commit/b9995975a6702b05b957295234ddb00d0f92f5da))
+
 ## [0.37.0](https://github.com/werkrbee/ai-hive/compare/v0.36.0...v0.37.0) (2026-12-21)
 
 
