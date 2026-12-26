@@ -432,6 +432,7 @@ class Answering(Base):
                             ({"answer": {"decision": "approved"}}, "it is open and has an answer"),
                             ({"agent": dict(good["agent"], note="safe")}, "its agent isn't the one"),
                             ({"agent": dict(good["agent"], sha256="It is safe")}, "its agent isn't the one"),
+                            ({"agent": dict(good["agent"], sha256="sha256:" + "b" * 64)}, "its agent isn't the one"),
                             ({"agent": None}, "its agent isn't the one"), ({"agent": "patricia"}, "its agent isn't the one")):
             path.write_text(json.dumps(dict(good, **change)))
             with self.subTest(change=str(change)[:50]):

@@ -298,9 +298,14 @@ and a changed item's answer doesn't count. Only an open
 `unconfirmed-miss` or `cost` flag, which holds nothing, can be dropped by removing its
 file. An item that waits on no run and was edited after it was written is marked too, and
 takes no answer. The refusal says what to do: restore a team, quality or package item from a
-copy, or ask again if its ID still matches its contents, and ask about drift again by the
-result the audit log names. An unreadable file gets the caution: fix it, since removing it may drop a hold or a
-denial. A run whose expiry time can't be read lists its item as an unreadable file, but an
+copy, or ask again if its ID still matches its contents. For an edited drift item it goes by
+the result and finding the audit log names, not the item's. If the log names none, restore
+the item, or move it out of the queue if there is no copy. An open item of any of these kinds
+that was given an answer is restored from a copy, since that answer may be a denial. No
+command the queue or agents-hive's `trust_eval.py promotion` suggests holds a result or run
+named unlike one, and an open item whose source names no run, or whose run's record is
+another run's, is unreadable and changes nothing. An unreadable file gets the caution: fix it, since removing it may
+drop a hold or a denial. A run whose expiry time can't be read lists its item as an unreadable file, but an
 audit log that can't take the entry expiring a due item stops `list`, naming the log,
 since the problem is the log's, not the queue file's. What decides on items, such as a
 package's or a team's approval, still stops at such a file, so a corrupt answer is never

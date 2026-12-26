@@ -166,7 +166,9 @@ class _HTTP:
 
 
 def _count(value):
-    return value if isinstance(value, int) and not isinstance(value, bool) and value >= 0 else None
+    """value when it is a token count, else None. A number past 2**53, which JSON's readers
+    can't all keep whole, is no count."""
+    return value if isinstance(value, int) and not isinstance(value, bool) and 0 <= value <= 2 ** 53 else None
 
 
 # What a model name or a request ID may look like. Both come from outside and go into the

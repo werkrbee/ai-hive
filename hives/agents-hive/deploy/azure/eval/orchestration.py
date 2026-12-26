@@ -493,6 +493,7 @@ def trust(args):
             raise te.EvalError(f"the orchestration eval runs hosted Barry's configuration, not {p['passport']}'s")
         if len(args.config) != 1:
             raise te.EvalError("a trust evaluation takes one --config, the agent's own")
+        te.check_label(args.label)
         if args.only:
             raise te.EvalError("a trust evaluation runs every goal its passport pins, so it takes no --only")
     except te.EvalError as e:
