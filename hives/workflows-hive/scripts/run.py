@@ -207,7 +207,8 @@ ITEM_SOURCE = {"approval": ("runId", "step"), "escalation": ("runId", "ask"),
 ITEM_PRESENT = {"escalation": ("question",)}
 # Every field new_item writes: any other was added since.
 ITEM_WRITTEN = {*ITEM_FIELDS, "agent", "expiresAt", "answer"}
-AGENT_DIGEST = re.compile(r"(sha256:)?[0-9a-f]{64}")
+# A result's id as advice may quote it in a command: nothing a shell would act on, or read as an option.
+RESULT_NAME = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]{0,127}")
 
 
 def plain(text):
@@ -250,6 +251,8 @@ CAUTION = "fix it; removing it may drop a hold or a denial, with no answer on re
 RESTORE = ("restore it from a copy, written back unchanged (plugins-hive's README, \"When the queue no longer "
            "matches the log\"); editing or removing it holds every use of its configuration, and asking again "
            "doesn't clear that")
+RESTORE_DRIFT = ("restore it from a copy, written back unchanged; asking about it again doesn't clear it, since what it "
+                 "holds as an answer may be a denial")
 # The statuses the engine settles an item with: a cancelled run's item is answered "cancelled".
 SETTLED = ("answered", "expired")
 
@@ -266,21 +269,26 @@ def advice(item):
     changed with it still needs the copy, since the log's answer decides).
     A drift item that holds promotion, or a not-run item that counts toward a streak, is
     asked about again, since what holds is the result's finding, not the item. An open
-    unconfirmed-miss or cost flag holds nothing, so it can be dropped. Anything it can't
-    tell gets the caution."""
+    unconfirmed-miss or cost flag holds nothing, so it can be dropped. One whose answer isn't
+    an object holds every agent's promotion until it is restored. Anything it can't tell gets
+    the caution, and so does an item whose run or result isn't named as one is: the advice is
+    a command to run, and anyone who can write the queue folder chooses those names."""
     item = item if isinstance(item, dict) else {}
     kind, status, item_id = item.get("kind"), item.get("status"), item.get("id")
     source = item.get("source") if isinstance(item.get("source"), dict) else {}
     run_id = source.get("runId")
-    if kind in ("approval", "escalation") and isinstance(run_id, str) and status in SETTLED:
+    run_id = run_id if isinstance(run_id, str) and RUN_ID.fullmatch(run_id) else None
+    result = source.get("result")
+    result = result if isinstance(result, str) and RESULT_NAME.fullmatch(result) else None
+    if kind in ("approval", "escalation") and run_id and status in SETTLED:
         return (f"its run already holds its outcome (run.py status {run_id}), so its file can be fixed or left "
                 "as it is")
-    if kind == "approval" and isinstance(run_id, str) and isinstance(item_id, str):
+    if kind == "approval" and run_id and isinstance(item_id, str) and check_audit.DIGEST.fullmatch(item_id):
         return (f"answer it through its run, which holds what it waits on: see it with run.py status {run_id}, "
                 f"then run.py approve {run_id} --id {item_id} or run.py deny {run_id} --id {item_id} "
                 "--reason TEXT, giving run.py the same --state-dir and --audit as the queue, before the "
                 f"command; or cancel the run (run.py cancel {run_id}) or let it expire")
-    if kind == "escalation" and isinstance(run_id, str):
+    if kind == "escalation" and run_id:
         return (f"fix its file and answer it here, or cancel its run (run.py cancel {run_id}) or let it expire; "
                 "its run holds the question, so removing the file drops nothing")
     if kind in ("team", "quality", "package") and check_audit.intact(item):
@@ -290,24 +298,32 @@ def advice(item):
                 "holds every use of its configuration")
     if kind in ("team", "quality", "package"):
         return RESTORE
-    if kind == "drift" and source.get("finding", "drift") in ("drift", "not-run") and isinstance(source.get("result"), str):
+    if kind == "drift" and not isinstance(item.get("answer"), (dict, type(None))):
+        return RESTORE_DRIFT
+    if kind == "drift" and source.get("finding", "drift") in ("drift", "not-run") and result:
         flag = " --finding not-run" if source.get("finding") == "not-run" else ""
-        return (f"ask about it again with agents-hive's trust_eval.py ask-again {source['result']}{flag}, which makes "
+        return (f"ask about it again with agents-hive's trust_eval.py ask-again {result}{flag}, which makes "
                 "a new item from the recorded result; the finding holds until that is answered, and a denial stands")
     if kind == "drift" and status == "open" and source.get("finding") in ("unconfirmed-miss", "cost"):
         return "fix its file, or remove it to drop the flag, which holds nothing back"
     return CAUTION
 
 
-def edited_advice(item):
+def edited_advice(item, entry):
     """What a person can do about an open item that waits on no run and was edited (edited), by
-    kind. Its contents are quoted only when its ID still covers them."""
-    if item["kind"] == "drift":
-        return advice(item) if check_audit.intact(item) else (
-            "ask about it again with agents-hive's trust_eval.py ask-again and the result the audit log names for "
-            "it, not the one this item gives; what was found holds as before until that is answered")
-    # The log still names this item, so a use is held until its contents give its ID again.
-    return "ask again for a new item" if check_audit.intact(item) else RESTORE
+    kind. entry is the audit log's for a drift item, or None when it has none: once the item's
+    contents no longer give its ID, the log says what it is about."""
+    drift = item["kind"] == "drift"
+    if item.get("answer") is not None:  # it may be a denial, which holds until the item is as it was
+        return RESTORE_DRIFT if drift else RESTORE
+    if check_audit.intact(item):
+        return advice(item) if drift else "ask again for a new item"
+    if not drift:  # the log still names this item, so its use is held until its contents give its ID again
+        return RESTORE
+    if entry is None or "result" not in entry:
+        return ("restore it from a copy, written back unchanged: the audit log doesn't say which result it is about, so "
+                "it can't say what to ask about again")
+    return advice({"kind": "drift", "status": "open", "source": {k: entry.get(k) for k in ("result", "finding")}})
 
 
 class Stopped(Exception):
@@ -1868,6 +1884,15 @@ class Engine:
             return item
         return json.loads(self.item_path(item["id"]).read_text())
 
+    def settled(self, path, item):
+        """settle(item), for the item in the queue file path. A run record or an item it can't
+        make sense of is refused with the file's name, and never a crash."""
+        try:
+            return self.settle(item)
+        except (OSError, ValueError, KeyError, TypeError, AttributeError, RecursionError) as err:
+            raise ItemUnreadable(f"queue file {plain(path.name)} can't be brought up to date with its run "
+                                 f"({type(err).__name__}): fix the file, or its run's record") from None
+
     def items(self, status="open"):
         """The queue's items with status (all of them for None), oldest first, each brought
         up to date with its run. Raises ItemUnreadable at a file that isn't an item."""
@@ -1888,7 +1913,7 @@ class Engine:
                 err = err if isinstance(err, ValueError) else type(err).__name__
                 raise ItemUnreadable(f"queue file {plain(path.name)} can't be read as an item ({err}), and it may hold a "
                                      f"denial: {CAUTION}") from None
-            item = self.settle(item)
+            item = self.settled(path, item)
             if status is None or item["status"] == status:
                 found.append(item)
         return sorted(found, key=lambda i: i["createdAt"])
@@ -1931,7 +1956,7 @@ class Engine:
             raise EngineError(f"queue file {paths[0].name} can't be read ({type(err).__name__})") from None
         if not isinstance(item, dict):
             raise EngineError(f"queue file {paths[0].name} isn't a queue item: it isn't a JSON object")
-        return self.settle(item) if malformed(item) is None else item  # show prints a malformed one as it is
+        return self.settled(paths[0], item) if malformed(item) is None else item  # show prints a malformed one as it is
 
     def answer_item(self, ref, decision, by=None, reason=None, text=None, via="cli", direction=None,
                     sign=None):
@@ -2001,10 +2026,8 @@ class Engine:
             if item["kind"] != "drift":
                 same = agent is None
             else:
-                same = isinstance(agent, dict) and isinstance(source, dict) and all(
-                    agent.get(k) == source.get(k) for k in ("passport", "version")) \
-                    and set(agent) == {"passport", "version", "sha256"} \
-                    and isinstance(agent["sha256"], str) and AGENT_DIGEST.fullmatch(agent["sha256"])
+                same = check_audit.passport_ref(agent) and isinstance(source, dict) and all(
+                    agent[k] == source.get(k) for k in ("passport", "version"))
             if same:
                 return None
             what = "its agent isn't the one it asks about, as the queue writes it"
@@ -2015,9 +2038,11 @@ class Engine:
         asked. The queue folder can be written by those an answer is meant to stop: they could
         show a person one request and have them answer another. whole, for a signed answer,
         takes nothing short of the whole ID: another item can be made that starts the same."""
-        if (note := self.edited(item)) is not None:
-            raise EngineError(f"item {item['id']} can't be answered: {note}. What to do: {edited_advice(item)}")
         hexes = ref.split(":", 1)[-1]
+        if (note := self.edited(item)) is not None:
+            # An edited ID could name another item, so the log is asked only about the one ref names.
+            entry = self.drift_entry(item) if item["id"].split(":", 1)[-1].startswith(hexes) else None
+            raise EngineError(f"item {item['id']} can't be answered: {note}. What to do: {edited_advice(item, entry)}")
         if not item["id"].split(":", 1)[-1].startswith(hexes):
             raise EngineError(f"the queue file for {ref} holds another item, {item['id']}; it isn't answered")
         if whole and len(hexes) != 64:
@@ -2028,9 +2053,14 @@ class Engine:
         """The agent a drift item is about, for its answer's entry: as the audit log named it
         when it was asked, since the item's own copy isn't covered by its ID. An item the log
         doesn't name keeps its own, and its answer counts for nothing anyway."""
+        entry = self.drift_entry(item)
+        return item["agent"] if entry is None else entry["agent"]
+
+    def drift_entry(self, item):
+        """The audit log's first entry that asks about the drift item item, or None."""
         entries, _ = check_audit.chained_entries(self.audit_path)
-        return next((e["agent"] for e in entries or [] if e.get("item") == item["id"]
-                     and e.get("kind") in ("drift", "eval.flagged") and "agent" in e), item["agent"])
+        return next((e for e in entries or [] if e.get("item") == item["id"]
+                     and e.get("kind") in ("drift", "eval.flagged") and "agent" in e), None)
 
     def signed(self, item, decision, by, reason, via, sign):
         """An answer's proof of who gave it, {method, key, signature}, from the signature sign

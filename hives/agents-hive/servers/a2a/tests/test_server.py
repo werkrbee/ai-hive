@@ -1007,6 +1007,18 @@ class ServerTest(unittest.TestCase):
         entry = self.line(self.replies("messages", httpx.Response(200, content=body)))
         self.assertEqual(entry["usage"], {"input_tokens": 5, "output_tokens": 7, "ratio": 0.5, "detail": {"kept": 2}})
 
+    def test_a_count_too_big_to_be_one_is_no_count(self):
+        def body(**usage):
+            text = json.dumps({"content": [{"type": "text", "text": "{}"}],
+                               "usage": {"input_tokens": 5, "output_tokens": 7, **usage}})
+            return httpx.Response(200, content=text.replace('"HUGE"', "1" + "0" * 400))
+        for name in ("input_tokens", "output_tokens"):
+            with self.subTest(name):  # refused, as a reply with no usage is
+                self.assertIsNone(self.replies("messages", body(**{name: "HUGE"})))
+        entry = self.line(self.replies("messages", body(cache_read_input_tokens="HUGE")))
+        self.assertEqual((entry["tokens"], entry["missing"]["cacheRead"]), (12, "not-collected"))
+        self.assertEqual(self.replies("messages", body(input_tokens=2 ** 53)).input_tokens, 2 ** 53)
+
     def test_a_cache_count_that_cant_be_read_is_marked_and_left_out_of_the_total(self):
         entry = self.line(self.replies("messages", httpx.Response(200, json={
             "content": [{"type": "text", "text": "{}"}],
