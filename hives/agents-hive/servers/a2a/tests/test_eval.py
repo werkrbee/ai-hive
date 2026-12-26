@@ -127,6 +127,11 @@ class Evaluate(unittest.TestCase):
         self.out = out.getvalue()
         return code
 
+    def test_a_label_no_command_can_name_is_refused_before_anything_is_read(self):
+        args = argparse.Namespace(passport="patricia", config=["none.toml"], label="my nightly")
+        with self.assertRaisesRegex(SystemExit, "refused: a label is"):
+            asyncio.run(runner.evaluate(args))
+
     def recorded(self):
         return json.loads(self.results.read_text().splitlines()[-1])
 

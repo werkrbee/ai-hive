@@ -480,8 +480,9 @@ def refusals(p, items, results=(), *, audit, both=False, keys=engine.signed_answ
         problems = problems + [f"{answers.nameless} queue item(s) have an id that isn't text, and one may hold a denial; "
                                "review_queue.py list names the file, for a person to put right or move out"]
     found = theirs if results and not both else own + theirs
-    return (answers.problems + problems + holds(p, baseline(p), items, found, answers)
-            + unanswered(p, critical(cases(p)), own + theirs, items, answers))
+    why = (answers.problems + problems + holds(p, baseline(p), items, found, answers)
+           + unanswered(p, critical(cases(p)), own + theirs, items, answers))
+    return [engine.plain(w) for w in why]  # they quote the queue: a denial's reason, say
 
 
 def gathered(p, results=()):
@@ -680,7 +681,7 @@ def main():
         try:
             item = ask_again(e, args.result, args.finding, args.results)
         except (EvalError, engine.EngineError) as err:
-            sys.exit(f"refused: {err}")
+            sys.exit(engine.plain(f"refused: {err}"))
         print(f"asked: {item['id']}; it holds until a person answers it with review_queue.py approve or deny")
         return 0
     problems = promotion(args.persona, e, args.results)

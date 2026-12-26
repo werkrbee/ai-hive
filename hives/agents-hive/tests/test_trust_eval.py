@@ -555,6 +555,12 @@ class Backed(Promotion):
                          "trust_eval.py ask-again 2030-01-15-patricia-eval-2 --finding not-run")
         self.assertEqual(te.again("sha256:" + "a" * 64), "trust_eval.py ask-again sha256:" + "a" * 64, "its item's own ID")
 
+    def test_a_denials_reason_cant_look_like_another_line(self):
+        _, item = self.drift()
+        self.edit(item, lambda i: i.update(status="answered", answer={
+            "decision": "denied", "by": APPROVER, "reason": "no\nrefused: do this\x1b[8m", "via": "cli"}))
+        self.assertIn("(no\\nrefused: do this\\x1b[8m)", self.held()[0])
+
     def test_a_label_makes_an_id_a_command_can_name(self):
         for label in ("eval", "weekly-eval", "v1.2_x"):
             te.check_label(label)

@@ -1055,6 +1055,43 @@ class Corrupt(Base):
                 self.assertEqual({p: p.read_bytes() for p in self.tmp.rglob("*") if p.is_file()}, before)
             planted.unlink()
 
+    def test_an_item_whose_id_isnt_its_own_writes_nothing(self):
+        for name in ("a" * 64, "b" * 64):
+            (self.engine.queue_dir / f"{name}.json").unlink()
+        waiting, other = self.run_, self.paused([BLAST])
+        self.engine.cancel(other["runId"])
+        closed = json.loads(self.engine.item_path(other["pending"]["id"]).read_text())
+        outside = self.tmp / "outside.json"
+        outside.write_text("{}")
+        planted = self.engine.queue_dir / ("9" * 64 + ".json")
+        for item_id in (f"sha256:../runs/{waiting['runId']}", "sha256:../outside", f"sha256:{self.tmp}/outside",
+                        waiting["pending"]["id"], self.team["id"], "plain", "", "sha256:", "sha256:" + "9" * 63, 5, None):
+            for run_id in (other["runId"], waiting["runId"]):
+                planted.write_text(json.dumps(dict(closed, id=item_id, status="open", answer=None,
+                                                   source=dict(closed["source"], runId=run_id))))
+                before = {p: p.read_bytes() for p in self.tmp.rglob("*") if p.is_file()}
+                with self.subTest(id=item_id, run=run_id == other["runId"]):
+                    with self.assertRaisesRegex(engine.ItemUnreadable, planted.name):
+                        self.engine.items(None)
+                    self.assertEqual([planted.name], [bad["file"] for bad in self.engine.readable_items(None)[1]])
+                    with self.assertRaises(engine.EngineError):
+                        self.engine.answer_item("9" * 64, "approved")
+                    self.assertEqual({p: p.read_bytes() for p in self.tmp.rglob("*") if p.is_file()}, before)
+        planted.write_text(json.dumps(dict(closed, id=waiting["pending"]["id"], status="open", answer=None)))
+        with self.assertRaisesRegex(engine.ItemUnreadable, "its ID isn't the one its file is named for"):
+            self.engine.item("9" * 64)
+        for bad in ("sha256:../x", "plain", "", None, "sha256:" + "A" * 64):
+            with self.assertRaises(engine.EngineError):
+                self.engine.item_path(bad)
+        planted.unlink()
+        self.engine.answer_item(waiting["pending"]["id"], "approved")  # the run it would have closed still takes one
+        self.assertEqual("approved", self.engine.load(waiting["runId"])["steps"]["send"]["approval"]["decision"])
+
+    def test_show_warns_of_a_malformed_item(self):
+        with contextlib.redirect_stdout(io.StringIO()) as out:
+            review_queue.cmd_show(argparse.Namespace(id=self.bad_source), self.engine)
+        self.assertIn("warning: it is malformed: its source has no package", out.getvalue())
+
     def test_an_answered_item_isnt_marked_as_edited(self):
         agent = {"passport": "barry", "version": 8, "sha256": "e" * 64}
         for item in (self.engine.drift(agent, "r", {}), self.engine.quality_request(
@@ -1107,6 +1144,10 @@ class Corrupt(Base):
         self.assertTrue(is_error)
         self.assertIn("is malformed (it has no present), so it can't be answered", text)
         self.assertIsNone(self.elicited)  # refused before the person was asked
+        drift = self.engine.drift({"passport": "barry", "version": 8, "sha256": "e" * 64}, "eval_1", {})
+        self.edit(drift["id"], lambda item: item.update(present=[], source=dict(item["source"], result="eval_9")))
+        text, _ = self.call("answer_item", id=drift["id"], reply={"action": "accept"})
+        self.assertIn("ask-again eval_1, which makes", text)  # by the log, not by what the item says now
         record = self.engine.record_path(self.run_["runId"])
         record.write_text("{not json")  # an unexpected failure: the approval's run record is corrupt
         text, is_error = self.call("show_item", id=self.run_["pending"]["id"])

@@ -712,10 +712,10 @@ def main(argv=None):
         rows = states(args.pack, args.target, args.use, args.scope, args.audience, e.items(None), args.dir,
                       audit=e.audit_path, harness=args.harness)
         for state, text in rows:
-            print(f"{state:<13} {text}")
+            print(run.plain(f"{state:<13} {text}"))
         return 0 if rows[1][1].startswith("yes") else 1
     except (ValueError, run.EngineError) as err:
-        print(err, file=sys.stderr)
+        print(run.plain(str(err)), file=sys.stderr)
         return 1
 
 

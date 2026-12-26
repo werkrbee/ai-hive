@@ -728,7 +728,7 @@ def main(argv=None):
         return 1
     held = approval(q, cfg, args.use, items, audit=e.audit_path, keys=args.approvers)
     for why in held:
-        print(f"held: {why}")
+        print(run.plain(f"held: {why}"))
     if not held:
         print(f"{q['quality']} v{q['version']} is accepted for {args.use!r} ({cfg})")
         if q["identity"] == "verified":

@@ -1686,6 +1686,10 @@ class Engine:
     # The review queue
 
     def item_path(self, item_id):
+        """The queue file of the item item_id. Only a whole ID names one: a file in the queue can
+        say its ID is anything, such as a path to a run's record."""
+        if not isinstance(item_id, str) or not check_audit.DIGEST.fullmatch(item_id):
+            raise ItemUnreadable(f"{item_id!r} isn't an item ID")
         return self.queue_dir / f"{item_id.split(':', 1)[1]}.json"
 
     def pause(self, run, pending):
@@ -1866,11 +1870,14 @@ class Engine:
         self.log(f"expire {run['runId']} ({pending['kind']} unanswered since {pending['createdAt']})")
         return True
 
-    def settle(self, item):
-        """Bring an open item up to date with its run, the source of truth: expire it when it
-        is due, and close it if the run answered it some other way, such as by a cancel."""
+    def settle(self, path, item):
+        """Bring an open item, read from the queue file path, up to date with its run, the
+        source of truth: expire it when it is due, and close it if the run answered it some
+        other way, such as by a cancel."""
         if item["status"] != "open" or item["kind"] in ("drift", "team", "quality", "package"):
             return item
+        if self.item_path(item["id"]).name != path.name:  # closing it would write another item's file
+            raise ValueError("its ID isn't the one its file is named for")
         run_id = item["source"]["runId"]
         if not isinstance(run_id, str) or not RUN_ID.fullmatch(run_id):  # a path elsewhere, say
             raise ValueError("its source names no run")
@@ -1897,16 +1904,17 @@ class Engine:
         return json.loads(self.item_path(item["id"]).read_text())
 
     def settled(self, path, item):
-        """settle(item), for the item in the queue file path. A run record or an item it can't
+        """settle(path, item) for what decides on the item, or shows it alone. A run record or an item it can't
         make sense of is refused with the file's name, and never a crash."""
         try:
-            return self.settle(item)
+            return self.settle(path, item)
         except OSError as err:  # a folder that can't be written, say: the error names the path
             raise ItemUnreadable(f"queue file {plain(path.name)} can't be brought up to date with its run: "
                                  f"{err}") from None
         except (ValueError, KeyError, TypeError, AttributeError, RecursionError) as err:
+            why = err if type(err) in (ValueError, ItemUnreadable) else type(err).__name__
             raise ItemUnreadable(f"queue file {plain(path.name)} can't be brought up to date with its run "
-                                 f"({type(err).__name__}): fix the file, or its run's record") from None
+                                 f"({why}): fix the file, or its run's record") from None
 
     def items(self, status="open"):
         """The queue's items with status (all of them for None), oldest first, each brought
@@ -1946,7 +1954,7 @@ class Engine:
                 if not isinstance(item, dict) or not all(
                         isinstance(item.get(k), str) for k in ("id", "kind", "status", "createdAt")):
                     raise ValueError("it has no id, kind, status or createdAt as text")
-                item = self.settle(item)
+                item = self.settle(path, item)
             except (OSError, ValueError, KeyError, TypeError, AttributeError, RecursionError, ExpiryUnreadable) as err:
                 problem = str(err) if isinstance(err, (ValueError, EngineError)) else f"{type(err).__name__}: {err}"
                 unreadable.append({"file": path.name, "problem": problem})

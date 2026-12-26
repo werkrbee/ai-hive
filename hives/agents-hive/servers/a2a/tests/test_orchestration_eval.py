@@ -285,6 +285,10 @@ class TrustEvaluationTest(unittest.TestCase):
         self.out = out.getvalue()
         return code, json.loads(self.results.read_text().splitlines()[-1])
 
+    def test_a_label_no_command_can_name_is_refused_before_anything_is_read(self):
+        with self.assertRaisesRegex(SystemExit, "refused: a label is"):
+            ev.trust(argparse.Namespace(passport="barry", config=["none.toml"], label="my nightly", only=None))
+
     def test_a_run_within_his_baseline_is_recorded_audited_and_offered_as_the_baseline(self):
         code, entry = self.trust(())
         self.assertEqual((code, entry["outcome"], entry["eval"]["passport"]), (0, "passed", "barry"))
