@@ -207,8 +207,9 @@ ITEM_SOURCE = {"approval": ("runId", "step"), "escalation": ("runId", "ask"),
 ITEM_PRESENT = {"escalation": ("question",)}
 # Every field new_item writes: any other was added since.
 ITEM_WRITTEN = {*ITEM_FIELDS, "agent", "expiresAt", "answer"}
-# A result's id as advice may quote it in a command: nothing a shell would act on, or read as an option.
-RESULT_NAME = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]{0,127}")
+# A result's id as advice may quote it in a command: nothing a shell would act on, or read as
+# an option. An item from before results were named goes by its own ID.
+RESULT_NAME = re.compile(r"sha256:[0-9a-f]{64}|[A-Za-z0-9][A-Za-z0-9._-]{0,127}")
 
 
 def plain(text):
@@ -236,6 +237,9 @@ def malformed(item):
     missing = [k for k in ITEM_SOURCE[item["kind"]] if k not in item["source"]]
     if missing:
         return f"its source has no {', '.join(missing)}"
+    if "runId" in ITEM_SOURCE[item["kind"]] and not (
+            isinstance(item["source"]["runId"], str) and RUN_ID.fullmatch(item["source"]["runId"])):
+        return "its source names no run"
     if not isinstance(item["present"], dict):
         return "it presents nothing to judge"
     missing = [k for k in ITEM_PRESENT.get(item["kind"], ()) if k not in item["present"]]
@@ -251,7 +255,7 @@ CAUTION = "fix it; removing it may drop a hold or a denial, with no answer on re
 RESTORE = ("restore it from a copy, written back unchanged (plugins-hive's README, \"When the queue no longer "
            "matches the log\"); editing or removing it holds every use of its configuration, and asking again "
            "doesn't clear that")
-RESTORE_DRIFT = ("restore it from a copy, written back unchanged; asking about it again doesn't clear it, since what it "
+RESTORE_DRIFT = ("restore it from a copy, written back unchanged; asking about it again may not clear it, since what it "
                  "holds as an answer may be a denial")
 # The statuses the engine settles an item with: a cancelled run's item is answered "cancelled".
 SETTLED = ("answered", "expired")
@@ -310,19 +314,22 @@ def advice(item):
 
 
 def edited_advice(item, entry):
-    """What a person can do about an open item that waits on no run and was edited (edited), by
+    """What a person can do about an item that waits on no run and was edited (edited), by
     kind. entry is the audit log's for a drift item, or None when it has none: once the item's
     contents no longer give its ID, the log says what it is about."""
     drift = item["kind"] == "drift"
     if item.get("answer") is not None:  # it may be a denial, which holds until the item is as it was
-        return RESTORE_DRIFT if drift else RESTORE
+        if drift or not isinstance(item["answer"], dict) or not check_audit.intact(item):
+            return RESTORE_DRIFT if drift else RESTORE
+        return ("restore it from a copy, written back unchanged, since the answer it was given may be a denial; with no "
+                "copy, ask again for a new item")
     if check_audit.intact(item):
         return advice(item) if drift else "ask again for a new item"
     if not drift:  # the log still names this item, so its use is held until its contents give its ID again
         return RESTORE
     if entry is None or "result" not in entry:
-        return ("restore it from a copy, written back unchanged: the audit log doesn't say which result it is about, so "
-                "it can't say what to ask about again")
+        return ("the audit log doesn't say which result it is about, so restore it from a copy, written back unchanged; "
+                "with no copy, move it out of the queue, which opens nothing, since what a result records still holds")
     return advice({"kind": "drift", "status": "open", "source": {k: entry.get(k) for k in ("result", "finding")}})
 
 
@@ -1864,10 +1871,15 @@ class Engine:
         is due, and close it if the run answered it some other way, such as by a cancel."""
         if item["status"] != "open" or item["kind"] in ("drift", "team", "quality", "package"):
             return item
-        path = self.record_path(item["source"]["runId"])
+        run_id = item["source"]["runId"]
+        if not isinstance(run_id, str) or not RUN_ID.fullmatch(run_id):  # a path elsewhere, say
+            raise ValueError("its source names no run")
+        path = self.record_path(run_id)
         if not path.is_file():
             return item
         run = json.loads(path.read_text())
+        if run["runId"] != run_id:  # what follows would act on the run the record names
+            raise ValueError("its run's record is another run's")
         if (run.get("pending") or {}).get("id") == item["id"]:
             if self.expire_if_due(run):
                 item.update(status="expired")
@@ -1889,7 +1901,10 @@ class Engine:
         make sense of is refused with the file's name, and never a crash."""
         try:
             return self.settle(item)
-        except (OSError, ValueError, KeyError, TypeError, AttributeError, RecursionError) as err:
+        except OSError as err:  # a folder that can't be written, say: the error names the path
+            raise ItemUnreadable(f"queue file {plain(path.name)} can't be brought up to date with its run: "
+                                 f"{err}") from None
+        except (ValueError, KeyError, TypeError, AttributeError, RecursionError) as err:
             raise ItemUnreadable(f"queue file {plain(path.name)} can't be brought up to date with its run "
                                  f"({type(err).__name__}): fix the file, or its run's record") from None
 
@@ -1970,7 +1985,7 @@ class Engine:
         item = self.item(ref)
         if (problem := malformed(item)) is not None:
             raise EngineError(f"item {item.get('id', ref)} is malformed ({problem}), so it can't be answered "
-                              f"here: {advice(item)}")
+                              f"here: {self.advice_for(item, ref)}")
         if item["status"] != "open":
             raise EngineError(f"item {item['id']} is {item['status']}; only an open item can be answered"
                               + self.stale(item))
@@ -2038,16 +2053,23 @@ class Engine:
         asked. The queue folder can be written by those an answer is meant to stop: they could
         show a person one request and have them answer another. whole, for a signed answer,
         takes nothing short of the whole ID: another item can be made that starts the same."""
-        hexes = ref.split(":", 1)[-1]
         if (note := self.edited(item)) is not None:
-            # An edited ID could name another item, so the log is asked only about the one ref names.
-            entry = self.drift_entry(item) if item["id"].split(":", 1)[-1].startswith(hexes) else None
-            raise EngineError(f"item {item['id']} can't be answered: {note}. What to do: {edited_advice(item, entry)}")
+            raise EngineError(f"item {item['id']} can't be answered: {note}. What to do: {self.advice_for(item, ref)}")
+        hexes = ref.split(":", 1)[-1]
         if not item["id"].split(":", 1)[-1].startswith(hexes):
             raise EngineError(f"the queue file for {ref} holds another item, {item['id']}; it isn't answered")
         if whole and len(hexes) != 64:
             raise EngineError(f"{ref} is the start of an ID, and another item can be made to start the same: to sign, "
                               "give the whole ID of the item you read, as review_queue.py show prints it")
+
+    def advice_for(self, item, ref):
+        """What a person can do about the item ref names, which is malformed or was edited."""
+        drift = item.get("kind") == "drift"
+        if malformed(item) is not None and (not drift or check_audit.intact(item)):
+            return advice(item)
+        # An edited ID could name another item, so the log is asked only about the one ref names.
+        named = isinstance(item.get("id"), str) and item["id"].split(":", 1)[-1].startswith(ref.split(":", 1)[-1])
+        return edited_advice(item, self.drift_entry(item) if drift and named else None)
 
     def agent_asked_about(self, item):
         """The agent a drift item is about, for its answer's entry: as the audit log named it

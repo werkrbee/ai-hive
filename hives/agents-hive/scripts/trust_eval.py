@@ -191,6 +191,13 @@ def outcome(found):
     return "failed" if {"drift", "not-run"} & set(found) else "partial" if found else "passed"
 
 
+def check_label(label):
+    """Refuse, before anything is spent, a label that would make a result's id one that no
+    command can name (again)."""
+    if not 1 <= len(label) <= 32 or not engine.RESULT_NAME.fullmatch(f"0-{label}"):
+        raise EvalError(f"a label is 1 to 32 letters, digits, dots, dashes and underscores, not {label!r}")
+
+
 def next_id(path, at, persona, label="eval"):
     """A new result id: the date, the persona and the label, with -2, -3 and on when taken.
     A runner that records somewhere other than the repo, such as a scheduled one, gives its
@@ -318,8 +325,11 @@ def history(persona, path):
 
 
 def again(result, finding="drift"):
-    """The command that asks a person about a recorded finding again."""
-    return f"trust_eval.py ask-again {result}" + ("" if finding == "drift" else f" --finding {finding}")
+    """The command that asks a person about a recorded finding again. A result can be named by
+    an item in the queue, which anyone who can write its folder can forge, so one that isn't
+    named as a result is stays out of the command."""
+    named = result if engine.RESULT_NAME.fullmatch(result) else "RESULT, giving its id as results.jsonl has it"
+    return f"trust_eval.py ask-again {named}" + (" --finding not-run" if finding == "not-run" else "")
 
 
 class Answers:
@@ -388,6 +398,7 @@ class Answers:
         """Why the finding key still waits for an answer that counts, or None when a person
         approved it."""
         result, finding = key
+        result = result if engine.RESULT_NAME.fullmatch(result) else json.dumps(result)
         if self.problems:
             return f"{finding} found by {result} can't be shown to be answered while the audit log fails its check"
         if key in self.denied:

@@ -1018,6 +1018,7 @@ class ServerTest(unittest.TestCase):
         entry = self.line(self.replies("messages", body(cache_read_input_tokens="HUGE")))
         self.assertEqual((entry["tokens"], entry["missing"]["cacheRead"]), (12, "not-collected"))
         self.assertEqual(self.replies("messages", body(input_tokens=2 ** 53)).input_tokens, 2 ** 53)
+        self.assertIsNone(self.replies("messages", body(input_tokens=2 ** 53 + 1)))
 
     def test_a_cache_count_that_cant_be_read_is_marked_and_left_out_of_the_total(self):
         entry = self.line(self.replies("messages", httpx.Response(200, json={

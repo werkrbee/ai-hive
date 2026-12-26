@@ -159,7 +159,7 @@ class Server:
         item = self.e.item(ref)
         if (problem := engine.malformed(item)) is not None:  # refused before the person is asked
             raise engine.EngineError(f"item {item.get('id', ref)} is malformed ({problem}), so it can't be "
-                                     f"answered here: {engine.advice(item)}")
+                                     f"answered here: {self.e.advice_for(item, ref)}")
         if item["status"] != "open":
             raise engine.EngineError(f"item {item['id']} is {item['status']}; only an open item can be answered"
                                      + self.e.stale(item))
