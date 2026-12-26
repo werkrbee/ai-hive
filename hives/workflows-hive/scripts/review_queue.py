@@ -46,11 +46,7 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import run as engine  # noqa: E402
 
-
-def plain(text):
-    """text with every character that doesn't print shown as its escape, so that nothing in a
-    queue file can move the cursor, hide what follows it or reorder it at the terminal."""
-    return "".join(c if c.isprintable() else ascii(c)[1:-1] for c in text)
+plain = engine.plain
 
 
 def summary(item):
@@ -197,7 +193,7 @@ def main():
                           approvers=args.approvers)
         sys.exit(COMMANDS[args.command](args, e))
     except engine.EngineError as err:
-        sys.exit(str(err))
+        sys.exit(plain(str(err)))
 
 
 if __name__ == "__main__":

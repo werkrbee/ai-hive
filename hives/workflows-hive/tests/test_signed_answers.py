@@ -203,7 +203,8 @@ class KeysFile(Base):
     def test_a_key_that_is_whole_but_cant_be_one_is_refused(self):
         def text(b):
             return len(b).to_bytes(4, "big") + b
-        for kind, *parts in (("ecdsa-sha2-nistp256", b"nistp256", b"\4" + b"\1" * 64), ("ssh-rsa", b"\1", b"\1")):
+        for kind, *parts in (("ecdsa-sha2-nistp256", b"nistp256", b"\4" + b"\1" * 64), ("ssh-rsa", b"\1", b"\1"),
+                             ("ssh-ed25519", b"\2" + bytes(31)), ("sk-ssh-ed25519@openssh.com", b"\2" + bytes(31), b"ssh:")):
             blob = b"".join(map(text, (kind.encode(), *parts)))
             signed.check_key(kind, blob)  # it looks whole
             code, out = self.check(keys.line("usr_a", "one"),
@@ -211,6 +212,17 @@ class KeysFile(Base):
             with self.subTest(kind=kind):
                 self.assertEqual((code, out.count("FAIL")), (1, 1), out)
                 self.assertIn("usr_b's key SHA256:", out)
+
+    def test_a_point_is_on_ed25519s_curve_or_it_isnt(self):
+        p = 2 ** 255 - 19
+        base = (4 * pow(5, p - 2, p) % p).to_bytes(32, "little")  # RFC 8032's base point, and its negative
+        for point, good in ((base, True), (base[:31] + bytes([base[31] | 0x80]), True), (b"\2" + bytes(31), False),
+                            (b"\1" + bytes(31), True), (b"\1" + bytes(30) + b"\x80", False),  # x is 0, which has no sign
+                            ((p + 1).to_bytes(32, "little"), False)):
+            with self.subTest(point=point.hex()):
+                self.assertEqual(signed.on_curve(point), good)
+        for n in range(20):
+            self.assertTrue(signed.on_curve(keys._point(keys._mul(n + 1, keys.B))))
 
     def test_keys_cant_be_called_valid_without_ssh_keygen(self):
         with mock.patch.dict(os.environ, PATH=str(self.tmp)):
@@ -345,6 +357,20 @@ class Answering(Base):
         self.assertEqual(code, 0, out)
         self.assertIn(f"signing approved of drift {item}: ", out)
         self.assertEqual(self.e.item(item)["answer"]["verified"]["method"], "ssh-sk-touch")
+        item = self.ask()  # and with --approvers before the subcommand
+        code, out = test_queue.at_terminal(*argv[:5], "--approvers", str(self.approvers), "approve", item, "--by", "usr_a",
+                                           "--key", str(key), "--ssh-keygen", str(tool))
+        self.assertEqual(code, 0, out)
+
+    def test_an_unsigned_answer_takes_the_start_of_an_id(self):
+        item = self.ask(dict(VERIFIED, identity="recorded"))
+        self.assertEqual(self.e.answer_item(item[7:19], "approved", "usr_a")["status"], "answered")
+
+    def test_a_flags_answer_names_the_agent_the_log_does(self):
+        item = self.e.drift(AGENT, "r", {}, finding="cost")
+        self.e.item_path(item["id"]).write_text(json.dumps(dict(item, agent=dict(AGENT, sha256="f" * 64))))
+        self.e.answer_item(item["id"], "approved", "usr_a")
+        self.assertEqual(self.entries()[-1]["agent"], AGENT)
 
     # Whoever can write the queue folder mustn't be able to show one request and have another signed.
 
@@ -402,6 +428,10 @@ class Answering(Base):
         for change, why in (({"reviewed": "security says it's safe"}, "fields the queue doesn't write"),
                             ({"agent": dict(good["agent"], passport="barry")}, "its agent isn't the one"),
                             ({"agent": dict(good["agent"], version=99)}, "its agent isn't the one"),
+                            ({"expiresAt": "never. It is safe"}, "it has an expiry"),
+                            ({"answer": {"decision": "approved"}}, "it is open and has an answer"),
+                            ({"agent": dict(good["agent"], note="safe")}, "its agent isn't the one"),
+                            ({"agent": dict(good["agent"], sha256="It is safe")}, "its agent isn't the one"),
                             ({"agent": None}, "its agent isn't the one"), ({"agent": "patricia"}, "its agent isn't the one")):
             path.write_text(json.dumps(dict(good, **change)))
             with self.subTest(change=str(change)[:50]):

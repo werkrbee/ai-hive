@@ -287,7 +287,9 @@ What the provider said about a call is optional too, and none of it changes a to
   asking its support. Both are identifiers of up to 128 characters, never text.
 - **`tokenDetail`** can also hold `cacheRead` and `cacheWrite`, which are inside `input`, and
   `reasoning`, inside `output`. They are never added on top. For a provider that reports
-  cached text beside its input count, `input` is all three together.
+  cached text beside its input count, `input` is all three together. If one of its cache
+  counts can't be read, that part is `not-collected` and `input` and `tokens` leave it out,
+  so they are lower than the truth.
 - **`usage`** is the provider's usage numbers as it gave them, with one level of breakdown.
   Numbers only.
 - **`missing`** says why `servedModel`, `requestId`, `cacheRead`, `cacheWrite` or `reasoning`

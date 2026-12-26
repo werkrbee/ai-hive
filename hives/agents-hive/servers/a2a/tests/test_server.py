@@ -1000,6 +1000,20 @@ class ServerTest(unittest.TestCase):
         self.assertEqual(entry["missing"], dict.fromkeys(facts, "not-collected"))
         self.assertNotIn("Sam", json.dumps(entry))
 
+    def test_usage_keeps_only_numbers_a_ledger_can_hold(self):
+        body = ('{"content": [{"type": "text", "text": "{}"}], "usage": {"input_tokens": 5, "output_tokens": 7, '
+                '"huge": 1%s, "infinite": 1e999, "flag": true, "ratio": 0.5, "detail": {"huge": 1%s, "flag": false, '
+                '"kept": 2}}}' % ("0" * 400, "0" * 400))
+        entry = self.line(self.replies("messages", httpx.Response(200, content=body)))
+        self.assertEqual(entry["usage"], {"input_tokens": 5, "output_tokens": 7, "ratio": 0.5, "detail": {"kept": 2}})
+
+    def test_a_cache_count_that_cant_be_read_is_marked_and_left_out_of_the_total(self):
+        entry = self.line(self.replies("messages", httpx.Response(200, json={
+            "content": [{"type": "text", "text": "{}"}],
+            "usage": {"input_tokens": 5, "output_tokens": 7, "cache_read_input_tokens": "500"}})))
+        self.assertEqual((entry["tokens"], entry["tokenDetail"]), (12, {"input": 5, "output": 7}))
+        self.assertEqual(entry["missing"]["cacheRead"], "not-collected")
+
     def test_a_refused_reply_that_was_billed_keeps_its_facts(self):
         entry = self.line(self.replies("chat-completions", sse(
             {"model": "gpt-test", "choices": [], "usage": {"prompt_tokens": 13, "completion_tokens": 5}},
