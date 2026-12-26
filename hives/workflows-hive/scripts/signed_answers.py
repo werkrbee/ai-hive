@@ -263,10 +263,28 @@ def weak(method):
             "signed it" if method == "ssh-key" else f"its approval doesn't take a signature made by {method}")
 
 
+def on_curve(point):
+    """Whether 32 bytes are a point on Ed25519's curve, as RFC 8032 (5.1.3) decodes one."""
+    p = 2 ** 255 - 19
+    y = int.from_bytes(point, "little")
+    y, odd = y & (1 << 255) - 1, y >> 255
+    if y >= p:
+        return False
+    d = -121665 * pow(121666, p - 2, p)
+    x2 = (y * y - 1) * pow(d * y * y + 1, p - 2, p) % p
+    return not odd if x2 == 0 else pow(x2, (p - 1) // 2, p) == 1
+
+
 def works(line):
-    """Whether ssh-keygen can read the key on an approvers file's line. check_key sees that a
-    key is whole, and this that it can be one: that its point is on its curve, for one."""
+    """Whether the key on an approvers file's line can be one, where check_key sees only that
+    it is whole. ssh-keygen says so of an RSA or ECDSA key, whose point it checks. It reads an
+    Ed25519 key without checking its point, so on_curve does."""
     kind, key = line.split()[-2:]
+    if "ed25519" in kind:
+        r = Reader(base64.b64decode(key))
+        r.string()  # its type
+        if not on_curve(r.string()):
+            return False
     try:
         return subprocess.run(["ssh-keygen", "-l", "-f", "-"], input=f"{kind} {key}\n".encode(),
                               capture_output=True, timeout=30).returncode == 0
@@ -284,7 +302,7 @@ def main(argv=None):
     if keys and shutil.which("ssh-keygen") is None:
         problems.append("ssh-keygen isn't on PATH, so its keys can't be checked")
     else:
-        problems += [f"{who}'s key {fingerprint(blob)} isn't one ssh-keygen can read" for who, _, blob, line in keys
+        problems += [f"{who}'s key {fingerprint(blob)} can't be a working key" for who, _, blob, line in keys
                      if not works(line)]
     for p in problems:
         print(f"FAIL  {path.name}: {p}")

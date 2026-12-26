@@ -177,7 +177,7 @@ USAGE_NAME = re.compile(r"[a-z0-9_]{1,64}")
 
 def _numbers(usage, nested=True):
     """A usage object's numbers as the provider gave them, one level of breakdown included.
-    Text and lists are left out."""
+    Text and lists are left out, and so is a number too big to be a float."""
     kept = {}
     for name, value in usage.items():
         if not USAGE_NAME.fullmatch(name):
@@ -186,8 +186,13 @@ def _numbers(usage, nested=True):
             inner = _numbers(value, nested=False)
             if inner:
                 kept[name] = inner
-        elif isinstance(value, (int, float)) and not isinstance(value, bool) and math.isfinite(value):
-            kept[name] = value
+        elif isinstance(value, (int, float)) and not isinstance(value, bool):
+            try:
+                finite = math.isfinite(value)
+            except OverflowError:
+                finite = False
+            if finite:
+                kept[name] = value
     return kept
 
 

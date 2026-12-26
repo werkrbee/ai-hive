@@ -207,6 +207,14 @@ ITEM_SOURCE = {"approval": ("runId", "step"), "escalation": ("runId", "ask"),
 ITEM_PRESENT = {"escalation": ("question",)}
 # Every field new_item writes: any other was added since.
 ITEM_WRITTEN = {*ITEM_FIELDS, "agent", "expiresAt", "answer"}
+AGENT_DIGEST = re.compile(r"(sha256:)?[0-9a-f]{64}")
+
+
+def plain(text):
+    """text with every character that doesn't print shown as its escape, so that nothing in a
+    queue file, its name included, can move the cursor, hide what follows it or reorder it at
+    the terminal."""
+    return "".join(c if c.isprintable() else ascii(c)[1:-1] for c in text)
 
 
 def malformed(item):
@@ -289,6 +297,17 @@ def advice(item):
     if kind == "drift" and status == "open" and source.get("finding") in ("unconfirmed-miss", "cost"):
         return "fix its file, or remove it to drop the flag, which holds nothing back"
     return CAUTION
+
+
+def edited_advice(item):
+    """What a person can do about an open item that waits on no run and was edited (edited), by
+    kind. Its contents are quoted only when its ID still covers them."""
+    if item["kind"] == "drift":
+        return advice(item) if check_audit.intact(item) else (
+            "ask about it again with agents-hive's trust_eval.py ask-again and the result the audit log names for "
+            "it, not the one this item gives; what was found holds as before until that is answered")
+    # The log still names this item, so a use is held until its contents give its ID again.
+    return "ask again for a new item" if check_audit.intact(item) else RESTORE
 
 
 class Stopped(Exception):
@@ -1860,11 +1879,14 @@ class Engine:
                 if not isinstance(item, dict) or not all(k in item for k in ("id", "kind", "status")) \
                         or not isinstance(item.get("createdAt"), str):
                     raise ValueError("it has no id, kind or status, or no createdAt as text")
+                if item["status"] == "open" and item["kind"] not in tuple(ITEM_SOURCE):
+                    raise ValueError("it is open, and its kind isn't one the queue knows")
                 if item["kind"] in ("approval", "escalation") and (
                         not isinstance(item.get("source"), dict) or not isinstance(item["source"].get("runId"), str)):
                     raise ValueError("its source names no run")
-            except ValueError as err:
-                raise ItemUnreadable(f"queue file {path.name} can't be read as an item ({err}), and it may hold a "
+            except (OSError, ValueError, RecursionError) as err:  # a folder, no permission, or nested too deep
+                err = err if isinstance(err, ValueError) else type(err).__name__
+                raise ItemUnreadable(f"queue file {plain(path.name)} can't be read as an item ({err}), and it may hold a "
                                      f"denial: {CAUTION}") from None
             item = self.settle(item)
             if status is None or item["status"] == status:
@@ -1885,7 +1907,7 @@ class Engine:
                         isinstance(item.get(k), str) for k in ("id", "kind", "status", "createdAt")):
                     raise ValueError("it has no id, kind, status or createdAt as text")
                 item = self.settle(item)
-            except (OSError, ValueError, KeyError, TypeError, AttributeError, ExpiryUnreadable) as err:
+            except (OSError, ValueError, KeyError, TypeError, AttributeError, RecursionError, ExpiryUnreadable) as err:
                 problem = str(err) if isinstance(err, (ValueError, EngineError)) else f"{type(err).__name__}: {err}"
                 unreadable.append({"file": path.name, "problem": problem})
                 continue
@@ -1905,6 +1927,8 @@ class Engine:
             item = json.loads(paths[0].read_text())
         except ValueError as err:
             raise EngineError(f"queue file {paths[0].name} isn't valid JSON: {err}") from None
+        except (OSError, RecursionError) as err:
+            raise EngineError(f"queue file {paths[0].name} can't be read ({type(err).__name__})") from None
         if not isinstance(item, dict):
             raise EngineError(f"queue file {paths[0].name} isn't a queue item: it isn't a JSON object")
         return self.settle(item) if malformed(item) is None else item  # show prints a malformed one as it is
@@ -1959,23 +1983,31 @@ class Engine:
         and isn't as the engine wrote it, or None. Its ID is a digest of what it asks and
         presents, so when it no longer gives it, what it says isn't what was asked, and a
         signature covers only the ID. The ID leaves out the other fields, so those are held to
-        what new_item writes: no more of them, and the agent the source names."""
+        what new_item writes: no more of them, the agent the source names and nothing else in
+        it, and no expiry, or answer while it is open. One digest in the agent put for another
+        isn't seen here: an answer's entry takes the agent from the audit log."""
         if not isinstance(item, dict) or item.get("kind") not in ("drift", "team", "quality", "package"):
             return None
         if not check_audit.intact(item):
             what = "its contents no longer give its ID"
         elif extra := sorted(set(item) - ITEM_WRITTEN):
             what = f"it has fields the queue doesn't write ({', '.join(map(ascii, extra))})"
+        elif item.get("expiresAt") is not None:
+            what = "it has an expiry, which the queue never gives it"
+        elif item.get("status") == "open" and item.get("answer") is not None:
+            what = "it is open and has an answer"
         else:
             agent, source = item.get("agent"), item.get("source")
             if item["kind"] != "drift":
                 same = agent is None
             else:
                 same = isinstance(agent, dict) and isinstance(source, dict) and all(
-                    agent.get(k) == source.get(k) for k in ("passport", "version"))
+                    agent.get(k) == source.get(k) for k in ("passport", "version")) \
+                    and set(agent) == {"passport", "version", "sha256"} \
+                    and isinstance(agent["sha256"], str) and AGENT_DIGEST.fullmatch(agent["sha256"])
             if same:
                 return None
-            what = "its agent isn't the one it asks about"
+            what = "its agent isn't the one it asks about, as the queue writes it"
         return f"{what}, so it was edited after it was written: don't go by what it says"
 
     def genuine(self, item, ref, whole):
@@ -1984,7 +2016,7 @@ class Engine:
         show a person one request and have them answer another. whole, for a signed answer,
         takes nothing short of the whole ID: another item can be made that starts the same."""
         if (note := self.edited(item)) is not None:
-            raise EngineError(f"item {item['id']} can't be answered: {note}. Ask again for a new item")
+            raise EngineError(f"item {item['id']} can't be answered: {note}. What to do: {edited_advice(item)}")
         hexes = ref.split(":", 1)[-1]
         if not item["id"].split(":", 1)[-1].startswith(hexes):
             raise EngineError(f"the queue file for {ref} holds another item, {item['id']}; it isn't answered")

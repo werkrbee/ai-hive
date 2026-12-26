@@ -296,7 +296,10 @@ about a drift or not-run item again with agents-hive's `trust_eval.py ask-again`
 promotion is the finding in `results.jsonl`, so removing or fixing the item lifts nothing,
 and a changed item's answer doesn't count. Only an open
 `unconfirmed-miss` or `cost` flag, which holds nothing, can be dropped by removing its
-file. An unreadable file gets the caution: fix it, since removing it may drop a hold or a
+file. An item that waits on no run and was edited after it was written is marked too, and
+takes no answer. The refusal says what to do: restore a team, quality or package item from a
+copy, or ask again if its ID still matches its contents, and ask about drift again by the
+result the audit log names. An unreadable file gets the caution: fix it, since removing it may drop a hold or a
 denial. A run whose expiry time can't be read lists its item as an unreadable file, but an
 audit log that can't take the entry expiring a due item stops `list`, naming the log,
 since the problem is the log's, not the queue file's. What decides on items, such as a

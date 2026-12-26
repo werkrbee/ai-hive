@@ -872,6 +872,76 @@ class Corrupt(Base):
         path.write_text(json.dumps(dict(drift, status=5)))
         self.assertEqual(len(self.engine.items(None)), 1)  # the log's answer decides, not the status
 
+    def test_a_file_that_cant_be_read_at_all_is_named_and_never_crashes(self):
+        for path in self.engine.queue_dir.glob("*.json"):
+            path.unlink()
+        drift = self.engine.drift({"passport": "barry", "version": 8, "sha256": "e" * 64}, "r", {})
+        path = self.engine.item_path(drift["id"])
+
+        def stops(why):
+            with self.assertRaisesRegex(engine.ItemUnreadable, f"{path.name} can't be read as an item .*{why}"):
+                self.engine.items(None)
+            self.assertEqual([path.name], [bad["file"] for bad in self.engine.readable_items(None)[1]])
+        for kind in ("surprise", ["drift"]):
+            path.write_text(json.dumps(dict(drift, kind=kind)))
+            with self.subTest(kind=kind):
+                stops("its kind isn't one the queue knows")
+        path.write_text(json.dumps(dict(drift, kind="surprise", status="answered")))
+        self.assertEqual(len(self.engine.items(None)), 1, "a closed item of a later kind stops nothing")
+        path.write_text("[" * 200000 + "]" * 200000)
+        with self.subTest("nested too deep"):
+            stops("RecursionError")
+            with self.assertRaisesRegex(engine.EngineError, "can't be read .RecursionError"):
+                self.engine.item(drift["id"])
+        path.write_text(json.dumps(drift))
+        if os.geteuid() != 0:  # root reads it anyway
+            path.chmod(0)
+            with self.subTest("no permission"):
+                stops("PermissionError")
+        path.unlink()
+        path.mkdir()
+        with self.subTest("a folder"):
+            stops("IsADirectoryError")
+            with self.assertRaisesRegex(engine.EngineError, "can't be read .IsADirectoryError"):
+                self.engine.item(drift["id"])
+        path.rmdir()
+        (self.engine.queue_dir / "x\x1b[8m.json").write_text("{")
+        with self.assertRaises(engine.ItemUnreadable) as caught:
+            self.engine.items(None)
+        self.assertIn("queue file x\\x1b[8m.json", str(caught.exception))
+
+    def test_a_refusal_prints_nothing_from_a_queue_file_as_a_control(self):
+        path = self.engine.item_path(self.team["id"])
+        for change in ({"status": "\x1b[8mdone"}, {"id": "\x1b[8mx"}, {"id": "\x1b[8mx", "present": None}):
+            path.write_text(json.dumps(dict(self.team, **change)))
+            code, out = at_terminal(sys.executable, "-B", str(SCRIPTS / "review_queue.py"), "--state-dir",
+                                    str(self.tmp / "runs"), "approve", self.team["id"], "--by", "usr_7f3a")
+            with self.subTest(change=change):
+                self.assertNotEqual(code, 0)
+                self.assertNotIn("\x1b", out)
+                self.assertIn("\\x1b[8m", out)
+
+    def test_an_edited_items_refusal_says_what_works_for_its_kind(self):
+        def refusal(item, **change):
+            self.engine.item_path(item["id"]).write_text(json.dumps(dict(item, **change)))
+            with self.assertRaises(engine.EngineError) as caught:
+                self.engine.answer_item(item["id"], "approved")
+            return str(caught.exception)
+        quality = self.engine.quality_request({"quality": "q", "version": 1}, "sha256:" + "e" * 64, "u", {})
+        package = self.engine.package_request({"name": "p", "version": "1.0.0"}, "sha256:" + "f" * 64, "u", "shared",
+                                              "the web team", {})
+        for item in (self.team, quality, package):
+            with self.subTest(kind=item["kind"]):
+                self.assertIn(engine.RESTORE, refusal(item, present={"owner": "usr_other"}))
+                self.assertTrue(refusal(item, note="x").endswith("What to do: ask again for a new item"))
+        agent = {"passport": "barry", "version": 8, "sha256": "e" * 64}
+        drift = self.engine.drift(agent, "eval_1", {})
+        self.assertIn("ask-again eval_1, which makes", refusal(drift, note="x"))
+        text = refusal(drift, source=dict(drift["source"], result="other; do this", finding="cost"))
+        self.assertIn("the result the audit log names", text)
+        self.assertNotIn("do this", text)
+        self.assertIn("remove it to drop the flag", refusal(self.engine.drift(agent, "eval_1", {}, "cost"), note="x"))
+
     def test_nothing_in_a_queue_file_reaches_the_terminal_as_a_control(self):
         self.assertEqual(review_queue.plain("a\x1b[8mb\nc\u202ed\x9b\ud800 é"), "a\\x1b[8mb\\nc\\u202ed\\x9b\\ud800 é")
         for name in ("d" * 64, "e" * 64):

@@ -216,7 +216,8 @@ them, and its planning record should point to these accounts and not repeat them
 
 ## Worked examples
 
-All made up, prices included. Test fixtures for them are still to be built.
+All made up, prices included. The server's tests check the token counts of the first two. Test
+fixtures for their costs, and for the rest, are still to be built.
 
 **Cached input and reasoning.** A provider reports 12,000 input tokens, 8,000 of them cached, and
 900 output tokens, 600 of them reasoning. The total is **12,900**, not 21,500. At $2 per million

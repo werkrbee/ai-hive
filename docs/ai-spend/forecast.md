@@ -27,8 +27,8 @@ probably cost.
 
 A forecast is never permission. A low forecast doesn't raise a budget, and approving a forecast
 doesn't approve the spending or any action the job takes. A job that passes its high figure keeps
-running and its owner is told. Stopping work
-because of cost is left to budgets and the monthly ceiling.
+running and its owner is told. Stopping work because of cost is left to budgets and the monthly
+ceiling.
 
 ## What a forecast contains
 
