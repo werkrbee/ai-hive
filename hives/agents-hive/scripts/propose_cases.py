@@ -58,9 +58,13 @@ class ProposeError(Exception):
     """A passport, suite or directory this can't propose from."""
 
 
-def read_json(path):
+def read_text(path):
+    return path.read_text(encoding="utf-8")
+
+
+def read_json(path, read=check_audit.read_regular):
     try:
-        return json.loads(check_audit.read_regular(path))
+        return json.loads(read(path))
     except (OSError, ValueError, RecursionError):
         return None
 
@@ -75,10 +79,10 @@ def shown(out):
 def suite_of(name):
     """The passport and its suite's cases, refused unless they are governance-review cases:
     a proposal, its context and the verdicts it accepts."""
-    p = read_json(HIVE / "passports" / name / "passport.json")
+    p = read_json(HIVE / "passports" / name / "passport.json", read_text)
     if not isinstance(p, dict) or not isinstance(p.get("eval"), dict):
         raise ProposeError(f"{name} has no passport with an eval")
-    data = read_json(REPO_ROOT / p["eval"]["suite"])
+    data = read_json(REPO_ROOT / p["eval"]["suite"], read_text)
     cases = vp.suite_cases(data) if data is not None else None
     if not cases or not all(isinstance(c, dict) and {"proposal", "accept"} <= set(c) for c in cases):
         raise ProposeError(f"{name}'s suite {p['eval']['suite']} isn't a list of governance-review cases "

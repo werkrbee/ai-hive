@@ -167,8 +167,7 @@ class Server:
         if item["status"] != "open":
             raise engine.EngineError(f"item {item['id']} is {item['status']}; only an open item can be answered"
                                      + self.e.stale(item))
-        if item["kind"] in ("approval", "escalation"):  # never ask about what the run doesn't hold
-            self.e.genuine(item, ref, whole=False)
+        self.e.genuine(item, ref, whole=False)  # never ask about what isn't as the engine wrote it
         if item["kind"] == "escalation":
             schema = {"type": "object", "properties": {"answer": {"type": "string", "title": "Your answer"}},
                       "required": ["answer"]}
@@ -180,7 +179,7 @@ class Server:
                 schema["properties"]["direction"] = {
                     "type": "string", "title": "Direction (optional): what the agent should do next. "
                                                "With deny, the call is declined and the run carries on"}
-        note = "; ".join(filter(None, (self.e.edited(item), self.e.revocation(item, self.e.revocations()))))
+        note = self.e.revocation(item, self.e.revocations())
         reply = self.elicit(f"The review queue asks you to answer this {item['kind']}:\n\n"
                             f"{json.dumps({k: item.get(k) for k in ('id', 'source', 'agent', 'present')}, indent=2)}"
                             + (f"\n\nNote: {engine.plain(note)}" if note else ""), schema)

@@ -239,6 +239,10 @@ class Proposals(unittest.TestCase):
                      "jos\u00e9-@example.com", "\u00e92026-01-02a@example.com"):
             self.assertEqual(pc.leaks(text), ["an email address"], text[-20:])
 
+    def test_a_date_is_no_phone_number(self):
+        self.assertEqual(pc.leaks("+100 (2026-08-20) 12"), [])
+        self.assertEqual(pc.leaks("+1 555 010 0199"), ["a phone number"])
+
     def test_a_verdict_that_is_a_link_isnt_read(self):
         _, pid = self.paused(review="allow")
         self.e.answer_item(pid, "denied", reason="no")

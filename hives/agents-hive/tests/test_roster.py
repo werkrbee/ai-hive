@@ -184,7 +184,7 @@ class Roster(unittest.TestCase):
                 self.assertEqual([i["id"] for i in self.rows()["patricia"]["open"]], [item["id"]])
 
     @unittest.skipUnless(hasattr(os, "mkfifo"), "needs named pipes")
-    def test_a_named_pipe_or_a_folder_in_the_queue_is_skipped(self):
+    def test_a_named_pipe_a_folder_or_a_link_in_the_queue_is_skipped(self):
         def stop(*_):
             raise AssertionError("it waited on a named pipe")
 
@@ -193,6 +193,12 @@ class Roster(unittest.TestCase):
         signal.alarm(20)
         os.mkfifo(self.queue / ("ab" * 32 + ".json"))
         (self.queue / ("bc" * 32 + ".json")).mkdir()
+        item = self.engine.drift(te.agent(te.passport("patricia")), "2030-01-15-patricia-eval", {})
+        path = self.engine.item_path(item["id"])
+        for name, link in (("symbolic", os.symlink), ("hard", os.link)):
+            (self.tmp / name).write_bytes(path.read_bytes())
+            link(self.tmp / name, self.queue / f"{name}.json")
+        path.unlink()
         self.assertEqual(roster.queue(self.queue), [])
 
     def ledger(self, name, *entries):

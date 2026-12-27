@@ -398,6 +398,12 @@ class Approval(unittest.TestCase):
             with self.subTest(bad=str(bad)[:60]), self.assertRaisesRegex(ValueError, "isn't an item"):
                 pa.queue_items(self.e.queue_dir)
         self.e.item_path(denied["id"]).unlink()
+        (self.tmp / "elsewhere").write_text(json.dumps(denied))
+        for link in (os.symlink, os.link):
+            link(self.tmp / "elsewhere", self.e.item_path(denied["id"]))
+            with self.assertRaisesRegex(ValueError, "is a link|by a hard link"):
+                pa.queue_items(self.e.queue_dir)
+            self.e.item_path(denied["id"]).unlink()
         if hasattr(os, "mkfifo"):  # reading one would wait forever
             def stop(*_):
                 raise AssertionError("it waited on a named pipe")

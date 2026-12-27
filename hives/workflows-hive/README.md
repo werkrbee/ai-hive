@@ -305,21 +305,22 @@ edited after it was written is marked too, and takes no answer. The refusal says
 restore a team, quality or package item from a copy, or ask again if its ID still matches
 its contents. For an edited drift item it goes by the result and finding the audit log
 names, not the item's. If the log names none, restore the item, or move it out of the queue
-if there is no copy. An open item of any of these kinds
-that was given an answer is restored from a copy, since that answer may be a denial. No
-command the queue or agents-hive's `trust_eval.py promotion` suggests holds a result or run
-named unlike one. An open approval or escalation is acted on only when its ID is the one its
-file is named for, its source names a run as one is named, and that run's record is its own.
-Any other changes nothing: `list` names its file as one it couldn't read, what decides on
-items stops at it, and answering it is refused. An unreadable file gets the caution: fix it,
-since removing it may drop a hold or a denial. So does something that isn't a regular file,
-such as a named pipe, which is never waited on; a symbolic or hard link, which could lead to
-a file that isn't the queue's, so replace it with a copy if it is an item; and a file of
-over 16 million characters. A queue lock that is a link to another file is refused. A run
-whose expiry time can't be read lists its item as an unreadable file, but an audit log that
-can't take the entry expiring a due item stops `list`, naming the log, since the problem is
-the log's, not the queue file's. What decides on items, such as a package's or a team's
-approval, still stops at such a file, so a corrupt answer is never read as a missing one.
+if there is no copy. An open item of any of these kinds that was given an answer is restored
+from a copy, since that answer may be a denial. No command the queue or agents-hive's
+`trust_eval.py promotion` suggests holds a result or run named unlike one. An open approval
+or escalation is acted on only when its ID is the one its file is named for, its source
+names a run as one is named, and that run's record is its own. Any other changes nothing:
+`list` names its file as one it couldn't read, what decides on items stops at it, and
+answering it is refused. An unreadable file gets the caution: fix it, since removing it may
+drop a hold or a denial. So does something that isn't a regular file, such as a named pipe,
+which is never waited on; a symbolic or hard link, which could lead to a file that isn't the
+queue's, so replace it with a copy if it is an item; and a file of over 16 million
+characters. A queue lock that is a link to another file is refused. A run whose expiry time
+can't be read lists its item as an unreadable file, but an audit log that can't take the
+entry expiring a due item stops `list`, naming the log, since the problem is the log's, not
+the queue file's. What decides on items, such as a package's or a team's approval, still
+stops at such a file, so a corrupt answer is never read as a missing one. An item in a file
+named for another ID is listed as unreadable too, and nothing it holds is shown or answered.
 
 An agent must never answer its own queue. So `review_queue.py` refuses to answer when it
 isn't attached to an interactive terminal, which harness shells usually aren't, and when

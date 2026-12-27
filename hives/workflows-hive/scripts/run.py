@@ -1706,6 +1706,18 @@ class Engine:
         isn't a regular file is refused, not waited on (check_audit.read_regular)."""
         return json.loads(check_audit.read_regular(path))
 
+    @classmethod
+    def named_item(cls, path):
+        """The item in the queue file at path, to show or to write back: only one that says it
+        is the item its file is named for. A link that is put there and taken away in time
+        isn't seen as one, and what it led to isn't the queue's to show or copy."""
+        item = cls.read_item(path)
+        if not isinstance(item, dict):
+            raise ItemUnreadable("it isn't a JSON object")
+        if item.get("id") != f"sha256:{path.stem}":
+            raise ItemUnreadable("its ID isn't the one its file is named for")
+        return item
+
     @staticmethod
     def waiting_item(run):
         """The open queue item for what run waits on, its pending approval or escalation: what
@@ -1737,13 +1749,15 @@ class Engine:
         written or a Windows lock that gave up waiting, is an EngineError naming the file. A
         lock that is a symbolic link is refused, since opening it could create another file. So
         is one that is another file too, by a hard link: were that the audit log, whose lock is
-        taken while this one is held, this would wait on itself forever."""
+        taken while this one is held, this would wait on itself forever. The log is also told by
+        what it is, since a link can be gone again by the time its count is read."""
         path = self.queue_dir / ".lock"
 
         def opener(name, flags):
             fd = os.open(name, flags | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_NONBLOCK", 0), 0o666)
             found = os.fstat(fd)  # Windows has neither flag above
-            if not stat.S_ISREG(found.st_mode) or found.st_nlink > 1:
+            log = os.stat(self.audit_path) if self.audit_path.exists() else None
+            if not stat.S_ISREG(found.st_mode) or found.st_nlink > 1 or (log and os.path.samestat(found, log)):
                 os.close(fd)
                 raise OSError("it isn't a file of its own; remove it, and the queue makes a new one")
             return fd
@@ -1874,11 +1888,14 @@ class Engine:
                 "says whether it holds this one, and a revoked one is never released, whatever the answer")
 
     def close_item(self, item_id, status, answer=None):
+        """Settle the item's file, and return the item as written, or None if it has no file."""
         path = self.item_path(item_id)
-        if path.is_file():
-            item = self.read_item(path)
-            item.update(status=status, answer=answer)
-            self.write(path, item)
+        if not path.is_file():
+            return None
+        item = self.named_item(path)
+        item.update(status=status, answer=answer)
+        self.write(path, item)
+        return item
 
     def expire_if_due(self, run):
         """Fail the run if its approval or escalation has waited past its expiry. Returns
@@ -1926,14 +1943,14 @@ class Engine:
         given = run.get("answers", {}).get(item["source"].get("ask")) \
             or run["steps"].get(item["source"].get("step"), {}).get("approval")
         if given and given.get("id") == item["id"]:
-            self.close_item(item["id"], "answered", given)
+            closed = self.close_item(item["id"], "answered", given)
         elif run["status"] == "cancelled":
-            self.close_item(item["id"], "answered", {"decision": "cancelled", "by": None, "at": run.get("updatedAt")})
+            closed = self.close_item(item["id"], "answered", {"decision": "cancelled", "by": None, "at": run.get("updatedAt")})
         elif run["status"] == "failed" and "expired unanswered" in (run.get("error") or {}).get("message", ""):
-            self.close_item(item["id"], "expired")
+            closed = self.close_item(item["id"], "expired")
         else:
             return item
-        return self.read_item(self.item_path(item["id"]))
+        return closed or item
 
     def settled(self, path, item):
         """settle(path, item) for what decides on the item, or shows it alone. A run record or an item it can't
@@ -1982,10 +1999,9 @@ class Engine:
         found, unreadable = [], []
         for path in sorted(self.queue_dir.glob("*.json")):
             try:
-                item = self.read_item(path)
-                if not isinstance(item, dict) or not all(
-                        isinstance(item.get(k), str) for k in ("id", "kind", "status", "createdAt")):
-                    raise ValueError("it has no id, kind, status or createdAt as text")
+                item = self.named_item(path)
+                if not all(isinstance(item.get(k), str) for k in ("kind", "status", "createdAt")):
+                    raise ValueError("it has no kind, status or createdAt as text")
                 item = self.settle(path, item)
             except (OSError, ValueError, KeyError, TypeError, AttributeError, RecursionError, ExpiryUnreadable) as err:
                 problem = str(err) if isinstance(err, (ValueError, EngineError)) else f"{type(err).__name__}: {err}"
@@ -2004,13 +2020,13 @@ class Engine:
         if len(paths) != 1:
             raise EngineError(f"no item {ref} in the queue" if not paths else f"{ref} names more than one item")
         try:
-            item = self.read_item(paths[0])
+            item = self.named_item(paths[0])
+        except ItemUnreadable as err:
+            raise ItemUnreadable(f"queue file {paths[0].name} isn't a queue item: {err}. {CAUTION.capitalize()}") from None
         except ValueError as err:
             raise EngineError(f"queue file {paths[0].name} isn't valid JSON: {err}") from None
         except (OSError, RecursionError) as err:
             raise EngineError(f"queue file {paths[0].name} can't be read ({type(err).__name__})") from None
-        if not isinstance(item, dict):
-            raise EngineError(f"queue file {paths[0].name} isn't a queue item: it isn't a JSON object")
         return self.settled(paths[0], item) if malformed(item) is None else item  # show prints a malformed one as it is
 
     def answer_item(self, ref, decision, by=None, reason=None, text=None, via="cli", direction=None,
@@ -2053,10 +2069,10 @@ class Engine:
         else:
             self.append_anchored({"kind": f"{kind}.answered", kind: item["source"]["config"], "item": item["id"],
                                   "decision": decision, "by": by, "via": via}, verified=proof)
-        self.close_item(item["id"], "answered", answer)
+        closed = self.close_item(item["id"], "answered", answer)
         what = item["source"].get("finding", "drift") if kind == "drift" else f"{kind} {item['source'][kind]}"
         self.log(plain(f"{'approve' if decision == 'approved' else 'deny'} {what} {item['id']}"))
-        return self.read_item(self.item_path(item["id"]))
+        return closed or dict(item, status="answered", answer=answer)
 
     @staticmethod
     def edited(item):
@@ -2122,15 +2138,13 @@ class Engine:
         return run, run["runId"] == run_id and (run["pending"] or {}).get("id") == item.get("id")
 
     def genuine(self, item, ref, whole):
-        """Refuse an answer to item unless it is the one ref names and still says what was
+        """Refuse an answer to item, the one ref names, unless it still says what was
         asked. The queue folder can be written by those an answer is meant to stop: they could
         show a person one request and have them answer another. whole, for a signed answer,
         takes nothing short of the whole ID: another item can be made that starts the same."""
         if (note := self.changed(item)) is not None:
             raise EngineError(f"item {item['id']} can't be answered: {note}. What to do: {self.advice_for(item, ref)}")
         hexes = ref.split(":", 1)[-1]
-        if not item["id"].split(":", 1)[-1].startswith(hexes):
-            raise EngineError(f"the queue file for {ref} holds another item, {item['id']}; it isn't answered")
         if whole and len(hexes) != 64:
             raise EngineError(f"{ref} is the start of an ID, and another item can be made to start the same: to sign, "
                               "give the whole ID of the item you read, as review_queue.py show prints it")

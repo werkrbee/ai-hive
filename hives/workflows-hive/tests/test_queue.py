@@ -589,8 +589,24 @@ class Mcp(Base):
             for call in (("list_items", {}), ("show_item", {"id": drift["id"]})):
                 result = self.request("tools/call", {"name": call[0], "arguments": call[1]})
                 self.assertEqual(note in json.dumps(result), edited)
-        self.call("answer_item", reply={"action": "decline"}, id=drift["id"])
-        self.assertIn(note, self.elicited["message"])
+
+    def test_nobody_is_asked_about_an_edited_item_of_any_kind(self):
+        """Put back before the reply, it would be answered on what the person didn't read."""
+        agent, config = {"passport": "barry", "version": 8, "sha256": "e" * 64}, "sha256:" + "d" * 64
+        self.start()
+        for item in (self.engine.drift(agent, "r", {"summary": "fell"}),
+                     self.engine.team_request({"team": "t", "version": 1}, config, "u", "acme", {"summary": "fell"}),
+                     self.engine.quality_request({"quality": "q", "version": 1}, config, "u", {"summary": "fell"}),
+                     self.engine.package_request({"name": "p", "version": "1.0.0"}, config, "u", "shared", "all", {"summary": "fell"})):
+            path = self.engine.item_path(item["id"])
+            path.write_text(json.dumps(dict(item, present={"summary": "fine"})))
+            self.elicited = None
+            with self.subTest(kind=item["kind"]):
+                text, error = self.call("answer_item", id=item["id"], reply={
+                    "action": "accept", "content": {"decision": "approve"}})
+                self.assertTrue(error)
+                self.assertIn("can't be answered: its contents no longer give its ID", text)
+                self.assertIsNone(self.elicited)
 
     def test_a_client_without_elicitation_gets_the_queue_read_only(self):
         run = self.paused([BLAST])
@@ -991,6 +1007,48 @@ class Links(Base):
                     self.assertNotIn("synthetic-secret", text)
             path.unlink()
 
+    def gone_in_time(self, path):
+        """Links are taken away again just before the file's link count is read."""
+        real = os.fstat
+
+        def fstat(fd):
+            path.unlink(missing_ok=True)
+            return real(fd)
+        return mock.patch.object(engine.check_audit.os, "fstat", fstat)
+
+    def test_nor_does_one_that_is_gone_before_it_is_seen(self):
+        for path in self.engine.queue_dir.glob("*.json"):
+            path.unlink()
+        private = self.tmp / "private.json"
+        for body in ({"token": "synthetic-secret"}, ["synthetic-secret"], {"id": "synthetic-secret"},
+                     {"id": "synthetic-secret", "kind": "drift", "status": "open", "createdAt": "x", "source": {}}):
+            private.write_text(json.dumps(body))
+            path = self.engine.queue_dir / ("a" * 64 + ".json")
+            with self.subTest(body=body):
+                for read in (lambda: self.engine.item("a" * 64), self.engine.readable_items):
+                    os.link(private, path)
+                    with self.gone_in_time(path):
+                        try:
+                            said = str(read())
+                        except engine.EngineError as err:
+                            said = str(err)
+                    self.assertRegex(said, "its ID isn't the one its file is named for|it isn't a JSON object")
+                    self.assertNotIn("synthetic-secret", said)
+
+    def test_an_item_whose_file_is_gone_isnt_written_again(self):
+        self.assertIsNone(self.engine.close_item("sha256:" + "a" * 64, "answered", {}))
+        self.assertFalse(self.engine.item_path("sha256:" + "a" * 64).exists())
+
+    def test_nor_is_it_copied_into_the_queue_as_a_run_is_answered(self):
+        run, private = self.paused([BLAST]), self.tmp / "private.json"
+        private.write_text(json.dumps({"token": "synthetic-secret"}))
+        path = self.engine.item_path(run["pending"]["id"])
+        path.unlink()
+        os.link(private, path)
+        with self.gone_in_time(path), self.assertRaisesRegex(engine.ItemUnreadable, "its ID isn't the one"):
+            self.engine.close_item(run["pending"]["id"], "answered", {})
+        self.assertEqual([p.name for p in self.engine.queue_dir.glob("*.json")], [])
+
 
 @unittest.skipUnless(hasattr(os, "mkfifo"), "needs named pipes")
 class NeverWaits(Base):
@@ -1045,6 +1103,12 @@ class NeverWaits(Base):
             self.assertIn("it isn't a file of its own; remove it", text)
             self.assertEqual(self.audit.read_text(), log)
         lock.unlink()
+        os.link(self.audit, lock)  # and the log is known when the link is gone before its count is read
+        gone = f"import os; real = os.fstat; os.fstat = lambda fd: (os.path.lexists({str(lock)!r}) and os.unlink({str(lock)!r}), real(fd))[1]; "
+        status, text = self.command(code=gone + ask)
+        self.assertEqual(status, 1)
+        self.assertIn("it isn't a file of its own; remove it", text)
+        self.assertEqual(self.audit.read_text(), log)
         self.assertEqual(self.command(code=ask), (0, ""))
 
 
@@ -1085,7 +1149,7 @@ class Corrupt(Base):
         self.assertIn(f"{self.bad_source[7:19]}  package     open      malformed: its source has no package, "
                       "version, config, use, scope, audience; see show", text)
         self.assertIn(f"unreadable queue file {'a' * 64}.json: ", text)
-        self.assertIn(f"unreadable queue file {'b' * 64}.json: it has no id, kind, status or createdAt as text", text)
+        self.assertIn(f"unreadable queue file {'b' * 64}.json: it has no kind, status or createdAt as text", text)
         with self.assertRaises(ValueError):  # what decides on items stops at a corrupt file
             self.engine.items(None)
 
@@ -1152,7 +1216,7 @@ class Corrupt(Base):
 
     def test_a_refusal_prints_nothing_from_a_queue_file_as_a_control(self):
         path = self.engine.item_path(self.team["id"])
-        for change in ({"status": "\x1b[8mdone"}, {"id": "\x1b[8mx"}, {"id": "\x1b[8mx", "present": None}):
+        for change in ({"status": "\x1b[8mdone"}, {"kind": "\x1b[8mx"}):
             path.write_text(json.dumps(dict(self.team, **change)))
             code, out = at_terminal(sys.executable, "-B", str(SCRIPTS / "review_queue.py"), "--state-dir",
                                     str(self.tmp / "runs"), "approve", self.team["id"], "--by", "usr_7f3a")
@@ -1205,7 +1269,7 @@ class Corrupt(Base):
         # An item that takes another's ID isn't given that one's advice, nor one an old log says too little of.
         other = self.engine.drift(agent, "eval_2", {}, "cost")
         self.engine.item_path(drift["id"]).write_text(json.dumps(dict(other, present={"x": 1})))
-        with self.assertRaisesRegex(engine.EngineError, "doesn't say which result"):
+        with self.assertRaisesRegex(engine.ItemUnreadable, "its ID isn't the one its file is named for. Fix it; removing it may"):
             self.engine.answer_item(drift["id"], "approved")
         old = {"kind": "drift", "agent": agent, "item": other["id"]}
         self.assertIn("doesn't say which result", engine.edited_advice(dict(other, present={"x": 1}), old))
@@ -1421,16 +1485,12 @@ class Corrupt(Base):
         notes = self.request("tools/call", {"name": "list_items", "arguments": {}})["content"][1:]
         self.assertIn("unreadable queue file x\\x1b[8m.json", "\n".join(n["text"] for n in notes))
         self.assertNotIn("\x1b", "".join(n["text"] for n in notes))
-        forged = "sha256:x\nunreadable queue file: \x1b[8m"
+        forged = "drift\nunreadable queue file: \x1b[8m"
         self.engine.item_path("sha256:" + "d" * 64).write_text(json.dumps(
-            {"id": forged, "kind": "drift", "status": "open", "createdAt": "2026-12-12T00:00:00Z", "expiresAt": None,
-             "agent": None, "source": {"passport": "barry", "version": 1, "result": "r"}, "present": {}}))
-        for name, args in (("list_items", {}), ("show_item", {"id": "d" * 64})):
-            text = self.request("tools/call", {"name": name, "arguments": args})["content"][1]["text"]
-            self.assertIn("sha256:x\\nunreadable queue file: \\x1b[8m: ", text)
-            self.assertNotIn("\x1b", text)
+            {"id": "sha256:" + "d" * 64, "kind": forged, "status": "open", "createdAt": "2026-12-12T00:00:00Z", "expiresAt": None,
+             "agent": None, "source": {"runId": "none"}, "present": {}}))
         resources = self.request("resources/list")["resources"]
-        self.assertIn("drift x\\nunreadable", [r["name"] for r in resources])
+        self.assertTrue(any(r["name"].startswith("drift\\nunreadable") for r in resources), resources)
         self.assertTrue(all(c.isprintable() for r in resources for c in r["name"] + r["uri"]), resources)
         self.assertEqual("no resource x\\x1b[8m", self.request("resources/read", {"uri": "x\x1b[8m"})["message"])
         self.assertIn("\\x1b[8m", self.call("show_item", id="x\x1b[8m")[0])
@@ -1460,13 +1520,14 @@ class Corrupt(Base):
             engine.main()
         self.assertEqual("held: no\\nrefused: x\\x1b[8m", stop.exception.code)
 
-    def test_the_mcp_server_shows_an_item_with_no_id(self):
+    def test_the_mcp_server_shows_nothing_of_an_item_with_no_id(self):
         drift = self.engine.drift({"passport": "barry", "version": 8, "sha256": "e" * 64}, "r", {"summary": "fell"})
         self.edit(drift["id"], lambda item: item.pop("id"))
         self.start()
         text, error = self.call("show_item", id=drift["id"])
-        self.assertFalse(error, text)
-        self.assertIn("fell", text)
+        self.assertTrue(error)
+        self.assertIn("its ID isn't the one its file is named for", text)
+        self.assertNotIn("fell", text)
 
     def test_the_mcp_lists_survive_a_corrupt_file(self):
         self.start()
