@@ -561,6 +561,12 @@ class Backed(Promotion):
             "decision": "denied", "by": APPROVER, "reason": "no\nrefused: do this\x1b[8m", "via": "cli"}))
         self.assertIn("(no\\nrefused: do this\\x1b[8m)", self.held()[0])
 
+        with mock.patch("sys.argv", ["trust_eval.py", "ask-again", "x", "--state-dir", str(self.tmp / "runs")]), \
+                mock.patch.object(te, "ask_again", side_effect=te.EvalError("no\nasked: x\x1b[8m")), \
+                self.assertRaises(SystemExit) as stop:
+            te.main()
+        self.assertEqual("refused: no\\nasked: x\\x1b[8m", stop.exception.code)
+
     def test_a_label_makes_an_id_a_command_can_name(self):
         for label in ("eval", "weekly-eval", "v1.2_x"):
             te.check_label(label)

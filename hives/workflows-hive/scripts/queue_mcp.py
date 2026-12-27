@@ -84,11 +84,11 @@ class Server:
             result = self.dispatch(message["method"], message.get("params") or {})
             self.send({"jsonrpc": "2.0", "id": message["id"], "result": result})
         except RpcError as err:
-            self.send({"jsonrpc": "2.0", "id": message["id"], "error": {"code": err.code, "message": str(err)}})
+            self.send({"jsonrpc": "2.0", "id": message["id"], "error": {"code": err.code, "message": engine.plain(str(err))}})
         except Exception as err:  # noqa: BLE001 - one bad request, such as a corrupt queue file, ends only itself
             traceback.print_exc(file=sys.stderr)  # the operator's trace; the client gets the type and message
             self.send({"jsonrpc": "2.0", "id": message["id"],
-                       "error": {"code": -32603, "message": f"internal error: {type(err).__name__}: {err}"}})
+                       "error": {"code": -32603, "message": engine.plain(f"internal error: {type(err).__name__}: {err}")}})
 
     def dispatch(self, method, params):
         if method == "initialize":
@@ -133,10 +133,10 @@ class Server:
             else:
                 result = self.answer(str(args.get("id", "")))
         except engine.EngineError as err:
-            return {"content": [{"type": "text", "text": str(err)}], "isError": True}
+            return {"content": [{"type": "text", "text": engine.plain(str(err))}], "isError": True}
         except Exception as err:  # noqa: BLE001 - reported for this call; the server goes on serving
             traceback.print_exc(file=sys.stderr)  # the operator's trace; the client gets the type and message
-            text = f"{type(err).__name__}: {err}"
+            text = engine.plain(f"{type(err).__name__}: {err}")
             if name == "answer_item":  # it may have failed after the answer was written
                 text += "; the answer may have been recorded: check show_item before answering again"
             return {"content": [{"type": "text", "text": text}], "isError": True}
@@ -150,7 +150,8 @@ class Server:
                 content.append({"type": "text", "text": "\n".join(notes)})
         if unreadable:  # the items listed are complete but for these, which a person should see
             content.append({"type": "text", "text": "\n".join(
-                f"unreadable queue file {bad['file']}: {bad['problem']}; {engine.CAUTION}" for bad in unreadable)})
+                engine.plain(f"unreadable queue file {bad['file']}: {bad['problem']}; {engine.CAUTION}")
+                for bad in unreadable)})
         return {"content": content}
 
     def answer(self, ref):

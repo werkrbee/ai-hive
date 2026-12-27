@@ -20,6 +20,7 @@ from unittest import mock
 SCRIPTS = Path(__file__).resolve().parent.parent / "scripts"
 sys.path.insert(0, str(SCRIPTS))
 import run as engine  # noqa: E402
+import queue_mcp  # noqa: E402
 import review_queue  # noqa: E402
 
 LINEUP = "hives/rules-hive/examples/lineup-etiquette/policy.json"
@@ -1065,7 +1066,7 @@ class Corrupt(Base):
         outside.write_text("{}")
         planted = self.engine.queue_dir / ("9" * 64 + ".json")
         for item_id in (f"sha256:../runs/{waiting['runId']}", "sha256:../outside", f"sha256:{self.tmp}/outside",
-                        waiting["pending"]["id"], self.team["id"], "plain", "", "sha256:", "sha256:" + "9" * 63, 5, None):
+                        waiting["pending"]["id"], self.team["id"], "plain", "", "sha256:", "sha256:" + "9" * 63, "sha256:" + "9" * 65, 5, None):
             for run_id in (other["runId"], waiting["runId"]):
                 planted.write_text(json.dumps(dict(closed, id=item_id, status="open", answer=None,
                                                    source=dict(closed["source"], runId=run_id))))
@@ -1080,12 +1081,62 @@ class Corrupt(Base):
         planted.write_text(json.dumps(dict(closed, id=waiting["pending"]["id"], status="open", answer=None)))
         with self.assertRaisesRegex(engine.ItemUnreadable, "its ID isn't the one its file is named for"):
             self.engine.item("9" * 64)
-        for bad in ("sha256:../x", "plain", "", None, "sha256:" + "A" * 64):
+        for bad in ("sha256:../x", "sha256:" + "9" * 64 + "/../x", "sha256:" + "9" * 64 + "\n", "plain", "", None, "sha256:" + "A" * 64):
             with self.assertRaises(engine.EngineError):
                 self.engine.item_path(bad)
         planted.unlink()
         self.engine.answer_item(waiting["pending"]["id"], "approved")  # the run it would have closed still takes one
         self.assertEqual("approved", self.engine.load(waiting["runId"])["steps"]["send"]["approval"]["decision"])
+
+    def test_a_link_put_in_the_queue_sends_no_write_elsewhere(self):
+        waiting, other = self.run_, self.paused([BLAST])
+        path, target = self.engine.item_path(other["pending"]["id"]), self.engine.record_path(waiting["runId"])
+        given = path.read_text()
+        self.engine.cancel(other["runId"])
+        before, missing = target.read_bytes(), self.tmp / "missing.json"
+        for name, link in (("symbolic", lambda p: p.symlink_to(target)), ("hard", lambda p: os.link(target, p)),
+                           ("dangling", lambda p: p.symlink_to(missing))):
+            for planted in (path.with_suffix(".json.tmp"), path):
+                with self.subTest(link=name, at=planted.name[64:]):
+                    path.unlink()
+                    if planted != path:
+                        path.write_text(given)  # open again, so listing it closes it
+                    link(planted)
+                    if planted == path:
+                        self.engine.write(path, json.loads(given))
+                    self.assertEqual("answered", self.engine.item(other["pending"]["id"])["status"])
+                    self.assertEqual(before, target.read_bytes())
+                    self.assertFalse(missing.exists())
+                    self.assertFalse(path.is_symlink())
+                    path.with_suffix(".json.tmp").unlink(missing_ok=True)
+        self.engine.answer_item(waiting["pending"]["id"], "approved")
+
+    def test_a_write_takes_no_name_that_is_there_and_leaves_none_behind(self):
+        path = self.tmp / "x.json"
+        taken, other = self.tmp / f"x.json.{'0' * 32}.tmp", self.tmp / "other"
+        other.write_text("kept")
+        taken.symlink_to(other)
+        with mock.patch.object(engine.uuid, "uuid4", return_value=mock.Mock(hex="0" * 32)), \
+                self.assertRaises(FileExistsError):
+            self.engine.write(path, {})
+        self.assertEqual("kept", other.read_text())
+        taken.unlink()
+        with self.assertRaises(TypeError):
+            self.engine.write(path, {"a": object()})
+        self.assertEqual([], list(self.tmp.glob("x.json*")))
+        path.mkdir()
+        with self.assertRaises(OSError):
+            self.engine.write(path, {})
+        self.assertEqual([path], list(self.tmp.glob("x.json*")))
+
+    @unittest.skipUnless(hasattr(os, "O_NOFOLLOW"), "needs a flag Windows lacks")
+    def test_a_lock_that_is_a_link_is_refused(self):
+        lock, cancel = self.engine.queue_dir / ".lock", self.engine.cancel_path(self.run_["runId"])
+        lock.unlink(missing_ok=True)
+        lock.symlink_to(cancel)
+        with self.assertRaisesRegex(engine.EngineError, "queue lock"):
+            self.engine.drift({"passport": "barry", "version": 1, "sha256": "e" * 64}, "r", {})
+        self.assertFalse(cancel.exists())
 
     def test_show_warns_of_a_malformed_item(self):
         with contextlib.redirect_stdout(io.StringIO()) as out:
@@ -1120,6 +1171,32 @@ class Corrupt(Base):
         self.assertNotIn("\x1b", out.getvalue())
         self.assertIn("team a\\x1b[8m v1", out.getvalue())
         self.assertIn("edited since it was asked", out.getvalue())
+        self.start()
+        notes = self.request("tools/call", {"name": "list_items", "arguments": {}})["content"][1:]
+        self.assertIn("unreadable queue file x\\x1b[8m.json", "\n".join(n["text"] for n in notes))
+        self.assertNotIn("\x1b", "".join(n["text"] for n in notes))
+        self.assertEqual("no resource x\\x1b[8m", self.request("resources/read", {"uri": "x\x1b[8m"})["message"])
+        self.assertIn("\\x1b[8m", self.call("show_item", id="x\x1b[8m")[0])
+
+    def test_nothing_an_answer_or_a_refusal_prints_is_a_control(self):
+        for error in (engine.EngineError("a\nb\x1b[8m"), ValueError("a\nb\x1b[8m")):
+            with mock.patch.object(self.engine, "item", side_effect=error), contextlib.redirect_stderr(io.StringIO()):
+                result = queue_mcp.Server(self.engine).call("show_item", {"id": "x"})
+            self.assertTrue(result["isError"])
+            self.assertTrue(result["content"][0]["text"].endswith("a\\nb\\x1b[8m"), result)
+        lines = []
+        self.engine.log = lines.append
+        item = self.engine.new_item("team", {"team": "a\nb\x1b[8m", "version": 1, "config": "sha256:" + "c" * 64,
+                                             "use": "u", "tenant": "t"}, {}, None, lambda item_id: None)
+        self.engine.answer_item(item["id"], "approved")
+        self.assertEqual([f"approve team a\\nb\\x1b[8m {item['id']}"], lines)
+
+        def refuse(args, e):
+            raise engine.EngineError("held: no\nrefused: x\x1b[8m")
+        with mock.patch.dict(engine.COMMANDS, status=refuse), self.assertRaises(SystemExit) as stop, \
+                mock.patch("sys.argv", ["run.py", "--state-dir", str(self.tmp / "runs"), "status", "x"]):
+            engine.main()
+        self.assertEqual("held: no\\nrefused: x\\x1b[8m", stop.exception.code)
 
     def test_the_mcp_lists_survive_a_corrupt_file(self):
         self.start()

@@ -843,13 +843,20 @@ class Engine:
 
     @staticmethod
     def write(path, obj):
-        """Write obj as JSON atomically: a new file, flushed to disk, then renamed."""
-        tmp = path.with_suffix(".json.tmp")
-        with open(tmp, "w") as f:
-            json.dump(obj, f, indent=2)
-            f.flush()
-            os.fsync(f.fileno())
-        os.replace(tmp, path)
+        """Write obj as JSON atomically: a new file, flushed to disk, then renamed. The new file
+        has a name nobody can guess, and mode x refuses one that exists, a link included, so
+        nothing put in the folder beforehand can send what is written to another file."""
+        tmp = path.with_name(f"{path.name}.{uuid.uuid4().hex}.tmp")
+        f = open(tmp, "x")
+        try:
+            with f:
+                json.dump(obj, f, indent=2)
+                f.flush()
+                os.fsync(f.fileno())
+            os.replace(tmp, path)
+        except BaseException:
+            tmp.unlink(missing_ok=True)
+            raise
 
     def save(self, run):
         """Write the run record atomically. A run that ends with a stop requested hands the
@@ -1714,11 +1721,16 @@ class Engine:
     @contextlib.contextmanager
     def queue_locked(self):
         """Hold the lock on queue/.lock. Failing to take it, such as a folder that can't be
-        written or a Windows lock that gave up waiting, is an EngineError naming the file."""
+        written or a Windows lock that gave up waiting, is an EngineError naming the file. A
+        lock that is a symbolic link is refused, since opening it could create another file."""
         path = self.queue_dir / ".lock"
+
+        def opener(name, flags):
+            return os.open(name, flags | getattr(os, "O_NOFOLLOW", 0), 0o666)  # Windows has no such flag
+
         with contextlib.ExitStack() as stack:
             try:
-                stack.enter_context(check_audit.locked(stack.enter_context(open(path, "a+b"))))
+                stack.enter_context(check_audit.locked(stack.enter_context(open(path, "a+b", opener=opener))))
             except OSError as e:
                 raise EngineError(f"queue lock {path}: {e}") from None
             yield
@@ -2022,7 +2034,7 @@ class Engine:
                                   "decision": decision, "by": by, "via": via}, verified=proof)
         self.close_item(item["id"], "answered", answer)
         what = item["source"].get("finding", "drift") if kind == "drift" else f"{kind} {item['source'][kind]}"
-        self.log(f"{'approve' if decision == 'approved' else 'deny'} {what} {item['id']}")
+        self.log(plain(f"{'approve' if decision == 'approved' else 'deny'} {what} {item['id']}"))
         return json.loads(self.item_path(item["id"]).read_text())
 
     @staticmethod
@@ -2616,7 +2628,7 @@ def main():
                         actor=os.environ.get("WORKFLOWS_HIVE_ACTOR"))
         sys.exit(COMMANDS[args.command](args, engine))
     except EngineError as e:
-        sys.exit(str(e))
+        sys.exit(plain(str(e)))
 
 
 if __name__ == "__main__":

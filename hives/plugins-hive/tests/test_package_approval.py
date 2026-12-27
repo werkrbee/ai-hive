@@ -373,6 +373,17 @@ class Approval(unittest.TestCase):
         self.assertEqual(self.record()["package"]["item"], approved["id"])
         self.assertEqual(self.held(), [])
 
+    def test_nothing_the_status_command_prints_can_look_like_another_line(self):
+        args = ["--state-dir", str(self.tmp / "runs"), "status", "web-discovery", "--harness", "claude-code", "--use", "u",
+                "--scope", "project", "--audience", "proj_web"]
+        for made, shown in (({"return_value": [("a", "b"), ("approved", "no\nyes\x1b[8m")]}, "approved      no\\nyes\\x1b[8m\n"),
+                            ({"side_effect": ValueError("no\nyes\x1b[8m")}, "no\\nyes\\x1b[8m\n")):
+            with self.subTest(shown), mock.patch.object(pa, "states", **made), \
+                    contextlib.redirect_stdout(io.StringIO()) as out, contextlib.redirect_stderr(out):
+                self.assertEqual(pa.main(args), 1)
+                self.assertTrue(out.getvalue().endswith(shown), out.getvalue())
+                self.assertNotIn("\x1b", out.getvalue())
+
     def test_a_corrupted_queue_item_stops_the_check(self):
         self.ship()
         denied = self.approve(self.request(), "denied", reason="no longer for this team")

@@ -417,6 +417,10 @@ class Gate(Fixture):
         self.approve(self.request(), "denied", "not for this team")
         self.assertHeld("was denied (not for this team)", self.gated())
 
+    def test_a_denials_reason_cant_look_like_another_line(self):
+        self.approve(self.request(), "denied", "no\nApproved: x\x1b[8m")
+        self.assertHeld("was denied (no\\nApproved: x\\x1b[8m)", self.gated())
+
     def test_an_approval_without_a_release_record_is_held(self):
         self.approve(self.request())
         self.assertHeld("no release record is written yet", self.gated())
