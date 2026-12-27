@@ -168,7 +168,7 @@ def main(argv=None):
             print(f"Held: {args.pack} isn't approved for {args.use!r} for {gate} {args.audience} "
                   f"on {args.harness}:", file=sys.stderr)
             for r in reasons:
-                print(f"  - {r}", file=sys.stderr)
+                print(package_approval.engine_module().plain(f"  - {r}"), file=sys.stderr)
             print("Refused: nothing was installed. package_approval.py status says the same.", file=sys.stderr)
             sys.exit(1)
         print(f"Approved: {args.pack} for {args.use!r} for {gate} {args.audience} on {args.harness}.\n")

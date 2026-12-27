@@ -301,7 +301,7 @@ def detail(r):
         lines.append(f"  open      {i['id'][:len('sha256:') + 12]}  {what}  since {i['createdAt']}{due}")
     if not r["open"]:
         lines.append("  open      nothing waits on a person")
-    return lines
+    return [te.engine.plain(line) for line in lines]  # an open item's text is whatever its file says
 
 
 def main(argv=None):

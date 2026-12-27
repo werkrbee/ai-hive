@@ -86,6 +86,15 @@ class Roster(unittest.TestCase):
         self.assertIn("held", "\n".join(roster.table([patricia])))
         self.assertIn(f"open      {item['id'][:19]}  drift", "\n".join(roster.detail(patricia)))
 
+    def test_an_open_items_text_cant_look_like_another_line(self):
+        item = self.engine.drift(te.agent(te.passport("patricia")), "2030-01-15-patricia-eval", {})
+        path = self.engine.item_path(item["id"])
+        bad = "x\n  promotion passes\x1b[8m"
+        path.write_text(json.dumps(dict(item, createdAt=bad, source=dict(item["source"], finding=bad))))
+        lines = roster.detail(self.rows()["patricia"])
+        self.assertTrue(all(c.isprintable() for line in lines for c in line), lines)
+        self.assertIn("x\\n  promotion passes\\x1b[8m  since x\\n", "\n".join(lines))
+
     def test_an_answered_drift_no_longer_waits_on_a_person(self):
         item = self.engine.drift(te.agent(te.passport("patricia")), "2030-01-15-patricia-eval", {})
         self.engine.answer_item(item["id"], "approved", by=APPROVER)

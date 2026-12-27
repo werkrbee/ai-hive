@@ -84,11 +84,11 @@ class Server:
             result = self.dispatch(message["method"], message.get("params") or {})
             self.send({"jsonrpc": "2.0", "id": message["id"], "result": result})
         except RpcError as err:
-            self.send({"jsonrpc": "2.0", "id": message["id"], "error": {"code": err.code, "message": str(err)}})
+            self.send({"jsonrpc": "2.0", "id": message["id"], "error": {"code": err.code, "message": engine.plain(str(err))}})
         except Exception as err:  # noqa: BLE001 - one bad request, such as a corrupt queue file, ends only itself
             traceback.print_exc(file=sys.stderr)  # the operator's trace; the client gets the type and message
             self.send({"jsonrpc": "2.0", "id": message["id"],
-                       "error": {"code": -32603, "message": f"internal error: {type(err).__name__}: {err}"}})
+                       "error": {"code": -32603, "message": engine.plain(f"internal error: {type(err).__name__}: {err}")}})
 
     def dispatch(self, method, params):
         if method == "initialize":
@@ -108,7 +108,7 @@ class Server:
             return self.call(params.get("name"), params.get("arguments") or {})
         if method == "resources/list":
             items, _ = self.e.readable_items()  # list_items names the files it couldn't read
-            return {"resources": [{"uri": URI + i["id"][7:], "name": f"{i['kind']} {i['id'][7:19]}",
+            return {"resources": [{"uri": engine.plain(URI + i["id"][7:]), "name": engine.plain(f"{i['kind']} {i['id'][7:19]}"),
                                    "mimeType": "application/json"} for i in items]}
         if method == "resources/read":
             uri = params.get("uri", "")
@@ -133,10 +133,10 @@ class Server:
             else:
                 result = self.answer(str(args.get("id", "")))
         except engine.EngineError as err:
-            return {"content": [{"type": "text", "text": str(err)}], "isError": True}
+            return {"content": [{"type": "text", "text": engine.plain(str(err))}], "isError": True}
         except Exception as err:  # noqa: BLE001 - reported for this call; the server goes on serving
             traceback.print_exc(file=sys.stderr)  # the operator's trace; the client gets the type and message
-            text = f"{type(err).__name__}: {err}"
+            text = engine.plain(f"{type(err).__name__}: {err}")
             if name == "answer_item":  # it may have failed after the answer was written
                 text += "; the answer may have been recorded: check show_item before answering again"
             return {"content": [{"type": "text", "text": text}], "isError": True}
@@ -144,13 +144,14 @@ class Server:
         content = [{"type": "text", "text": text}]
         if name in ("list_items", "show_item"):  # from the log, live; no item is rewritten (#542)
             revoked = self.e.revocations()
-            notes = [f"{i['id']}: {note}" for i in (result if name == "list_items" else [result])
+            notes = [engine.plain(f"{i['id']}: {note}") for i in (result if name == "list_items" else [result])
                      if isinstance(i, dict) for note in (self.e.edited(i), self.e.revocation(i, revoked)) if note]
             if notes:
                 content.append({"type": "text", "text": "\n".join(notes)})
         if unreadable:  # the items listed are complete but for these, which a person should see
             content.append({"type": "text", "text": "\n".join(
-                f"unreadable queue file {bad['file']}: {bad['problem']}; {engine.CAUTION}" for bad in unreadable)})
+                engine.plain(f"unreadable queue file {bad['file']}: {bad['problem']}; {engine.CAUTION}")
+                for bad in unreadable)})
         return {"content": content}
 
     def answer(self, ref):
@@ -159,7 +160,7 @@ class Server:
         item = self.e.item(ref)
         if (problem := engine.malformed(item)) is not None:  # refused before the person is asked
             raise engine.EngineError(f"item {item.get('id', ref)} is malformed ({problem}), so it can't be "
-                                     f"answered here: {engine.advice(item)}")
+                                     f"answered here: {self.e.advice_for(item, ref)}")
         if item["status"] != "open":
             raise engine.EngineError(f"item {item['id']} is {item['status']}; only an open item can be answered"
                                      + self.e.stale(item))
@@ -177,7 +178,7 @@ class Server:
         note = "; ".join(filter(None, (self.e.edited(item), self.e.revocation(item, self.e.revocations()))))
         reply = self.elicit(f"The review queue asks you to answer this {item['kind']}:\n\n"
                             f"{json.dumps({k: item.get(k) for k in ('id', 'source', 'agent', 'present')}, indent=2)}"
-                            + (f"\n\nNote: {note}" if note else ""), schema)
+                            + (f"\n\nNote: {engine.plain(note)}" if note else ""), schema)
         if reply.get("action") != "accept":
             return f"not answered: the person chose {reply.get('action', 'nothing')}"
         content = reply.get("content")

@@ -731,12 +731,12 @@ def main(argv=None):
     try:
         items = e.items(None)
     except run.EngineError as err:  # a file that may hold a denial
-        print(f"held: {err}")
+        print(run.plain(f"held: {err}"))
         return 1
     held = approval(t, cfg, args.use, args.tenant, items, run.ENFORCED_LIMITS, audit=e.audit_path,
                     keys=args.approvers)
     for why in held:
-        print(f"held: {why}")
+        print(run.plain(f"held: {why}"))
     if not held:
         print(f"{t['team']} v{t['version']} is approved for {args.use!r} for tenant {args.tenant} ({cfg})")
         if t["approval"]["identity"] == "verified":

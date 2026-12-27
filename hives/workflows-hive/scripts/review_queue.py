@@ -113,6 +113,8 @@ def cmd_list(args, e):
 def cmd_show(args, e):
     item = e.item(args.id)
     print(json.dumps(item, indent=2))
+    if problem := engine.malformed(item):
+        print(plain(f"warning: it is malformed: {problem}"))
     if note := e.edited(item):
         print(f"warning: {note}")
     if note := e.revocation(item, e.revocations()):  # from the log, live; the item isn't rewritten

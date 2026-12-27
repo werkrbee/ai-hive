@@ -188,6 +188,15 @@ class Lifecycle(unittest.TestCase):
         self.assertEqual(changed["review"], ["sha256:" + "3" * 64], "points at what is open, creates nothing")
         self.assertIn("review-due", self.states(agents["barry"]))
 
+    def test_an_open_items_text_cant_look_like_another_line(self):
+        item_id = "sha256:a\n  x\x1b[8m" + "3" * 64
+        listed = row("barry", open_items=[item_id])
+        listed["open"][0]["createdAt"] = "2030-03-09T00:00:00Z"
+        agents, _ = self.project(Repo([listed]))
+        lines = lifecycle.detail(agents["barry"])
+        self.assertTrue(all(c.isprintable() for line in lines for c in line), lines)
+        self.assertIn("review item sha256:a\\n  x\\x1b[8m", "\n".join(lines))
+
     def test_an_unreadable_approval_is_unknown_not_unchanged(self):
         agents, _ = self.project(Repo([row("barry")], history={}))
         self.assertNotIn("changed-since-approval", self.flags(agents["barry"]))

@@ -562,7 +562,8 @@ def detail(a):
     for d in a["decisions"][-RECENT:]:
         lines.append(f"  decision  {d['kind']} {d.get('decision', '')}  {d['at']}  "
                      f"audit log {d['log']} entry {d['seq']}")
-    return lines
+    plain = roster().te.engine.plain
+    return [plain(line) for line in lines]  # an open item's text is whatever its file says
 
 
 def main(argv=None):

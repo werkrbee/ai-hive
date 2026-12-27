@@ -13,6 +13,7 @@ import shutil
 import tempfile
 import unittest
 from pathlib import Path
+from unittest import mock
 
 HIVE = Path(__file__).resolve().parent.parent
 
@@ -195,6 +196,21 @@ class Results(Base):
         outcomes = tm.run_cases(self.original)
         self.assertEqual([cid for cid, _, _ in outcomes], [cid for cid, _ in tm.CASES])
         self.assertEqual([(cid, note) for cid, met, note in outcomes if not met], [])
+
+    def test_a_held_reason_cant_look_like_another_line(self):
+        run = tm.engine_module()
+        with mock.patch.object(tm, "engine_module", return_value=run), \
+                mock.patch.object(run, "Engine", return_value=run.Engine(self.tmp / "runs")), \
+                mock.patch.object(tm, "approval", return_value=["no\nheld: x\x1b[8m"]), \
+                contextlib.redirect_stdout(io.StringIO()) as out:
+            self.assertEqual(tm.main(["approval", TEAM, "--use", "u", "--tenant", "t"]), 1)
+        self.assertEqual("held: no\\nheld: x\\x1b[8m\n", out.getvalue())
+        with mock.patch.object(tm, "engine_module", return_value=run), \
+                mock.patch.object(run.Engine, "items", side_effect=run.EngineError("no\nheld: x\x1b[8m")), \
+                mock.patch.object(run, "Engine", return_value=run.Engine(self.tmp / "runs")), \
+                contextlib.redirect_stdout(io.StringIO()) as out:
+            self.assertEqual(tm.main(["approval", TEAM, "--use", "u", "--tenant", "t"]), 1)
+        self.assertEqual("held: no\\nheld: x\\x1b[8m\n", out.getvalue())
 
     def test_a_case_that_cant_finish_isnt_met(self):
         broken = dict(self.original, lead="nobody")
