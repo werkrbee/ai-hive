@@ -235,8 +235,18 @@ class Proposals(unittest.TestCase):
             start = time.perf_counter()
             self.assertEqual(pc.leaks(text), [])
             self.assertLess(time.perf_counter() - start, 10, text[:6])
-        for text in ("0." * 200_000 + "a@example.com", "x" * 100 + "@example.com", "-a@example.com", "<a_b@example.com>"):
+        for text in ("0." * 200_000 + "a@example.com", "x" * 100 + "@example.com", "-a@example.com", "<a_b@example.com>",
+                     "jos\u00e9-@example.com", "\u00e92026-01-02a@example.com"):
             self.assertEqual(pc.leaks(text), ["an email address"], text[-20:])
+
+    def test_a_verdict_that_is_a_link_isnt_read(self):
+        _, pid = self.paused(review="allow")
+        self.e.answer_item(pid, "denied", reason="no")
+        self.assertEqual(self.propose()["proposals"][0]["overturned"], "allow")
+        review = self.reviews / f"{pid[7:]}.json"
+        review.rename(self.tmp / "elsewhere.json")
+        review.symlink_to(self.tmp / "elsewhere.json")
+        self.assertIsNone(self.propose()["proposals"][0]["overturned"])
 
     def test_only_a_governance_review_suite_takes_proposals(self):
         with self.assertRaisesRegex(pc.ProposeError, "isn't a list of governance-review cases"):

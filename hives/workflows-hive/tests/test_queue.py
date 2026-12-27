@@ -12,6 +12,7 @@ import shutil
 import subprocess
 import sys
 import tempfile
+import tracemalloc
 import unittest
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
@@ -960,6 +961,37 @@ class EditedApproval(Base):
         self.assertEqual(self.engine.load(self.run_["runId"])["status"], "input_required")
 
 
+class Links(Base):
+    """A link in the queue folder shows nothing of the file it leads to, which whoever put it
+    there may not be allowed to read."""
+    start, send, read, request, call = Mcp.start, Mcp.send, Mcp.read, Mcp.request, Mcp.call
+
+    def test_a_link_to_another_file_is_an_unreadable_file(self):
+        run = self.paused([BLAST])
+        private, name = self.tmp / "private.json", "a" * 64
+        private.write_text(json.dumps({"token": "synthetic-secret"}))
+        path = self.engine.queue_dir / f"{name}.json"
+        self.start()
+        for kind, link in (("symbolic", lambda: path.symlink_to(private)), ("hard", lambda: os.link(private, path))):
+            link()
+            with self.subTest(kind=kind):
+                said = io.StringIO()
+                with contextlib.redirect_stdout(said), contextlib.redirect_stderr(said):
+                    self.assertEqual(review_queue.cmd_list(argparse.Namespace(all=True), self.engine), 1)
+                    with self.assertRaises((engine.EngineError, SystemExit)) as shown:
+                        review_queue.cmd_show(argparse.Namespace(id=name), self.engine)
+                self.assertIn(run["pending"]["id"][7:19], said.getvalue())
+                self.assertIn(f"unreadable queue file {name}.json: NotARegularFile", said.getvalue())
+                listed, shown_, read = (self.request(*r) for r in (
+                    ("tools/call", {"name": "list_items", "arguments": {"all": True}}),
+                    ("tools/call", {"name": "show_item", "arguments": {"id": name}}),
+                    ("resources/read", {"uri": queue_mcp.URI + name})))
+                self.assertIn("NotARegularFile", str(shown_))
+                for text in (said.getvalue(), str(shown.exception), str(listed), str(shown_), str(read)):
+                    self.assertNotIn("synthetic-secret", text)
+            path.unlink()
+
+
 @unittest.skipUnless(hasattr(os, "mkfifo"), "needs named pipes")
 class NeverWaits(Base):
     """Nothing put in the queue folder makes a command wait forever. Each runs in a process of
@@ -986,12 +1018,19 @@ class NeverWaits(Base):
 
     def test_a_file_too_large_to_be_an_item_is_an_unreadable_file(self):
         run = self.paused([BLAST])
-        with open(self.engine.queue_dir / ("a" * 64 + ".json"), "wb") as f:
-            f.truncate(2 ** 40)  # takes no room on disk
-        status, text = self.command("list")
-        self.assertEqual(status, 1)
-        self.assertIn(run["pending"]["id"][7:19], text)
-        self.assertIn("unreadable queue file " + "a" * 64 + ".json: TooLarge", text)
+        path = self.engine.queue_dir / ("a" * 64 + ".json")
+        with mock.patch.object(engine.check_audit, "READ_LIMIT", 5000):
+            for size, refused in ((5000, False), (5001, True)):
+                path.write_text(json.dumps({"x": ""}).ljust(size))
+                items, unreadable = self.engine.readable_items()
+                self.assertEqual([i["id"] for i in items], [run["pending"]["id"]])
+                self.assertEqual("TooLarge" in str(unreadable), refused, unreadable)
+            with open(path, "wb") as f:
+                f.truncate(20_000_000)
+            tracemalloc.start()
+            self.addCleanup(tracemalloc.stop)
+            self.assertIn("TooLarge", str(self.engine.readable_items()[1]))
+            self.assertLess(tracemalloc.get_traced_memory()[1], 5_000_000, "it isn't read whole first")
 
     def test_a_lock_that_is_another_file_is_refused(self):
         self.engine.drift({"passport": "barry", "version": 8, "sha256": "e" * 64}, "r", {})

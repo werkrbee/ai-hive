@@ -64,7 +64,7 @@ class Outcomes(unittest.TestCase):
         self.addCleanup(shutil.rmtree, self.tmp, ignore_errors=True)
 
     @unittest.skipUnless(hasattr(os, "mkfifo"), "needs named pipes")
-    def test_a_named_pipe_or_a_folder_in_the_queue_is_skipped(self):
+    def test_a_named_pipe_a_folder_or_a_link_in_the_queue_is_skipped(self):
         def stop(*_):
             raise AssertionError("it waited on a named pipe")
 
@@ -73,6 +73,9 @@ class Outcomes(unittest.TestCase):
         signal.alarm(20)
         os.mkfifo(self.tmp / "pipe.json")
         (self.tmp / "folder.json").mkdir()
+        for name, link in (("symbolic", os.symlink), ("hard", os.link)):
+            (self.tmp / name).write_text(json.dumps(approval(f"run_{name}")))
+            link(self.tmp / name, self.tmp / f"{name}.json")
         (self.tmp / "run.json").write_text(json.dumps(approval("run_a")))
         self.assertEqual(outcomes.queue(self.tmp), [approval("run_a")])
 

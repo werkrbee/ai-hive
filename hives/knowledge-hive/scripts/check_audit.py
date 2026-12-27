@@ -567,7 +567,7 @@ def check(path, runs=None):
 
 
 class NotARegularFile(OSError):
-    """What is at a path is no file to read, such as a named pipe."""
+    """What is at a path is no file of its own to read, such as a named pipe or a link."""
 
 
 class TooLarge(OSError):
@@ -580,14 +580,20 @@ READ_LIMIT = 16 * 1024 * 1024  # characters; a queue item is a few thousand
 def read_regular(path):
     """The text of the file at path, in a folder others may write, such as the review queue.
     Anything but a regular file is refused with an OSError: reading a named pipe would wait
-    for whoever writes to it, perhaps forever. So is one over READ_LIMIT, which could be more
-    than memory holds."""
-    def opener(name, flags):
-        return os.open(name, flags | getattr(os, "O_NONBLOCK", 0))  # opening a pipe waits too; Windows has no such flag
+    for whoever writes to it, perhaps forever. So is a link, symbolic or hard: whoever put it
+    there may not be allowed to read the file it leads to. So is a file over READ_LIMIT, which
+    could be more than memory holds."""
+    def opener(name, flags):  # opening a pipe waits too; Windows has neither flag
+        return os.open(name, flags | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_NONBLOCK", 0))
 
+    if os.path.islink(path):  # for Windows, and for an error that says why
+        raise NotARegularFile(f"{path} is a link, not a regular file")
     with open(path, encoding="utf-8", opener=opener) as f:
-        if not stat.S_ISREG(os.fstat(f.fileno()).st_mode):
+        found = os.fstat(f.fileno())
+        if not stat.S_ISREG(found.st_mode):
             raise NotARegularFile(f"{path} isn't a regular file")
+        if found.st_nlink > 1:
+            raise NotARegularFile(f"{path} is also another file, by a hard link")
         text = f.read(READ_LIMIT + 1)
     if len(text) > READ_LIMIT:
         raise TooLarge(f"{path} is over {READ_LIMIT} characters")

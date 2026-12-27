@@ -102,7 +102,8 @@ def leaks(value):
     knowledge-hive refuses to commit."""
     text = json.dumps(value, ensure_ascii=False)
     return sorted({what for what, pattern in knowledge.NEVER
-                   if any(not knowledge.DATE.search(m.group(0)) for m in pattern.finditer(text))})
+                   if any(what != "a phone number" or not knowledge.DATE.search(m.group(0))
+                          for m in pattern.finditer(text))})
 
 
 def described(present):
