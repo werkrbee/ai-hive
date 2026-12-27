@@ -643,7 +643,7 @@ def ask_again(e, result_id, finding="drift", results=()):
     new = e.drift(who, result_id, present, finding)
     for old in answers.items:  # by the finding the log gives it, not what an edited one says
         if answers.keys.get(old.get("id")) == key and e.item_path(old["id"]).is_file() \
-                and json.loads(e.item_path(old["id"]).read_text()).get("status") == "open":
+                and e.read_item(e.item_path(old["id"])).get("status") == "open":
             e.close_item(old["id"], "expired")
     return new
 

@@ -8,6 +8,7 @@ import contextlib
 import importlib.util
 import io
 import json
+import os
 import shutil
 import tempfile
 import unittest
@@ -173,6 +174,19 @@ class Roster(unittest.TestCase):
         patricia = self.rows()["patricia"]
         self.assertEqual([i["id"] for i in patricia["open"]], [item["id"]])
         self.assertEqual(patricia["promotion"]["state"], "held")
+
+    def test_an_item_whose_agent_is_no_object_is_still_its_sources(self):
+        item = self.engine.drift(te.agent(te.passport("patricia")), "2030-01-15-patricia-eval", {})
+        for agent in ("patricia", ["patricia"], 5, None):
+            self.engine.item_path(item["id"]).write_text(json.dumps(dict(item, agent=agent)))
+            with self.subTest(agent=agent):
+                self.assertEqual([i["id"] for i in self.rows()["patricia"]["open"]], [item["id"]])
+
+    @unittest.skipUnless(hasattr(os, "mkfifo"), "needs named pipes")
+    def test_a_named_pipe_or_a_folder_in_the_queue_is_skipped(self):
+        os.mkfifo(self.queue / ("ab" * 32 + ".json"))
+        (self.queue / ("bc" * 32 + ".json")).mkdir()
+        self.assertEqual(roster.queue(self.queue), [])
 
     def ledger(self, name, *entries):
         path = self.tmp / name

@@ -809,6 +809,172 @@ class AuditFailure(Base):
         self.assertIn("has an expiry time that can't be read ('tomorrow')", unreadable[0]["problem"])
 
 
+class EditedApproval(Base):
+    """An approval or an escalation is answered on what its run waits on, so an open one whose
+    file says anything else is marked wherever it is shown, and takes no answer."""
+    start, send, read, request, call = Mcp.start, Mcp.send, Mcp.read, Mcp.request, Mcp.call
+
+    def setUp(self):
+        super().setUp()
+        self.run_ = self.paused([BLAST])
+        ask = self.engine.open("loop")
+        self.engine.escalate(ask, "q", "Delete the staging data?", {"rows": 1})
+        self.ask = self.engine.load(ask["runId"])
+
+    def edit(self, item_id, change):
+        path = self.engine.item_path(item_id)
+        item = json.loads(path.read_text())
+        change(item)
+        path.write_text(json.dumps(item))
+
+    def listed(self, all_=False):
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out):
+            review_queue.cmd_list(argparse.Namespace(all=all_), self.engine)
+        return out.getvalue()
+
+    def show(self, item_id):
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out):
+            review_queue.cmd_show(argparse.Namespace(id=item_id), self.engine)
+        return out.getvalue()
+
+    def refusal(self, item_id, *answer):
+        with self.assertRaises(engine.EngineError) as caught:
+            self.engine.answer_item(item_id, *answer)
+        return str(caught.exception)
+
+    def test_one_the_engine_wrote_is_never_marked(self):
+        self.engine.open("loop", passport="barry", run_id="with-an-agent")
+        self.engine.escalate(self.engine.load("with-an-agent"), "q", "Which caf\u00e9?\nThe one at 3.50 or 4.0?", {"n": 1.0})
+        for item in self.engine.items():
+            self.assertIsNone(self.engine.changed(item))
+        self.assertNotIn("not as its run has it", self.listed())
+        self.engine.approve(self.run_["runId"])
+        self.engine.cancel(self.ask["runId"])
+        self.later = timedelta(days=8)
+        items = self.engine.items(None)
+        self.assertEqual(sorted(i["status"] for i in items), ["answered", "answered", "expired"])
+        for item in items:
+            self.assertIsNone(self.engine.changed(item), "a settled one isn't checked")
+
+    def test_an_edit_of_any_field_is_marked_and_takes_no_answer(self):
+        approval, ask = self.run_["pending"]["id"], self.ask["pending"]["id"]
+        harmless = [dict(BLAST, scope={"channel": "sms", "audience": "one"})]
+        for item_id, answer, change in (
+                (approval, ("approved",), lambda i: i["present"].update(actions=harmless)),
+                (approval, ("denied", None, "no"), lambda i: i["present"]["values"].update(message="Hi")),
+                (approval, ("approved",), lambda i: i["present"]["values"].update({"recipient count": 14.0})),
+                (approval, ("approved",), lambda i: i["present"].update(rules=[])),
+                (approval, ("approved",), lambda i: i["present"].update(note="safe")),
+                (approval, ("approved",), lambda i: i["source"].update(step="other")),
+                (approval, ("approved",), lambda i: i.update(agent={"passport": "barry"})),
+                (approval, ("approved",), lambda i: i.update(expiresAt=None)),
+                (approval, ("approved",), lambda i: i.update(createdAt="2020-01-01T00:00:00Z")),
+                (approval, ("approved",), lambda i: i.update(answer={"decision": "denied"})),
+                (approval, ("approved",), lambda i: i.update(note="safe")),
+                (ask, ("answered", None, None, "yes"), lambda i: i["present"].update(question="Keep the data?")),
+                (ask, ("answered", None, None, "yes"), lambda i: i["present"]["values"].update(rows=True))):
+            path = self.engine.item_path(item_id)
+            whole = path.read_text()
+            self.edit(item_id, change)
+            with self.subTest(item=path.read_text()):
+                self.assertIn("not as its run has it: see show", self.listed())
+                self.assertIn("warning: it doesn't say what its run waits on, so it was edited", self.show(item_id))
+                message = self.refusal(item_id, *answer)
+                self.assertIn("can't be answered: it doesn't say what its run waits on", message)
+                self.assertIn("run.py status", message)
+            path.write_text(whole)
+        self.assertEqual(self.ran, [])
+        for run in (self.run_, self.ask):
+            self.assertEqual(self.engine.load(run["runId"])["status"], "input_required")
+        self.engine.answer_item(approval, "approved")  # as it was, it is answered
+        self.assertEqual(len(self.ran), 1)
+
+    def test_one_its_run_isnt_waiting_on_is_marked_and_takes_no_answer(self):
+        forged = "sha256:" + "9" * 64
+        item = dict(json.loads(self.engine.item_path(self.run_["pending"]["id"]).read_text()), id=forged)
+        for run_id, why in ((self.run_["runId"], "its run isn't waiting on it"),
+                            ("no-such-run", "its run's record can't be read")):
+            self.engine.item_path(forged).write_text(json.dumps(dict(item, source={"runId": run_id, "step": "send"})))
+            with self.subTest(run=run_id):
+                self.assertEqual(self.listed().count("not as its run has it"), 1)
+                self.assertIn(f"warning: {why}", self.show(forged))
+                message = self.refusal(forged, "approved")
+                self.assertIn(why, message)
+                self.assertIn(f"see what its run waits on, if anything, with run.py status {run_id}", message)
+        self.assertEqual(self.engine.load(self.run_["runId"])["status"], "input_required")
+
+    def test_a_status_that_hides_one_its_run_waits_on_is_marked(self):
+        self.edit(self.run_["pending"]["id"], lambda i: i.update(status="answered", answer={"decision": "approved"}))
+        self.assertIn("not as its run has it", self.listed(all_=True))
+
+    def test_an_edited_escalation_can_be_put_right_from_its_run(self):
+        ask = self.ask["pending"]["id"]
+        self.edit(ask, lambda i: i["present"].update(question="Keep the data?"))
+        self.assertIn(f"its run holds the question (run.py status {self.ask['runId']})", self.refusal(ask, "answered", None, None, "y"))
+        self.edit(ask, lambda i: i["present"].update(question=self.engine.load(self.ask["runId"])["pending"]["question"]))
+        self.engine.answer_item(ask, "answered", text="no")
+        self.assertEqual(self.engine.load(self.ask["runId"])["answers"]["q"]["text"], "no")
+
+    def test_the_mcp_server_marks_it_and_never_asks_the_person(self):
+        approval = self.run_["pending"]["id"]
+        self.edit(approval, lambda i: i["present"]["values"].update(message="Hi"))
+        self.start()
+        self.elicited = None
+        note = f"{approval}: it doesn't say what its run waits on"
+        for name, args in (("list_items", {}), ("show_item", {"id": approval})):
+            content = self.request("tools/call", {"name": name, "arguments": args})["content"]
+            self.assertIn(note, content[1]["text"])
+        contents = self.request("resources/read", {"uri": queue_mcp.URI + approval[7:]})["contents"]
+        self.assertIn("it doesn't say what its run waits on", contents[1]["text"])
+        text, error = self.call("answer_item", reply={"action": "accept", "content": {"decision": "approve"}}, id=approval)
+        self.assertTrue(error)
+        self.assertIn("can't be answered: it doesn't say", text)
+        self.assertIsNone(self.elicited)
+        self.assertEqual(self.engine.load(self.run_["runId"])["status"], "input_required")
+
+
+@unittest.skipUnless(hasattr(os, "mkfifo"), "needs named pipes")
+class NeverWaits(Base):
+    """Nothing put in the queue folder makes a command wait forever. Each runs in a process of
+    its own, stopped if it does."""
+
+    def command(self, *argv, code=None):
+        argv = [str(SCRIPTS / "review_queue.py"), *argv] if code is None else ["-c", code]
+        p = subprocess.run([sys.executable, "-B", argv[0], "--state-dir", str(self.tmp / "runs"), *argv[1:]] if code is None
+                           else [sys.executable, "-B", *argv], capture_output=True, text=True, timeout=30,
+                           env=dict(os.environ, PYTHONPATH=str(SCRIPTS)))
+        return p.returncode, p.stdout + p.stderr
+
+    def test_a_named_pipe_in_place_of_an_item_is_an_unreadable_file(self):
+        run = self.paused([BLAST])
+        name = "a" * 64
+        os.mkfifo(self.engine.queue_dir / f"{name}.json")
+        status, text = self.command("list")
+        self.assertEqual(status, 1)
+        self.assertIn(run["pending"]["id"][7:19], text)
+        self.assertIn(f"unreadable queue file {name}.json: NotARegularFile", text)
+        self.assertIn("can't be read (NotARegularFile)", self.command("show", name)[1])
+        status, text = self.command(code=f"import run; run.Engine({str(self.tmp / 'runs')!r}).items()")
+        self.assertIn("can't be read as an item (NotARegularFile)", text)
+
+    def test_a_lock_that_is_another_file_is_refused(self):
+        self.engine.drift({"passport": "barry", "version": 8, "sha256": "e" * 64}, "r", {})
+        lock, log = self.engine.queue_dir / ".lock", self.audit.read_text()
+        ask = (f"import run; run.Engine({str(self.tmp / 'runs')!r}).drift("
+               "{'passport': 'barry', 'version': 8, 'sha256': 'e' * 64}, 'other', {})")
+        for put in (lambda: os.link(self.audit, lock), lambda: os.mkfifo(lock)):
+            lock.unlink()
+            put()
+            status, text = self.command(code=ask)
+            self.assertEqual(status, 1)
+            self.assertIn("it isn't a file of its own; remove it", text)
+            self.assertEqual(self.audit.read_text(), log)
+        lock.unlink()
+        self.assertEqual(self.command(code=ask), (0, ""))
+
+
 class Corrupt(Base):
     """One corrupt file in the queue can't hide the rest of it, in the command or over MCP,
     can't end the MCP server, and is never answered; what decides on items still stops at
@@ -1220,6 +1386,14 @@ class Corrupt(Base):
                 mock.patch("sys.argv", ["run.py", "--state-dir", str(self.tmp / "runs"), "status", "x"]):
             engine.main()
         self.assertEqual("held: no\\nrefused: x\\x1b[8m", stop.exception.code)
+
+    def test_the_mcp_server_shows_an_item_with_no_id(self):
+        drift = self.engine.drift({"passport": "barry", "version": 8, "sha256": "e" * 64}, "r", {"summary": "fell"})
+        self.edit(drift["id"], lambda item: item.pop("id"))
+        self.start()
+        text, error = self.call("show_item", id=drift["id"])
+        self.assertFalse(error, text)
+        self.assertIn("fell", text)
 
     def test_the_mcp_lists_survive_a_corrupt_file(self):
         self.start()

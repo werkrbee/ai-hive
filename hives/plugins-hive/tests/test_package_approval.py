@@ -14,6 +14,7 @@ import functools
 import importlib.util
 import io
 import json
+import os
 import shlex
 import shutil
 import socket
@@ -390,9 +391,16 @@ class Approval(unittest.TestCase):
         self.e.item_path(denied["id"]).write_text("{not json}")
         with self.assertRaisesRegex(ValueError, "can't be read"):
             pa.queue_items(self.e.queue_dir)
-        self.e.item_path(denied["id"]).write_text("[]")
-        with self.assertRaisesRegex(ValueError, "isn't an item"):
-            pa.queue_items(self.e.queue_dir)
+        for bad in ([], *({k: v for k, v in denied.items() if k != gone} for gone in ("id", "kind", "status", "createdAt")),
+                    dict(denied, createdAt=5), dict(denied, createdAt=["x"])):
+            self.e.item_path(denied["id"]).write_text(json.dumps(bad))
+            with self.subTest(bad=str(bad)[:60]), self.assertRaisesRegex(ValueError, "isn't an item"):
+                pa.queue_items(self.e.queue_dir)
+        self.e.item_path(denied["id"]).unlink()
+        if hasattr(os, "mkfifo"):  # reading one would wait forever
+            os.mkfifo(self.e.item_path(denied["id"]))
+            with self.assertRaisesRegex(ValueError, "isn't a regular file"):
+                pa.queue_items(self.e.queue_dir)
 
     # The commit a release record names.
 

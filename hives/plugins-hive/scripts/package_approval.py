@@ -539,13 +539,14 @@ def queue_items(queue):
     found = []
     for path in sorted(Path(queue).expanduser().glob("*.json")):
         try:
-            item = json.loads(path.read_text())
-        except (OSError, ValueError) as err:
+            item = json.loads(ck.check_audit.read_regular(path))
+        except (OSError, ValueError, RecursionError) as err:
             raise ValueError(f"queue item {path} can't be read ({err}); nothing is decided until it can") from err
-        if not (isinstance(item, dict) and isinstance(item.get("source"), dict) and "kind" in item):
+        if not (isinstance(item, dict) and isinstance(item.get("source"), dict)
+                and all(k in item for k in ("id", "kind", "status")) and isinstance(item.get("createdAt"), str)):
             raise ValueError(f"queue item {path} isn't an item; nothing is decided until it is")
         found.append(item)
-    return sorted(found, key=lambda i: i.get("createdAt") or "")
+    return sorted(found, key=lambda i: i["createdAt"])
 
 
 def install_holds(name, harness, use, scope, audience, queue, audit, hives=HIVES, packs=PACKS):

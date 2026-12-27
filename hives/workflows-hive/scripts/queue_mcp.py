@@ -118,7 +118,10 @@ class Server:
                 item = self.e.item(uri[len(URI):])
             except engine.EngineError as err:
                 raise RpcError(-32002, str(err)) from None
-            return {"contents": [{"uri": uri, "mimeType": "application/json", "text": json.dumps(item, indent=2)}]}
+            contents = [{"uri": uri, "mimeType": "application/json", "text": json.dumps(item, indent=2)}]
+            if note := self.e.changed(item):
+                contents.append({"uri": uri, "mimeType": "text/plain", "text": engine.plain(note)})
+            return {"contents": contents}
         raise RpcError(-32601, f"no method {method}")
 
     def call(self, name, args):
@@ -144,8 +147,8 @@ class Server:
         content = [{"type": "text", "text": text}]
         if name in ("list_items", "show_item"):  # from the log, live; no item is rewritten (#542)
             revoked = self.e.revocations()
-            notes = [engine.plain(f"{i['id']}: {note}") for i in (result if name == "list_items" else [result])
-                     if isinstance(i, dict) for note in (self.e.edited(i), self.e.revocation(i, revoked)) if note]
+            notes = [engine.plain(f"{i.get('id')}: {note}") for i in (result if name == "list_items" else [result])
+                     if isinstance(i, dict) for note in (self.e.changed(i), self.e.revocation(i, revoked)) if note]
             if notes:
                 content.append({"type": "text", "text": "\n".join(notes)})
         if unreadable:  # the items listed are complete but for these, which a person should see
@@ -164,6 +167,8 @@ class Server:
         if item["status"] != "open":
             raise engine.EngineError(f"item {item['id']} is {item['status']}; only an open item can be answered"
                                      + self.e.stale(item))
+        if item["kind"] in ("approval", "escalation"):  # never ask about what the run doesn't hold
+            self.e.genuine(item, ref, whole=False)
         if item["kind"] == "escalation":
             schema = {"type": "object", "properties": {"answer": {"type": "string", "title": "Your answer"}},
                       "required": ["answer"]}

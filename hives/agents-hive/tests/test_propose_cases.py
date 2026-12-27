@@ -10,6 +10,7 @@ import contextlib
 import importlib.util
 import io
 import json
+import os
 import shutil
 import tempfile
 import unittest
@@ -183,6 +184,30 @@ class Proposals(unittest.TestCase):
         self.assertEqual({p: p.read_bytes() for p in before}, before, "the suite and the queue are untouched")
         with contextlib.redirect_stderr(io.StringIO()), self.assertRaisesRegex(SystemExit, "exists"):
             pc.main(args)
+
+    def test_what_it_prints_hides_nothing_and_is_still_json(self):
+        _, pid = self.paused({"message": "Caf\u00e9 \u65e5\u672c \u009b8m\u202e\u0085 \U000e0001"})
+        self.e.answer_item(pid, "denied", reason="no\nyes \u009b8m")
+        with contextlib.redirect_stdout(io.StringIO()) as said:
+            pc.main(["--passport", "patricia", "--queue", str(self.queue)])
+        text = said.getvalue()
+        self.assertTrue(all(c.isprintable() for c in text.replace("\n", "")), text)
+        self.assertIn("Caf\u00e9 \u65e5\u672c", text)
+        self.assertEqual(json.loads(text), pc.propose("patricia", self.queue))
+
+    def test_a_malformed_item_is_skipped_and_a_named_pipe_never_waited_on(self):
+        _, pid = self.paused()
+        self.e.answer_item(pid, "denied", reason="no")
+        item = json.loads(self.e.item_path(pid).read_text())
+        bad = [dict(item, present=["x"]), dict(item, present={"actions": ["x"]}), dict(item, present={"rules": [5]}),
+               dict(item, kind="drift", source=["x"]), dict(item, id=5), {k: v for k, v in item.items() if k != "id"}]
+        for n, change in enumerate(bad):
+            (self.queue / f"{n}.json").write_text(json.dumps(change))
+        if hasattr(os, "mkfifo"):
+            os.mkfifo(self.queue / "pipe.json")
+        out = self.propose()
+        self.assertEqual([p["item"] for p in out["proposals"]], [pid])
+        self.assertEqual(sorted(s["why"] for s in out["skipped"]), ["it has no ID"] * 2 + ["it is malformed"] * 4)
 
     def test_only_a_governance_review_suite_takes_proposals(self):
         with self.assertRaisesRegex(pc.ProposeError, "isn't a list of governance-review cases"):

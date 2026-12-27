@@ -8,6 +8,7 @@ import contextlib
 import importlib.util
 import io
 import json
+import os
 import shutil
 import tempfile
 import unittest
@@ -60,6 +61,13 @@ class Outcomes(unittest.TestCase):
     def setUp(self):
         self.tmp = Path(tempfile.mkdtemp())
         self.addCleanup(shutil.rmtree, self.tmp, ignore_errors=True)
+
+    @unittest.skipUnless(hasattr(os, "mkfifo"), "needs named pipes")
+    def test_a_named_pipe_or_a_folder_in_the_queue_is_skipped(self):
+        os.mkfifo(self.tmp / "pipe.json")
+        (self.tmp / "folder.json").mkdir()
+        (self.tmp / "run.json").write_text(json.dumps(approval("run_a")))
+        self.assertEqual(outcomes.queue(self.tmp), [approval("run_a")])
 
     def run_report(self, ledger, results=(), items=None, start=START, end=END):
         (self.tmp / "ledger.jsonl").write_text("".join((e if isinstance(e, str) else json.dumps(e)) + "\n"

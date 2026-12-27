@@ -296,8 +296,12 @@ about a drift or not-run item again with agents-hive's `trust_eval.py ask-again`
 promotion is the finding in `results.jsonl`, so removing or fixing the item lifts nothing,
 and a changed item's answer doesn't count. Only an open
 `unconfirmed-miss` or `cost` flag, which holds nothing, can be dropped by removing its
-file. An item that waits on no run and was edited after it was written is marked too, and
-takes no answer. The refusal says what to do: restore a team, quality or package item from a
+file. An open approval or escalation must say exactly what its run's record says the run
+waits on. If its file was edited, or its run isn't waiting on it, `list`, `show` and the MCP
+server mark it, and answering it is refused, so nobody approves something other than what
+they read. `run.py status RUN` shows what the run really waits on. One already settled isn't
+checked, since its run no longer holds what it asked. An item that waits on no run and was
+edited after it was written is marked too, and takes no answer. The refusal says what to do: restore a team, quality or package item from a
 copy, or ask again if its ID still matches its contents. For an edited drift item it goes by
 the result and finding the audit log names, not the item's. If the log names none, restore
 the item, or move it out of the queue if there is no copy. An open item of any of these kinds
@@ -306,7 +310,9 @@ command the queue or agents-hive's `trust_eval.py promotion` suggests holds a re
 named unlike one. An open approval or escalation is acted on only when its ID is the one its
 file is named for, its source names a run as one is named, and that run's record is its own.
 Any other changes nothing: `list` names its file as one it couldn't read, what decides on
-items stops at it, and answering it is refused. An unreadable file gets the caution: fix it, since removing it may
+items stops at it, and answering it is refused. Something that isn't a regular file, such as a named pipe, is an
+unreadable file, never waited on, and a queue lock that is a link to another file is refused.
+An unreadable file gets the caution: fix it, since removing it may
 drop a hold or a denial. A run whose expiry time can't be read lists its item as an unreadable file, but an
 audit log that can't take the entry expiring a due item stops `list`, naming the log,
 since the problem is the log's, not the queue file's. What decides on items, such as a

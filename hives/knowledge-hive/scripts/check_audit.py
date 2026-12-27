@@ -25,6 +25,7 @@ import hashlib
 import json
 import os
 import re
+import stat
 import sys
 from pathlib import Path
 
@@ -563,6 +564,23 @@ def check(path, runs=None):
     if runs is not None and not errors:
         errors += check_runs(chain, runs, path.name)
     return errors
+
+
+class NotARegularFile(OSError):
+    """What is at a path is no file to read, such as a named pipe."""
+
+
+def read_regular(path):
+    """The text of the file at path, in a folder others may write, such as the review queue.
+    Anything but a regular file is refused with an OSError: reading a named pipe would wait
+    for whoever writes to it, perhaps forever."""
+    def opener(name, flags):
+        return os.open(name, flags | getattr(os, "O_NONBLOCK", 0))  # opening a pipe waits too; Windows has no such flag
+
+    with open(path, encoding="utf-8", opener=opener) as f:
+        if not stat.S_ISREG(os.fstat(f.fileno()).st_mode):
+            raise NotARegularFile(f"{path} isn't a regular file")
+        return f.read()
 
 
 @contextlib.contextmanager

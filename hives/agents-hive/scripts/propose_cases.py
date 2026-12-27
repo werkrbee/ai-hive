@@ -50,6 +50,7 @@ def load(path, name):
 
 
 vp = load(HIVE / "scripts" / "validate_passports.py", "validate_passports")
+check_audit = load(REPO_ROOT / "hives" / "knowledge-hive" / "scripts" / "check_audit.py", "check_audit")
 knowledge = load(REPO_ROOT / "hives" / "knowledge-hive" / "scripts" / "check_knowledge.py", "check_knowledge")
 
 
@@ -57,11 +58,18 @@ class ProposeError(Exception):
     """A passport, suite or directory this can't propose from."""
 
 
-def read_json(path):
+def read_json(path, read=lambda path: Path(path).read_text(encoding="utf-8")):
     try:
-        return json.loads(Path(path).read_text(encoding="utf-8"))
-    except (OSError, ValueError):
+        return json.loads(read(path))
+    except (OSError, ValueError, RecursionError):
         return None
+
+
+def shown(out):
+    """out as JSON a person reads: text in any language as it is, and any character that
+    doesn't print, which could hide or reorder the rest at a terminal, as its JSON escape."""
+    text = json.dumps(out, indent=2, ensure_ascii=False)
+    return "".join(c if c.isprintable() or c == "\n" else json.dumps(c)[1:-1] for c in text) + "\n"
 
 
 def suite_of(name):
@@ -84,7 +92,7 @@ def items(queue):
     queue = Path(queue)
     if not queue.is_dir():
         raise ProposeError(f"no queue directory at {queue}")
-    found = [i for i in (read_json(path) for path in sorted(queue.glob("*.json")))
+    found = [i for i in (read_json(path, check_audit.read_regular) for path in sorted(queue.glob("*.json")))
              if isinstance(i, dict) and i.get("status") == "answered" and isinstance(i.get("answer"), dict)]
     return sorted(found, key=lambda i: str(i.get("createdAt")))
 
@@ -161,12 +169,17 @@ def propose(passport, queue, reviews=None):
            "proposals": [], "refused": [], "skipped": []}
     seen = {}  # what each kept proposal proposes, to its place in proposals
     for item in items(queue):
-        if item.get("kind") == "approval":
-            proposal, skipped = from_approval(item, cases, reviews)
-        elif item.get("kind") == "drift":
-            proposal, skipped = from_drift(item, p, cases)
-        else:
-            proposal, skipped = None, f"an {item.get('kind')}, whose answer is no verdict"
+        try:
+            if not isinstance(item.get("id"), str):
+                proposal, skipped = None, "it has no ID"
+            elif item.get("kind") == "approval":
+                proposal, skipped = from_approval(item, cases, reviews)
+            elif item.get("kind") == "drift":
+                proposal, skipped = from_drift(item, p, cases)
+            else:
+                proposal, skipped = None, f"an {item.get('kind')}, whose answer is no verdict"
+        except (AttributeError, KeyError, TypeError):
+            proposal, skipped = None, "it is malformed"
         if proposal is None:
             out["skipped"].append({"item": item.get("id"), "why": skipped})
             continue
@@ -200,7 +213,7 @@ def main(argv=None):
     args = ap.parse_args(argv)
     try:
         out = propose(args.passport, args.queue, args.reviews)
-        text = json.dumps(out, indent=2, ensure_ascii=False) + "\n"
+        text = shown(out)
         if args.out:
             path = Path(args.out)
             try:

@@ -74,6 +74,7 @@ import math
 import multiprocessing
 import os
 import re
+import stat
 import sys
 import threading
 import time
@@ -294,7 +295,7 @@ def advice(item):
                 f"command; or cancel the run (run.py cancel {run_id}) or let it expire")
     if kind == "escalation" and run_id:
         return (f"fix its file and answer it here, or cancel its run (run.py cancel {run_id}) or let it expire; "
-                "its run holds the question, so removing the file drops nothing")
+                f"its run holds the question (run.py status {run_id}), so removing the file drops nothing")
     if kind in ("team", "quality", "package") and check_audit.intact(item):
         return ("its ID still matches its contents, so its status can be set back in place, to \"answered\" if "
                 "it carries an answer, or \"open\" if not; if its answer was changed too, restore it from a "
@@ -1699,6 +1700,27 @@ class Engine:
             raise ItemUnreadable(f"{item_id!r} isn't an item ID")
         return self.queue_dir / f"{item_id.split(':', 1)[1]}.json"
 
+    @staticmethod
+    def read_item(path):
+        """The queue file at path, read as JSON. Others can write the queue folder, so what
+        isn't a regular file is refused, not waited on (check_audit.read_regular)."""
+        return json.loads(check_audit.read_regular(path))
+
+    @staticmethod
+    def waiting_item(run):
+        """The open queue item for what run waits on, its pending approval or escalation: what
+        pause writes, and what an item in the queue is held to (changed)."""
+        pending = run["pending"]
+        if pending["kind"] == "approval":
+            source = {"runId": run["runId"], "step": pending["step"]}
+            present = {k: pending[k] for k in ("actions", "rules", "values")}
+        else:
+            source = {"runId": run["runId"], "ask": pending["ask"]}
+            present = {"question": pending["question"], "values": pending["values"]}
+        return {"id": pending["id"], "kind": pending["kind"], "source": source, "agent": run.get("agent"),
+                "present": present, "createdAt": pending["createdAt"], "expiresAt": pending["expiresAt"],
+                "status": "open", "answer": None}
+
     def pause(self, run, pending):
         """Put the run in input_required on pending, which expires in seven days, and put it
         in the review queue. The run record is saved first: it is the source of truth."""
@@ -1706,27 +1728,25 @@ class Engine:
         pending.update(createdAt=stamp(created), expiresAt=stamp(created + EXPIRY))
         run.update(status="input_required", pending=pending)
         self.save(run)
-        if pending["kind"] == "approval":
-            source = {"runId": run["runId"], "step": pending["step"]}
-            present = {k: pending[k] for k in ("actions", "rules", "values")}
-        else:
-            source = {"runId": run["runId"], "ask": pending["ask"]}
-            present = {"question": pending["question"], "values": pending["values"]}
-        self.write(self.item_path(pending["id"]), {
-            "id": pending["id"], "kind": pending["kind"], "source": source, "agent": run.get("agent"),
-            "present": present, "createdAt": pending["createdAt"], "expiresAt": pending["expiresAt"],
-            "status": "open", "answer": None})
+        self.write(self.item_path(pending["id"]), self.waiting_item(run))
         self.cancel_requested(run)  # a stop that landed as it paused cancels it now, closing the item
 
     @contextlib.contextmanager
     def queue_locked(self):
         """Hold the lock on queue/.lock. Failing to take it, such as a folder that can't be
         written or a Windows lock that gave up waiting, is an EngineError naming the file. A
-        lock that is a symbolic link is refused, since opening it could create another file."""
+        lock that is a symbolic link is refused, since opening it could create another file. So
+        is one that is another file too, by a hard link: were that the audit log, whose lock is
+        taken while this one is held, this would wait on itself forever."""
         path = self.queue_dir / ".lock"
 
         def opener(name, flags):
-            return os.open(name, flags | getattr(os, "O_NOFOLLOW", 0), 0o666)  # Windows has no such flag
+            fd = os.open(name, flags | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_NONBLOCK", 0), 0o666)
+            found = os.fstat(fd)  # Windows has neither flag above
+            if not stat.S_ISREG(found.st_mode) or found.st_nlink > 1:
+                os.close(fd)
+                raise OSError("it isn't a file of its own; remove it, and the queue makes a new one")
+            return fd
 
         with contextlib.ExitStack() as stack:
             try:
@@ -1856,7 +1876,7 @@ class Engine:
     def close_item(self, item_id, status, answer=None):
         path = self.item_path(item_id)
         if path.is_file():
-            item = json.loads(path.read_text())
+            item = self.read_item(path)
             item.update(status=status, answer=answer)
             self.write(path, item)
 
@@ -1913,7 +1933,7 @@ class Engine:
             self.close_item(item["id"], "expired")
         else:
             return item
-        return json.loads(self.item_path(item["id"]).read_text())
+        return self.read_item(self.item_path(item["id"]))
 
     def settled(self, path, item):
         """settle(path, item) for what decides on the item, or shows it alone. A run record or an item it can't
@@ -1934,7 +1954,7 @@ class Engine:
         found = []
         for path in sorted(self.queue_dir.glob("*.json")):
             try:
-                item = json.loads(path.read_text())
+                item = self.read_item(path)
                 # A status that isn't text is no reason to stop: the audit log's answer decides (#549).
                 if not isinstance(item, dict) or not all(k in item for k in ("id", "kind", "status")) \
                         or not isinstance(item.get("createdAt"), str):
@@ -1962,7 +1982,7 @@ class Engine:
         found, unreadable = [], []
         for path in sorted(self.queue_dir.glob("*.json")):
             try:
-                item = json.loads(path.read_text())
+                item = self.read_item(path)
                 if not isinstance(item, dict) or not all(
                         isinstance(item.get(k), str) for k in ("id", "kind", "status", "createdAt")):
                     raise ValueError("it has no id, kind, status or createdAt as text")
@@ -1984,7 +2004,7 @@ class Engine:
         if len(paths) != 1:
             raise EngineError(f"no item {ref} in the queue" if not paths else f"{ref} names more than one item")
         try:
-            item = json.loads(paths[0].read_text())
+            item = self.read_item(paths[0])
         except ValueError as err:
             raise EngineError(f"queue file {paths[0].name} isn't valid JSON: {err}") from None
         except (OSError, RecursionError) as err:
@@ -2013,6 +2033,7 @@ class Engine:
         if sign is not None and f"{kind}.answered" not in check_audit.VERIFIABLE:
             raise EngineError(f"an answer to {kind} isn't signed; answer it without a key")
         if kind not in ("drift", "team", "quality", "package"):
+            self.genuine(item, ref, whole=False)
             return self.answer(item["source"]["runId"], decision, by, reason, item["id"], via, text, direction)
         if decision not in ("approved", "denied"):
             raise EngineError(f"{kind} is answered with approve or deny")
@@ -2035,12 +2056,12 @@ class Engine:
         self.close_item(item["id"], "answered", answer)
         what = item["source"].get("finding", "drift") if kind == "drift" else f"{kind} {item['source'][kind]}"
         self.log(plain(f"{'approve' if decision == 'approved' else 'deny'} {what} {item['id']}"))
-        return json.loads(self.item_path(item["id"]).read_text())
+        return self.read_item(self.item_path(item["id"]))
 
     @staticmethod
     def edited(item):
-        """What a person is told, wherever the queue is shown, of an item that waits on no run
-        and isn't as the engine wrote it, or None. Its ID is a digest of what it asks and
+        """What a person is told of an item that waits on no run and isn't as the engine wrote
+        it, or None (changed is this for every kind). Its ID is a digest of what it asks and
         presents, so when it no longer gives it, what it says isn't what was asked, and a
         signature covers only the ID. The ID leaves out the other fields, so those are held to
         what new_item writes: no more of them, the agent the source names and nothing else in
@@ -2068,12 +2089,44 @@ class Engine:
             what = "its agent isn't the one it asks about, as the queue writes it"
         return f"{what}, so it was edited after it was written: don't go by what it says"
 
+    def changed(self, item):
+        """What a person is told, wherever the queue is shown, of an item that isn't as the
+        engine wrote it, or None. An approval or an escalation is held to its run, the source
+        of truth: answering it acts on what the run waits on, so an open one must say exactly
+        that, in every field. One that isn't open is marked only while its run still waits on
+        it, since the run no longer holds what a settled one asked. Any other kind is held to
+        its ID (edited). It only reads, and never raises."""
+        if not isinstance(item, dict) or item.get("kind") not in ("approval", "escalation"):
+            return self.edited(item)
+        is_open = item.get("status") == "open"
+        run_id = item["source"].get("runId") if isinstance(item.get("source"), dict) else None
+        if not isinstance(run_id, str) or not RUN_ID.fullmatch(run_id):
+            return "it names no run, so nothing waits on it: don't go by what it says" if is_open else None
+        try:
+            run, waits = self.waited_on(item)
+            # As text: to Python, true equals 1 and 1 equals 1.0, but a person reads them apart.
+            same = waits and json.dumps(self.waiting_item(run), sort_keys=True) == json.dumps(item, sort_keys=True)
+        except (OSError, ValueError, KeyError, TypeError, AttributeError, RecursionError):
+            return ("its run's record can't be read, so what it says can't be checked: don't go by it"
+                    if is_open else None)
+        if waits:
+            return None if same else ("it doesn't say what its run waits on, so it was edited after it was written: "
+                                      "don't go by what it says")
+        return "its run isn't waiting on it, so an answer to it does nothing: don't go by what it says" if is_open else None
+
+    def waited_on(self, item):
+        """The run record a well-formed approval or escalation item names, and whether that run
+        waits on it. Raises when the record can't be read or made sense of."""
+        run_id = item["source"]["runId"]
+        run = json.loads(self.record_path(run_id).read_text())
+        return run, run["runId"] == run_id and (run["pending"] or {}).get("id") == item.get("id")
+
     def genuine(self, item, ref, whole):
         """Refuse an answer to item unless it is the one ref names and still says what was
         asked. The queue folder can be written by those an answer is meant to stop: they could
         show a person one request and have them answer another. whole, for a signed answer,
         takes nothing short of the whole ID: another item can be made that starts the same."""
-        if (note := self.edited(item)) is not None:
+        if (note := self.changed(item)) is not None:
             raise EngineError(f"item {item['id']} can't be answered: {note}. What to do: {self.advice_for(item, ref)}")
         hexes = ref.split(":", 1)[-1]
         if not item["id"].split(":", 1)[-1].startswith(hexes):
@@ -2087,6 +2140,14 @@ class Engine:
         drift = item.get("kind") == "drift"
         if malformed(item) is not None and (not drift or check_audit.intact(item)):
             return advice(item)
+        if item["kind"] in ("approval", "escalation"):
+            try:
+                waits = self.waited_on(item)[1]
+            except (OSError, ValueError, KeyError, TypeError, AttributeError, RecursionError):
+                waits = False
+            return advice(item) if waits else (f"see what its run waits on, if anything, with run.py status "
+                                               f"{item['source']['runId']}, and answer that; removing this file drops "
+                                               "nothing, since a run holds what it waits on")
         # An edited ID could name another item, so the log is asked only about the one ref names.
         named = isinstance(item.get("id"), str) and item["id"].split(":", 1)[-1].startswith(ref.split(":", 1)[-1])
         return edited_advice(item, self.drift_entry(item) if drift and named else None)
