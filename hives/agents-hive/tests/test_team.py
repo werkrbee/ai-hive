@@ -205,6 +205,12 @@ class Results(Base):
                 contextlib.redirect_stdout(io.StringIO()) as out:
             self.assertEqual(tm.main(["approval", TEAM, "--use", "u", "--tenant", "t"]), 1)
         self.assertEqual("held: no\\nheld: x\\x1b[8m\n", out.getvalue())
+        with mock.patch.object(tm, "engine_module", return_value=run), \
+                mock.patch.object(run.Engine, "items", side_effect=run.EngineError("no\nheld: x\x1b[8m")), \
+                mock.patch.object(run, "Engine", return_value=run.Engine(self.tmp / "runs")), \
+                contextlib.redirect_stdout(io.StringIO()) as out:
+            self.assertEqual(tm.main(["approval", TEAM, "--use", "u", "--tenant", "t"]), 1)
+        self.assertEqual("held: no\\nheld: x\\x1b[8m\n", out.getvalue())
 
     def test_a_case_that_cant_finish_isnt_met(self):
         broken = dict(self.original, lead="nobody")

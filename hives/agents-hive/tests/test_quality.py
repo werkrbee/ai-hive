@@ -616,6 +616,13 @@ class Approval(Base):
                 mock.patch.object(engine, "Engine", lambda: self.e), contextlib.redirect_stdout(io.StringIO()) as out:
             self.assertEqual(qm.main(["approval", NAME, "--use", USE]), 1)
         self.assertEqual("held: no\\nheld: x\\x1b[8m\n", out.getvalue())
+        with mock.patch.object(qm, "load_quality", lambda name: self.q), \
+                mock.patch.object(qm, "engine_module", lambda: engine), \
+                mock.patch.object(self.e, "items", side_effect=engine.EngineError("no\nheld: x\x1b[8m")), \
+                mock.patch.object(engine, "Engine", lambda: self.e), \
+                contextlib.redirect_stdout(io.StringIO()) as out:
+            self.assertEqual(qm.main(["approval", NAME, "--use", USE]), 1)
+        self.assertEqual("held: no\\nheld: x\\x1b[8m\n", out.getvalue())
 
     def test_the_request_command_presents_the_adopters(self):
         with mock.patch.object(qm, "load_quality", lambda name: self.q), \

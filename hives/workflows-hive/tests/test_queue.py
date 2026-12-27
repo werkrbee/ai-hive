@@ -1111,6 +1111,13 @@ class Corrupt(Base):
                     path.with_suffix(".json.tmp").unlink(missing_ok=True)
         self.engine.answer_item(waiting["pending"]["id"], "approved")
 
+    def test_a_write_is_on_disk_before_it_takes_the_items_name(self):
+        done = []
+        with mock.patch.object(engine.os, "fsync", side_effect=lambda fd: done.append("flushed")), \
+                mock.patch.object(engine.os, "replace", side_effect=lambda a, b: done.append("renamed")):
+            self.engine.write(self.tmp / "x.json", {})
+        self.assertEqual(["flushed", "renamed"], done)
+
     def test_a_write_takes_no_name_that_is_there_and_leaves_none_behind(self):
         path = self.tmp / "x.json"
         taken, other = self.tmp / f"x.json.{'0' * 32}.tmp", self.tmp / "other"
@@ -1175,6 +1182,17 @@ class Corrupt(Base):
         notes = self.request("tools/call", {"name": "list_items", "arguments": {}})["content"][1:]
         self.assertIn("unreadable queue file x\\x1b[8m.json", "\n".join(n["text"] for n in notes))
         self.assertNotIn("\x1b", "".join(n["text"] for n in notes))
+        forged = "sha256:x\nunreadable queue file: \x1b[8m"
+        self.engine.item_path("sha256:" + "d" * 64).write_text(json.dumps(
+            {"id": forged, "kind": "drift", "status": "open", "createdAt": "2026-12-12T00:00:00Z", "expiresAt": None,
+             "agent": None, "source": {"passport": "barry", "version": 1, "result": "r"}, "present": {}}))
+        for name, args in (("list_items", {}), ("show_item", {"id": "d" * 64})):
+            text = self.request("tools/call", {"name": name, "arguments": args})["content"][1]["text"]
+            self.assertIn("sha256:x\\nunreadable queue file: \\x1b[8m: ", text)
+            self.assertNotIn("\x1b", text)
+        resources = self.request("resources/list")["resources"]
+        self.assertIn("drift x\\nunreadable", [r["name"] for r in resources])
+        self.assertTrue(all(c.isprintable() for r in resources for c in r["name"] + r["uri"]), resources)
         self.assertEqual("no resource x\\x1b[8m", self.request("resources/read", {"uri": "x\x1b[8m"})["message"])
         self.assertIn("\\x1b[8m", self.call("show_item", id="x\x1b[8m")[0])
 
@@ -1184,6 +1202,11 @@ class Corrupt(Base):
                 result = queue_mcp.Server(self.engine).call("show_item", {"id": "x"})
             self.assertTrue(result["isError"])
             self.assertTrue(result["content"][0]["text"].endswith("a\\nb\\x1b[8m"), result)
+        out = io.StringIO()
+        with mock.patch.object(self.engine, "readable_items", side_effect=ValueError("a\nb\x1b[8m")), \
+                contextlib.redirect_stderr(io.StringIO()):
+            queue_mcp.Server(self.engine, stdout=out).handle({"id": 1, "method": "resources/list"})
+        self.assertEqual("internal error: ValueError: a\\nb\\x1b[8m", json.loads(out.getvalue())["error"]["message"])
         lines = []
         self.engine.log = lines.append
         item = self.engine.new_item("team", {"team": "a\nb\x1b[8m", "version": 1, "config": "sha256:" + "c" * 64,

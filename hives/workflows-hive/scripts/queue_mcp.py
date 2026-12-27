@@ -108,7 +108,7 @@ class Server:
             return self.call(params.get("name"), params.get("arguments") or {})
         if method == "resources/list":
             items, _ = self.e.readable_items()  # list_items names the files it couldn't read
-            return {"resources": [{"uri": URI + i["id"][7:], "name": f"{i['kind']} {i['id'][7:19]}",
+            return {"resources": [{"uri": engine.plain(URI + i["id"][7:]), "name": engine.plain(f"{i['kind']} {i['id'][7:19]}"),
                                    "mimeType": "application/json"} for i in items]}
         if method == "resources/read":
             uri = params.get("uri", "")
@@ -144,7 +144,7 @@ class Server:
         content = [{"type": "text", "text": text}]
         if name in ("list_items", "show_item"):  # from the log, live; no item is rewritten (#542)
             revoked = self.e.revocations()
-            notes = [f"{i['id']}: {note}" for i in (result if name == "list_items" else [result])
+            notes = [engine.plain(f"{i['id']}: {note}") for i in (result if name == "list_items" else [result])
                      if isinstance(i, dict) for note in (self.e.edited(i), self.e.revocation(i, revoked)) if note]
             if notes:
                 content.append({"type": "text", "text": "\n".join(notes)})
@@ -178,7 +178,7 @@ class Server:
         note = "; ".join(filter(None, (self.e.edited(item), self.e.revocation(item, self.e.revocations()))))
         reply = self.elicit(f"The review queue asks you to answer this {item['kind']}:\n\n"
                             f"{json.dumps({k: item.get(k) for k in ('id', 'source', 'agent', 'present')}, indent=2)}"
-                            + (f"\n\nNote: {note}" if note else ""), schema)
+                            + (f"\n\nNote: {engine.plain(note)}" if note else ""), schema)
         if reply.get("action") != "accept":
             return f"not answered: the person chose {reply.get('action', 'nothing')}"
         content = reply.get("content")

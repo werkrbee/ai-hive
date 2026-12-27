@@ -731,7 +731,7 @@ def main(argv=None):
     try:
         items = e.items(None)
     except run.EngineError as err:  # a file that may hold a denial
-        print(f"held: {err}")
+        print(run.plain(f"held: {err}"))
         return 1
     held = approval(t, cfg, args.use, args.tenant, items, run.ENFORCED_LIMITS, audit=e.audit_path,
                     keys=args.approvers)
