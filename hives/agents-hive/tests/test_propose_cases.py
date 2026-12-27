@@ -12,7 +12,9 @@ import io
 import json
 import os
 import shutil
+import signal
 import tempfile
+import time
 import unittest
 from pathlib import Path
 from unittest import mock
@@ -204,10 +206,37 @@ class Proposals(unittest.TestCase):
         for n, change in enumerate(bad):
             (self.queue / f"{n}.json").write_text(json.dumps(change))
         if hasattr(os, "mkfifo"):
+            def stop(*_):
+                raise AssertionError("it waited on a named pipe")
+
+            self.addCleanup(signal.signal, signal.SIGALRM, signal.signal(signal.SIGALRM, stop))
+            self.addCleanup(signal.alarm, 0)
+            signal.alarm(20)
             os.mkfifo(self.queue / "pipe.json")
+            os.mkfifo(self.reviews / f"{pid[7:]}.json")
         out = self.propose()
         self.assertEqual([p["item"] for p in out["proposals"]], [pid])
-        self.assertEqual(sorted(s["why"] for s in out["skipped"]), ["it has no ID"] * 2 + ["it is malformed"] * 4)
+        self.assertEqual(sorted(s["why"] for s in out["skipped"]), ["it has no item ID"] * 2 + ["it is malformed"] * 4)
+
+    def test_an_id_that_leads_to_another_file_finds_no_verdict(self):
+        _, pid = self.paused()
+        self.e.answer_item(pid, "denied", reason="no")
+        path = self.e.item_path(pid)
+        item = json.loads(path.read_text())
+        (self.queue / "v.txt.json").write_text(json.dumps({"verdict": "allow"}))
+        for bad in ("sha256:../queue/v.txt", f"sha256:{self.queue}/v.txt", "../queue/v.txt", pid + "\n", pid[7:]):
+            path.write_text(json.dumps(dict(item, id=bad)))
+            with self.subTest(id=bad):
+                out = self.propose()
+                self.assertEqual((out["proposals"], out["skipped"]), ([], [{"item": bad, "why": "it has no item ID"}]))
+
+    def test_a_long_text_is_checked_in_good_time(self):
+        for text in ("0." * 200_000, "a" * 400_000, "a@" * 200_000, "a@" + "a." * 200_000):
+            start = time.perf_counter()
+            self.assertEqual(pc.leaks(text), [])
+            self.assertLess(time.perf_counter() - start, 10, text[:6])
+        for text in ("0." * 200_000 + "a@example.com", "x" * 100 + "@example.com", "-a@example.com", "<a_b@example.com>"):
+            self.assertEqual(pc.leaks(text), ["an email address"], text[-20:])
 
     def test_only_a_governance_review_suite_takes_proposals(self):
         with self.assertRaisesRegex(pc.ProposeError, "isn't a list of governance-review cases"):

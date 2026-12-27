@@ -310,12 +310,12 @@ command the queue or agents-hive's `trust_eval.py promotion` suggests holds a re
 named unlike one. An open approval or escalation is acted on only when its ID is the one its
 file is named for, its source names a run as one is named, and that run's record is its own.
 Any other changes nothing: `list` names its file as one it couldn't read, what decides on
-items stops at it, and answering it is refused. Something that isn't a regular file, such as a named pipe, is an
-unreadable file, never waited on, and a queue lock that is a link to another file is refused.
-An unreadable file gets the caution: fix it, since removing it may
-drop a hold or a denial. A run whose expiry time can't be read lists its item as an unreadable file, but an
-audit log that can't take the entry expiring a due item stops `list`, naming the log,
-since the problem is the log's, not the queue file's. What decides on items, such as a
+items stops at it, and answering it is refused. An unreadable file gets the caution: fix it,
+since removing it may drop a hold or a denial. So does something that isn't a regular file,
+such as a named pipe, which is never waited on, and a file of over 16 million characters. A
+queue lock that is a link to another file is refused. A run whose expiry time can't be read
+lists its item as an unreadable file, but an audit log that can't take the entry expiring a
+due item stops `list`, naming the log, since the problem is the log's, not the queue file's. What decides on items, such as a
 package's or a team's approval, still stops at such a file, so a corrupt answer is never
 read as a missing one.
 

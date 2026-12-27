@@ -10,6 +10,7 @@ import io
 import json
 import os
 import shutil
+import signal
 import tempfile
 import unittest
 from datetime import datetime, timezone
@@ -184,6 +185,12 @@ class Roster(unittest.TestCase):
 
     @unittest.skipUnless(hasattr(os, "mkfifo"), "needs named pipes")
     def test_a_named_pipe_or_a_folder_in_the_queue_is_skipped(self):
+        def stop(*_):
+            raise AssertionError("it waited on a named pipe")
+
+        self.addCleanup(signal.signal, signal.SIGALRM, signal.signal(signal.SIGALRM, stop))
+        self.addCleanup(signal.alarm, 0)
+        signal.alarm(20)
         os.mkfifo(self.queue / ("ab" * 32 + ".json"))
         (self.queue / ("bc" * 32 + ".json")).mkdir()
         self.assertEqual(roster.queue(self.queue), [])

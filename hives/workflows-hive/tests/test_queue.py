@@ -858,6 +858,31 @@ class EditedApproval(Base):
         for item in items:
             self.assertIsNone(self.engine.changed(item), "a settled one isn't checked")
 
+    def test_an_item_has_the_shape_that_those_already_waiting_in_a_queue_have(self):
+        """Written out here, since the code that writes an item also checks it: with another
+        shape, every item already waiting would be marked and take no answer."""
+        self.engine.open("loop", passport="barry", run_id="with-an-agent")
+        self.engine.escalate(self.engine.load("with-an-agent"), "q", "Which?", {"n": 1})
+        held = self.engine.load("with-an-agent")
+        self.assertEqual(held["agent"]["passport"], "barry")
+        for run, kind, source, present in (
+                (self.engine.load(self.run_["runId"]), "approval", {"step": self.run_["pending"]["step"]},
+                 {k: self.run_["pending"][k] for k in ("actions", "rules", "values")}),
+                (held, "escalation", {"ask": "q"}, {"question": "Which?", "values": {"n": 1}})):
+            pending = run["pending"]
+            with self.subTest(kind=kind):
+                self.assertEqual(json.loads(self.engine.item_path(pending["id"]).read_text()), {
+                    "id": pending["id"], "kind": kind, "source": {"runId": run["runId"], **source},
+                    "agent": run["agent"], "present": present, "createdAt": pending["createdAt"],
+                    "expiresAt": pending["expiresAt"], "status": "open", "answer": None})
+
+    def test_one_that_names_no_run_is_marked(self):
+        item = json.loads(self.engine.item_path(self.run_["pending"]["id"]).read_text())
+        for source in ({"step": "send"}, {"runId": 5}, {"runId": "../runs/x"}, "x", None):
+            with self.subTest(source=source):
+                self.assertIn("it names no run", self.engine.changed(dict(item, source=source)))
+                self.assertIsNone(self.engine.changed(dict(item, source=source, status="answered")))
+
     def test_an_edit_of_any_field_is_marked_and_takes_no_answer(self):
         approval, ask = self.run_["pending"]["id"], self.ask["pending"]["id"]
         harmless = [dict(BLAST, scope={"channel": "sms", "audience": "one"})]
@@ -958,6 +983,15 @@ class NeverWaits(Base):
         self.assertIn("can't be read (NotARegularFile)", self.command("show", name)[1])
         status, text = self.command(code=f"import run; run.Engine({str(self.tmp / 'runs')!r}).items()")
         self.assertIn("can't be read as an item (NotARegularFile)", text)
+
+    def test_a_file_too_large_to_be_an_item_is_an_unreadable_file(self):
+        run = self.paused([BLAST])
+        with open(self.engine.queue_dir / ("a" * 64 + ".json"), "wb") as f:
+            f.truncate(2 ** 40)  # takes no room on disk
+        status, text = self.command("list")
+        self.assertEqual(status, 1)
+        self.assertIn(run["pending"]["id"][7:19], text)
+        self.assertIn("unreadable queue file " + "a" * 64 + ".json: TooLarge", text)
 
     def test_a_lock_that_is_another_file_is_refused(self):
         self.engine.drift({"passport": "barry", "version": 8, "sha256": "e" * 64}, "r", {})

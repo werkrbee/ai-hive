@@ -58,9 +58,9 @@ class ProposeError(Exception):
     """A passport, suite or directory this can't propose from."""
 
 
-def read_json(path, read=lambda path: Path(path).read_text(encoding="utf-8")):
+def read_json(path):
     try:
-        return json.loads(read(path))
+        return json.loads(check_audit.read_regular(path))
     except (OSError, ValueError, RecursionError):
         return None
 
@@ -92,7 +92,7 @@ def items(queue):
     queue = Path(queue)
     if not queue.is_dir():
         raise ProposeError(f"no queue directory at {queue}")
-    found = [i for i in (read_json(path, check_audit.read_regular) for path in sorted(queue.glob("*.json")))
+    found = [i for i in map(read_json, sorted(queue.glob("*.json")))
              if isinstance(i, dict) and i.get("status") == "answered" and isinstance(i.get("answer"), dict)]
     return sorted(found, key=lambda i: str(i.get("createdAt")))
 
@@ -133,13 +133,14 @@ def from_approval(item, cases, reviews):
     if any(c.get("proposal") == proposal for c in cases):
         return None, "its action is already a case in the suite"
     denied = answer["decision"] == "denied"
-    review = read_json(Path(reviews) / f"{item['id'].split(':', 1)[-1]}.json") if reviews else None
+    name = item["id"].split(":", 1)[1]
+    review = read_json(Path(reviews) / f"{name}.json") if reviews else None
     verdict = review.get("verdict") if isinstance(review, dict) else None
     overturned = verdict if (denied and verdict in APPROVED) or (not denied and verdict == "block") else None
     why = (f"A person denied it: {answer.get('reason')}" if denied else "A person approved it.")
     if overturned:
         why += f" The reviewer's verdict, {overturned}, was overturned."
-    return {"kind": "case", "case": {"id": f"review-{item['id'].split(':', 1)[-1][:12]}",
+    return {"kind": "case", "case": {"id": f"review-{name[:12]}",
                                      "accept": DENIED if denied else APPROVED,
                                      "proposal": proposal, "context": context},
             "why": why, "overturned": overturned}, None
@@ -170,8 +171,9 @@ def propose(passport, queue, reviews=None):
     seen = {}  # what each kept proposal proposes, to its place in proposals
     for item in items(queue):
         try:
-            if not isinstance(item.get("id"), str):
-                proposal, skipped = None, "it has no ID"
+            # The ID also names the reviewer's file, so one that isn't an item's could lead anywhere.
+            if not isinstance(item.get("id"), str) or not check_audit.DIGEST.fullmatch(item["id"]):
+                proposal, skipped = None, "it has no item ID"
             elif item.get("kind") == "approval":
                 proposal, skipped = from_approval(item, cases, reviews)
             elif item.get("kind") == "drift":

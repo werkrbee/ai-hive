@@ -17,6 +17,7 @@ import json
 import os
 import shlex
 import shutil
+import signal
 import socket
 import sys
 import tempfile
@@ -398,6 +399,12 @@ class Approval(unittest.TestCase):
                 pa.queue_items(self.e.queue_dir)
         self.e.item_path(denied["id"]).unlink()
         if hasattr(os, "mkfifo"):  # reading one would wait forever
+            def stop(*_):
+                raise AssertionError("it waited on a named pipe")
+
+            self.addCleanup(signal.signal, signal.SIGALRM, signal.signal(signal.SIGALRM, stop))
+            self.addCleanup(signal.alarm, 0)
+            signal.alarm(20)
             os.mkfifo(self.e.item_path(denied["id"]))
             with self.assertRaisesRegex(ValueError, "isn't a regular file"):
                 pa.queue_items(self.e.queue_dir)
