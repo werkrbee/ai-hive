@@ -71,7 +71,8 @@ NEVER = [
         r"\b(sk-[A-Za-z0-9_-]{16,}|gh[pousr]_[A-Za-z0-9]{20,}|github_pat_[A-Za-z0-9_]{20,}"
         r"|xox[abprs]-[A-Za-z0-9-]{10,}|AKIA[0-9A-Z]{16}|AIza[0-9A-Za-z_-]{30,})")),
     ("a bearer token", re.compile(r"\bBearer\s+[A-Za-z0-9._~+/=-]{20,}")),
-    ("an email address", re.compile(r"\b[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}\b(?!:)")),
+    # Tried only where a name starts, so that a long text takes time in line with its length.
+    ("an email address", re.compile(r"(?<![A-Za-z0-9._%+-])[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}\b(?!:)")),
     ("a phone number", re.compile(r"(?<![\w/.-])\+\d[\d ().-]{8,}\d")),
 ]
 # A calendar date. A "phone number" that contains one, like "+100 (2026-08-20)", isn't.

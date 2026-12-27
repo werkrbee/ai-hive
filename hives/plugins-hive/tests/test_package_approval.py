@@ -14,8 +14,10 @@ import functools
 import importlib.util
 import io
 import json
+import os
 import shlex
 import shutil
+import signal
 import socket
 import sys
 import tempfile
@@ -390,9 +392,28 @@ class Approval(unittest.TestCase):
         self.e.item_path(denied["id"]).write_text("{not json}")
         with self.assertRaisesRegex(ValueError, "can't be read"):
             pa.queue_items(self.e.queue_dir)
-        self.e.item_path(denied["id"]).write_text("[]")
-        with self.assertRaisesRegex(ValueError, "isn't an item"):
-            pa.queue_items(self.e.queue_dir)
+        for bad in ([], *({k: v for k, v in denied.items() if k != gone} for gone in ("id", "kind", "status", "createdAt")),
+                    dict(denied, createdAt=5), dict(denied, createdAt=["x"])):
+            self.e.item_path(denied["id"]).write_text(json.dumps(bad))
+            with self.subTest(bad=str(bad)[:60]), self.assertRaisesRegex(ValueError, "isn't an item"):
+                pa.queue_items(self.e.queue_dir)
+        self.e.item_path(denied["id"]).unlink()
+        (self.tmp / "elsewhere").write_text(json.dumps(denied))
+        for link in (os.symlink, os.link):
+            link(self.tmp / "elsewhere", self.e.item_path(denied["id"]))
+            with self.assertRaisesRegex(ValueError, "is a link|by a hard link"):
+                pa.queue_items(self.e.queue_dir)
+            self.e.item_path(denied["id"]).unlink()
+        if hasattr(os, "mkfifo"):  # reading one would wait forever
+            def stop(*_):
+                raise AssertionError("it waited on a named pipe")
+
+            self.addCleanup(signal.signal, signal.SIGALRM, signal.signal(signal.SIGALRM, stop))
+            self.addCleanup(signal.alarm, 0)
+            signal.alarm(20)
+            os.mkfifo(self.e.item_path(denied["id"]))
+            with self.assertRaisesRegex(ValueError, "isn't a regular file"):
+                pa.queue_items(self.e.queue_dir)
 
     # The commit a release record names.
 

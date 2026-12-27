@@ -40,6 +40,9 @@ import sys
 from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
 
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import check_audit  # noqa: E402
+
 KINDS = ("eval", "run", "task")
 UNIT = {"eval": "evaluation", "run": "run", "task": "task"}  # a piece of work
 OUTCOME = {"eval": "case", "run": "run", "task": "task"}  # one outcome of it
@@ -93,8 +96,8 @@ def queue(path):
     items = []
     for f in sorted(Path(path).expanduser().glob("*.json")) if path and Path(path).expanduser().is_dir() else []:
         try:
-            item = json.loads(f.read_text(encoding="utf-8"))
-        except ValueError:
+            item = json.loads(check_audit.read_regular(f))
+        except (OSError, ValueError, RecursionError):
             continue
         if isinstance(item, dict) and isinstance(item.get("source"), dict) and isinstance(item.get("status"), str):
             items.append(item)

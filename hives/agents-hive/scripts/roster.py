@@ -63,13 +63,13 @@ def personas():
 
 def queue(path):
     """The review queue's items as they are on disk, oldest first. Unlike the engine's
-    listing this never settles an item, so it writes nothing. An item that isn't an object
-    with a source, id, kind, status and createdAt is skipped."""
+    listing this never settles an item, so it writes nothing. A file that can't be read, or
+    isn't an object with a source, id, kind, status and createdAt, is skipped."""
     items = []
     for f in sorted(Path(path).expanduser().glob("*.json")) if Path(path).expanduser().is_dir() else []:
         try:
-            item = json.loads(f.read_text(encoding="utf-8"))
-        except ValueError:
+            item = te.engine.Engine.read_item(f)
+        except (OSError, ValueError, RecursionError):
             continue
         if isinstance(item, dict) and isinstance(item.get("source"), dict) \
                 and all(isinstance(item.get(k), str) for k in ("id", "kind", "status", "createdAt")):
@@ -224,7 +224,7 @@ def entry(persona, items, results, ledgers, shared, ceilings, month, now, audit,
                     "runId": i["source"].get("runId"),
                     "overdue": bool(i.get("expiresAt")) and str(i["expiresAt"]) < now}
                    for i in items if i.get("status") == "open"
-                   and ((i.get("agent") or {}).get("passport") == persona or i["source"].get("passport") == persona)]
+                   and ((i["agent"].get("passport") if isinstance(i.get("agent"), dict) else None) == persona or i["source"].get("passport") == persona)]
     return row
 
 

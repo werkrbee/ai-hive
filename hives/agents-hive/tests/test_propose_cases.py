@@ -10,8 +10,11 @@ import contextlib
 import importlib.util
 import io
 import json
+import os
 import shutil
+import signal
 import tempfile
+import time
 import unittest
 from pathlib import Path
 from unittest import mock
@@ -183,6 +186,71 @@ class Proposals(unittest.TestCase):
         self.assertEqual({p: p.read_bytes() for p in before}, before, "the suite and the queue are untouched")
         with contextlib.redirect_stderr(io.StringIO()), self.assertRaisesRegex(SystemExit, "exists"):
             pc.main(args)
+
+    def test_what_it_prints_hides_nothing_and_is_still_json(self):
+        _, pid = self.paused({"message": "Caf\u00e9 \u65e5\u672c \u009b8m\u202e\u0085 \U000e0001"})
+        self.e.answer_item(pid, "denied", reason="no\nyes \u009b8m")
+        with contextlib.redirect_stdout(io.StringIO()) as said:
+            pc.main(["--passport", "patricia", "--queue", str(self.queue)])
+        text = said.getvalue()
+        self.assertTrue(all(c.isprintable() for c in text.replace("\n", "")), text)
+        self.assertIn("Caf\u00e9 \u65e5\u672c", text)
+        self.assertEqual(json.loads(text), pc.propose("patricia", self.queue))
+
+    def test_a_malformed_item_is_skipped_and_a_named_pipe_never_waited_on(self):
+        _, pid = self.paused()
+        self.e.answer_item(pid, "denied", reason="no")
+        item = json.loads(self.e.item_path(pid).read_text())
+        bad = [dict(item, present=["x"]), dict(item, present={"actions": ["x"]}), dict(item, present={"rules": [5]}),
+               dict(item, kind="drift", source=["x"]), dict(item, id=5), {k: v for k, v in item.items() if k != "id"}]
+        for n, change in enumerate(bad):
+            (self.queue / f"{n}.json").write_text(json.dumps(change))
+        if hasattr(os, "mkfifo"):
+            def stop(*_):
+                raise AssertionError("it waited on a named pipe")
+
+            self.addCleanup(signal.signal, signal.SIGALRM, signal.signal(signal.SIGALRM, stop))
+            self.addCleanup(signal.alarm, 0)
+            signal.alarm(20)
+            os.mkfifo(self.queue / "pipe.json")
+            os.mkfifo(self.reviews / f"{pid[7:]}.json")
+        out = self.propose()
+        self.assertEqual([p["item"] for p in out["proposals"]], [pid])
+        self.assertEqual(sorted(s["why"] for s in out["skipped"]), ["it has no item ID"] * 2 + ["it is malformed"] * 4)
+
+    def test_an_id_that_leads_to_another_file_finds_no_verdict(self):
+        _, pid = self.paused()
+        self.e.answer_item(pid, "denied", reason="no")
+        path = self.e.item_path(pid)
+        item = json.loads(path.read_text())
+        (self.queue / "v.txt.json").write_text(json.dumps({"verdict": "allow"}))
+        for bad in ("sha256:../queue/v.txt", f"sha256:{self.queue}/v.txt", "../queue/v.txt", pid + "\n", pid[7:]):
+            path.write_text(json.dumps(dict(item, id=bad)))
+            with self.subTest(id=bad):
+                out = self.propose()
+                self.assertEqual((out["proposals"], out["skipped"]), ([], [{"item": bad, "why": "it has no item ID"}]))
+
+    def test_a_long_text_is_checked_in_good_time(self):
+        for text in ("0." * 200_000, "a" * 400_000, "a@" * 200_000, "a@" + "a." * 200_000):
+            start = time.perf_counter()
+            self.assertEqual(pc.leaks(text), [])
+            self.assertLess(time.perf_counter() - start, 10, text[:6])
+        for text in ("0." * 200_000 + "a@example.com", "x" * 100 + "@example.com", "-a@example.com", "<a_b@example.com>",
+                     "jos\u00e9-@example.com", "\u00e92026-01-02a@example.com"):
+            self.assertEqual(pc.leaks(text), ["an email address"], text[-20:])
+
+    def test_a_date_is_no_phone_number(self):
+        self.assertEqual(pc.leaks("+100 (2026-08-20) 12"), [])
+        self.assertEqual(pc.leaks("+1 555 010 0199"), ["a phone number"])
+
+    def test_a_verdict_that_is_a_link_isnt_read(self):
+        _, pid = self.paused(review="allow")
+        self.e.answer_item(pid, "denied", reason="no")
+        self.assertEqual(self.propose()["proposals"][0]["overturned"], "allow")
+        review = self.reviews / f"{pid[7:]}.json"
+        review.rename(self.tmp / "elsewhere.json")
+        review.symlink_to(self.tmp / "elsewhere.json")
+        self.assertIsNone(self.propose()["proposals"][0]["overturned"])
 
     def test_only_a_governance_review_suite_takes_proposals(self):
         with self.assertRaisesRegex(pc.ProposeError, "isn't a list of governance-review cases"):

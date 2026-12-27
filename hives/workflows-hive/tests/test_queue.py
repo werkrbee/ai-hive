@@ -12,6 +12,7 @@ import shutil
 import subprocess
 import sys
 import tempfile
+import tracemalloc
 import unittest
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
@@ -588,8 +589,24 @@ class Mcp(Base):
             for call in (("list_items", {}), ("show_item", {"id": drift["id"]})):
                 result = self.request("tools/call", {"name": call[0], "arguments": call[1]})
                 self.assertEqual(note in json.dumps(result), edited)
-        self.call("answer_item", reply={"action": "decline"}, id=drift["id"])
-        self.assertIn(note, self.elicited["message"])
+
+    def test_nobody_is_asked_about_an_edited_item_of_any_kind(self):
+        """Put back before the reply, it would be answered on what the person didn't read."""
+        agent, config = {"passport": "barry", "version": 8, "sha256": "e" * 64}, "sha256:" + "d" * 64
+        self.start()
+        for item in (self.engine.drift(agent, "r", {"summary": "fell"}),
+                     self.engine.team_request({"team": "t", "version": 1}, config, "u", "acme", {"summary": "fell"}),
+                     self.engine.quality_request({"quality": "q", "version": 1}, config, "u", {"summary": "fell"}),
+                     self.engine.package_request({"name": "p", "version": "1.0.0"}, config, "u", "shared", "all", {"summary": "fell"})):
+            path = self.engine.item_path(item["id"])
+            path.write_text(json.dumps(dict(item, present={"summary": "fine"})))
+            self.elicited = None
+            with self.subTest(kind=item["kind"]):
+                text, error = self.call("answer_item", id=item["id"], reply={
+                    "action": "accept", "content": {"decision": "approve"}})
+                self.assertTrue(error)
+                self.assertIn("can't be answered: its contents no longer give its ID", text)
+                self.assertIsNone(self.elicited)
 
     def test_a_client_without_elicitation_gets_the_queue_read_only(self):
         run = self.paused([BLAST])
@@ -809,6 +826,292 @@ class AuditFailure(Base):
         self.assertIn("has an expiry time that can't be read ('tomorrow')", unreadable[0]["problem"])
 
 
+class EditedApproval(Base):
+    """An approval or an escalation is answered on what its run waits on, so an open one whose
+    file says anything else is marked wherever it is shown, and takes no answer."""
+    start, send, read, request, call = Mcp.start, Mcp.send, Mcp.read, Mcp.request, Mcp.call
+
+    def setUp(self):
+        super().setUp()
+        self.run_ = self.paused([BLAST])
+        ask = self.engine.open("loop")
+        self.engine.escalate(ask, "q", "Delete the staging data?", {"rows": 1})
+        self.ask = self.engine.load(ask["runId"])
+
+    def edit(self, item_id, change):
+        path = self.engine.item_path(item_id)
+        item = json.loads(path.read_text())
+        change(item)
+        path.write_text(json.dumps(item))
+
+    def listed(self, all_=False):
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out):
+            review_queue.cmd_list(argparse.Namespace(all=all_), self.engine)
+        return out.getvalue()
+
+    def show(self, item_id):
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out):
+            review_queue.cmd_show(argparse.Namespace(id=item_id), self.engine)
+        return out.getvalue()
+
+    def refusal(self, item_id, *answer):
+        with self.assertRaises(engine.EngineError) as caught:
+            self.engine.answer_item(item_id, *answer)
+        return str(caught.exception)
+
+    def test_one_the_engine_wrote_is_never_marked(self):
+        self.engine.open("loop", passport="barry", run_id="with-an-agent")
+        self.engine.escalate(self.engine.load("with-an-agent"), "q", "Which caf\u00e9?\nThe one at 3.50 or 4.0?", {"n": 1.0})
+        for item in self.engine.items():
+            self.assertIsNone(self.engine.changed(item))
+        self.assertNotIn("not as its run has it", self.listed())
+        self.engine.approve(self.run_["runId"])
+        self.engine.cancel(self.ask["runId"])
+        self.later = timedelta(days=8)
+        items = self.engine.items(None)
+        self.assertEqual(sorted(i["status"] for i in items), ["answered", "answered", "expired"])
+        for item in items:
+            self.assertIsNone(self.engine.changed(item), "a settled one isn't checked")
+
+    def test_an_item_has_the_shape_that_those_already_waiting_in_a_queue_have(self):
+        """Written out here, since the code that writes an item also checks it: with another
+        shape, every item already waiting would be marked and take no answer."""
+        self.engine.open("loop", passport="barry", run_id="with-an-agent")
+        self.engine.escalate(self.engine.load("with-an-agent"), "q", "Which?", {"n": 1})
+        held = self.engine.load("with-an-agent")
+        self.assertEqual(held["agent"]["passport"], "barry")
+        for run, kind, source, present in (
+                (self.engine.load(self.run_["runId"]), "approval", {"step": self.run_["pending"]["step"]},
+                 {k: self.run_["pending"][k] for k in ("actions", "rules", "values")}),
+                (held, "escalation", {"ask": "q"}, {"question": "Which?", "values": {"n": 1}})):
+            pending = run["pending"]
+            with self.subTest(kind=kind):
+                self.assertEqual(json.loads(self.engine.item_path(pending["id"]).read_text()), {
+                    "id": pending["id"], "kind": kind, "source": {"runId": run["runId"], **source},
+                    "agent": run["agent"], "present": present, "createdAt": pending["createdAt"],
+                    "expiresAt": pending["expiresAt"], "status": "open", "answer": None})
+
+    def test_one_that_names_no_run_is_marked(self):
+        item = json.loads(self.engine.item_path(self.run_["pending"]["id"]).read_text())
+        for source in ({"step": "send"}, {"runId": 5}, {"runId": "../runs/x"}, "x", None):
+            with self.subTest(source=source):
+                self.assertIn("it names no run", self.engine.changed(dict(item, source=source)))
+                self.assertIsNone(self.engine.changed(dict(item, source=source, status="answered")))
+
+    def test_an_edit_of_any_field_is_marked_and_takes_no_answer(self):
+        approval, ask = self.run_["pending"]["id"], self.ask["pending"]["id"]
+        harmless = [dict(BLAST, scope={"channel": "sms", "audience": "one"})]
+        for item_id, answer, change in (
+                (approval, ("approved",), lambda i: i["present"].update(actions=harmless)),
+                (approval, ("denied", None, "no"), lambda i: i["present"]["values"].update(message="Hi")),
+                (approval, ("approved",), lambda i: i["present"]["values"].update({"recipient count": 14.0})),
+                (approval, ("approved",), lambda i: i["present"].update(rules=[])),
+                (approval, ("approved",), lambda i: i["present"].update(note="safe")),
+                (approval, ("approved",), lambda i: i["source"].update(step="other")),
+                (approval, ("approved",), lambda i: i.update(agent={"passport": "barry"})),
+                (approval, ("approved",), lambda i: i.update(expiresAt=None)),
+                (approval, ("approved",), lambda i: i.update(createdAt="2020-01-01T00:00:00Z")),
+                (approval, ("approved",), lambda i: i.update(answer={"decision": "denied"})),
+                (approval, ("approved",), lambda i: i.update(note="safe")),
+                (ask, ("answered", None, None, "yes"), lambda i: i["present"].update(question="Keep the data?")),
+                (ask, ("answered", None, None, "yes"), lambda i: i["present"]["values"].update(rows=True))):
+            path = self.engine.item_path(item_id)
+            whole = path.read_text()
+            self.edit(item_id, change)
+            with self.subTest(item=path.read_text()):
+                self.assertIn("not as its run has it: see show", self.listed())
+                self.assertIn("warning: it doesn't say what its run waits on, so it was edited", self.show(item_id))
+                message = self.refusal(item_id, *answer)
+                self.assertIn("can't be answered: it doesn't say what its run waits on", message)
+                self.assertIn("run.py status", message)
+            path.write_text(whole)
+        self.assertEqual(self.ran, [])
+        for run in (self.run_, self.ask):
+            self.assertEqual(self.engine.load(run["runId"])["status"], "input_required")
+        self.engine.answer_item(approval, "approved")  # as it was, it is answered
+        self.assertEqual(len(self.ran), 1)
+
+    def test_one_its_run_isnt_waiting_on_is_marked_and_takes_no_answer(self):
+        forged = "sha256:" + "9" * 64
+        item = dict(json.loads(self.engine.item_path(self.run_["pending"]["id"]).read_text()), id=forged)
+        for run_id, why in ((self.run_["runId"], "its run isn't waiting on it"),
+                            ("no-such-run", "its run's record can't be read")):
+            self.engine.item_path(forged).write_text(json.dumps(dict(item, source={"runId": run_id, "step": "send"})))
+            with self.subTest(run=run_id):
+                self.assertEqual(self.listed().count("not as its run has it"), 1)
+                self.assertIn(f"warning: {why}", self.show(forged))
+                message = self.refusal(forged, "approved")
+                self.assertIn(why, message)
+                self.assertIn(f"see what its run waits on, if anything, with run.py status {run_id}", message)
+        self.assertEqual(self.engine.load(self.run_["runId"])["status"], "input_required")
+
+    def test_a_status_that_hides_one_its_run_waits_on_is_marked(self):
+        self.edit(self.run_["pending"]["id"], lambda i: i.update(status="answered", answer={"decision": "approved"}))
+        self.assertIn("not as its run has it", self.listed(all_=True))
+
+    def test_an_edited_escalation_can_be_put_right_from_its_run(self):
+        ask = self.ask["pending"]["id"]
+        self.edit(ask, lambda i: i["present"].update(question="Keep the data?"))
+        self.assertIn(f"its run holds the question (run.py status {self.ask['runId']})", self.refusal(ask, "answered", None, None, "y"))
+        self.edit(ask, lambda i: i["present"].update(question=self.engine.load(self.ask["runId"])["pending"]["question"]))
+        self.engine.answer_item(ask, "answered", text="no")
+        self.assertEqual(self.engine.load(self.ask["runId"])["answers"]["q"]["text"], "no")
+
+    def test_the_mcp_server_marks_it_and_never_asks_the_person(self):
+        approval = self.run_["pending"]["id"]
+        self.edit(approval, lambda i: i["present"]["values"].update(message="Hi"))
+        self.start()
+        self.elicited = None
+        note = f"{approval}: it doesn't say what its run waits on"
+        for name, args in (("list_items", {}), ("show_item", {"id": approval})):
+            content = self.request("tools/call", {"name": name, "arguments": args})["content"]
+            self.assertIn(note, content[1]["text"])
+        contents = self.request("resources/read", {"uri": queue_mcp.URI + approval[7:]})["contents"]
+        self.assertIn("it doesn't say what its run waits on", contents[1]["text"])
+        text, error = self.call("answer_item", reply={"action": "accept", "content": {"decision": "approve"}}, id=approval)
+        self.assertTrue(error)
+        self.assertIn("can't be answered: it doesn't say", text)
+        self.assertIsNone(self.elicited)
+        self.assertEqual(self.engine.load(self.run_["runId"])["status"], "input_required")
+
+
+class Links(Base):
+    """A link in the queue folder shows nothing of the file it leads to, which whoever put it
+    there may not be allowed to read."""
+    start, send, read, request, call = Mcp.start, Mcp.send, Mcp.read, Mcp.request, Mcp.call
+
+    def test_a_link_to_another_file_is_an_unreadable_file(self):
+        run = self.paused([BLAST])
+        private, name = self.tmp / "private.json", "a" * 64
+        private.write_text(json.dumps({"token": "synthetic-secret"}))
+        path = self.engine.queue_dir / f"{name}.json"
+        self.start()
+        for kind, link in (("symbolic", lambda: path.symlink_to(private)), ("hard", lambda: os.link(private, path))):
+            link()
+            with self.subTest(kind=kind):
+                said = io.StringIO()
+                with contextlib.redirect_stdout(said), contextlib.redirect_stderr(said):
+                    self.assertEqual(review_queue.cmd_list(argparse.Namespace(all=True), self.engine), 1)
+                    with self.assertRaises((engine.EngineError, SystemExit)) as shown:
+                        review_queue.cmd_show(argparse.Namespace(id=name), self.engine)
+                self.assertIn(run["pending"]["id"][7:19], said.getvalue())
+                self.assertIn(f"unreadable queue file {name}.json: NotARegularFile", said.getvalue())
+                listed, shown_, read = (self.request(*r) for r in (
+                    ("tools/call", {"name": "list_items", "arguments": {"all": True}}),
+                    ("tools/call", {"name": "show_item", "arguments": {"id": name}}),
+                    ("resources/read", {"uri": queue_mcp.URI + name})))
+                self.assertIn("NotARegularFile", str(shown_))
+                for text in (said.getvalue(), str(shown.exception), str(listed), str(shown_), str(read)):
+                    self.assertNotIn("synthetic-secret", text)
+            path.unlink()
+
+    def gone_in_time(self, path):
+        """Links are taken away again just before the file's link count is read."""
+        real = os.fstat
+
+        def fstat(fd):
+            path.unlink(missing_ok=True)
+            return real(fd)
+        return mock.patch.object(engine.check_audit.os, "fstat", fstat)
+
+    def test_nor_does_one_that_is_gone_before_it_is_seen(self):
+        for path in self.engine.queue_dir.glob("*.json"):
+            path.unlink()
+        private = self.tmp / "private.json"
+        for body in ({"token": "synthetic-secret"}, ["synthetic-secret"], {"id": "synthetic-secret"},
+                     {"id": "synthetic-secret", "kind": "drift", "status": "open", "createdAt": "x", "source": {}}):
+            private.write_text(json.dumps(body))
+            path = self.engine.queue_dir / ("a" * 64 + ".json")
+            with self.subTest(body=body):
+                for read in (lambda: self.engine.item("a" * 64), self.engine.readable_items):
+                    os.link(private, path)
+                    with self.gone_in_time(path):
+                        try:
+                            said = str(read())
+                        except engine.EngineError as err:
+                            said = str(err)
+                    self.assertRegex(said, "its ID isn't the one its file is named for|it isn't a JSON object")
+                    self.assertNotIn("synthetic-secret", said)
+
+    def test_an_item_whose_file_is_gone_isnt_written_again(self):
+        self.assertIsNone(self.engine.close_item("sha256:" + "a" * 64, "answered", {}))
+        self.assertFalse(self.engine.item_path("sha256:" + "a" * 64).exists())
+
+    def test_nor_is_it_copied_into_the_queue_as_a_run_is_answered(self):
+        run, private = self.paused([BLAST]), self.tmp / "private.json"
+        private.write_text(json.dumps({"token": "synthetic-secret"}))
+        path = self.engine.item_path(run["pending"]["id"])
+        path.unlink()
+        os.link(private, path)
+        with self.gone_in_time(path), self.assertRaisesRegex(engine.ItemUnreadable, "its ID isn't the one"):
+            self.engine.close_item(run["pending"]["id"], "answered", {})
+        self.assertEqual([p.name for p in self.engine.queue_dir.glob("*.json")], [])
+
+
+@unittest.skipUnless(hasattr(os, "mkfifo"), "needs named pipes")
+class NeverWaits(Base):
+    """Nothing put in the queue folder makes a command wait forever. Each runs in a process of
+    its own, stopped if it does."""
+
+    def command(self, *argv, code=None):
+        argv = [str(SCRIPTS / "review_queue.py"), *argv] if code is None else ["-c", code]
+        p = subprocess.run([sys.executable, "-B", argv[0], "--state-dir", str(self.tmp / "runs"), *argv[1:]] if code is None
+                           else [sys.executable, "-B", *argv], capture_output=True, text=True, timeout=30,
+                           env=dict(os.environ, PYTHONPATH=str(SCRIPTS)))
+        return p.returncode, p.stdout + p.stderr
+
+    def test_a_named_pipe_in_place_of_an_item_is_an_unreadable_file(self):
+        run = self.paused([BLAST])
+        name = "a" * 64
+        os.mkfifo(self.engine.queue_dir / f"{name}.json")
+        status, text = self.command("list")
+        self.assertEqual(status, 1)
+        self.assertIn(run["pending"]["id"][7:19], text)
+        self.assertIn(f"unreadable queue file {name}.json: NotARegularFile", text)
+        self.assertIn("can't be read (NotARegularFile)", self.command("show", name)[1])
+        status, text = self.command(code=f"import run; run.Engine({str(self.tmp / 'runs')!r}).items()")
+        self.assertIn("can't be read as an item (NotARegularFile)", text)
+
+    def test_a_file_too_large_to_be_an_item_is_an_unreadable_file(self):
+        run = self.paused([BLAST])
+        path = self.engine.queue_dir / ("a" * 64 + ".json")
+        with mock.patch.object(engine.check_audit, "READ_LIMIT", 5000):
+            for size, refused in ((5000, False), (5001, True)):
+                path.write_text(json.dumps({"x": ""}).ljust(size))
+                items, unreadable = self.engine.readable_items()
+                self.assertEqual([i["id"] for i in items], [run["pending"]["id"]])
+                self.assertEqual("TooLarge" in str(unreadable), refused, unreadable)
+            with open(path, "wb") as f:
+                f.truncate(20_000_000)
+            tracemalloc.start()
+            self.addCleanup(tracemalloc.stop)
+            self.assertIn("TooLarge", str(self.engine.readable_items()[1]))
+            self.assertLess(tracemalloc.get_traced_memory()[1], 5_000_000, "it isn't read whole first")
+
+    def test_a_lock_that_is_another_file_is_refused(self):
+        self.engine.drift({"passport": "barry", "version": 8, "sha256": "e" * 64}, "r", {})
+        lock, log = self.engine.queue_dir / ".lock", self.audit.read_text()
+        ask = (f"import run; run.Engine({str(self.tmp / 'runs')!r}).drift("
+               "{'passport': 'barry', 'version': 8, 'sha256': 'e' * 64}, 'other', {})")
+        for put in (lambda: os.link(self.audit, lock), lambda: os.mkfifo(lock)):
+            lock.unlink()
+            put()
+            status, text = self.command(code=ask)
+            self.assertEqual(status, 1)
+            self.assertIn("it isn't a file of its own; remove it", text)
+            self.assertEqual(self.audit.read_text(), log)
+        lock.unlink()
+        os.link(self.audit, lock)  # and the log is known when the link is gone before its count is read
+        gone = f"import os; real = os.fstat; os.fstat = lambda fd: (os.path.lexists({str(lock)!r}) and os.unlink({str(lock)!r}), real(fd))[1]; "
+        status, text = self.command(code=gone + ask)
+        self.assertEqual(status, 1)
+        self.assertIn("it isn't a file of its own; remove it", text)
+        self.assertEqual(self.audit.read_text(), log)
+        self.assertEqual(self.command(code=ask), (0, ""))
+
+
 class Corrupt(Base):
     """One corrupt file in the queue can't hide the rest of it, in the command or over MCP,
     can't end the MCP server, and is never answered; what decides on items still stops at
@@ -846,7 +1149,7 @@ class Corrupt(Base):
         self.assertIn(f"{self.bad_source[7:19]}  package     open      malformed: its source has no package, "
                       "version, config, use, scope, audience; see show", text)
         self.assertIn(f"unreadable queue file {'a' * 64}.json: ", text)
-        self.assertIn(f"unreadable queue file {'b' * 64}.json: it has no id, kind, status or createdAt as text", text)
+        self.assertIn(f"unreadable queue file {'b' * 64}.json: it has no kind, status or createdAt as text", text)
         with self.assertRaises(ValueError):  # what decides on items stops at a corrupt file
             self.engine.items(None)
 
@@ -913,7 +1216,7 @@ class Corrupt(Base):
 
     def test_a_refusal_prints_nothing_from_a_queue_file_as_a_control(self):
         path = self.engine.item_path(self.team["id"])
-        for change in ({"status": "\x1b[8mdone"}, {"id": "\x1b[8mx"}, {"id": "\x1b[8mx", "present": None}):
+        for change in ({"status": "\x1b[8mdone"}, {"kind": "\x1b[8mx"}):
             path.write_text(json.dumps(dict(self.team, **change)))
             code, out = at_terminal(sys.executable, "-B", str(SCRIPTS / "review_queue.py"), "--state-dir",
                                     str(self.tmp / "runs"), "approve", self.team["id"], "--by", "usr_7f3a")
@@ -966,7 +1269,7 @@ class Corrupt(Base):
         # An item that takes another's ID isn't given that one's advice, nor one an old log says too little of.
         other = self.engine.drift(agent, "eval_2", {}, "cost")
         self.engine.item_path(drift["id"]).write_text(json.dumps(dict(other, present={"x": 1})))
-        with self.assertRaisesRegex(engine.EngineError, "doesn't say which result"):
+        with self.assertRaisesRegex(engine.ItemUnreadable, "its ID isn't the one its file is named for. Fix it; removing it may"):
             self.engine.answer_item(drift["id"], "approved")
         old = {"kind": "drift", "agent": agent, "item": other["id"]}
         self.assertIn("doesn't say which result", engine.edited_advice(dict(other, present={"x": 1}), old))
@@ -1182,16 +1485,12 @@ class Corrupt(Base):
         notes = self.request("tools/call", {"name": "list_items", "arguments": {}})["content"][1:]
         self.assertIn("unreadable queue file x\\x1b[8m.json", "\n".join(n["text"] for n in notes))
         self.assertNotIn("\x1b", "".join(n["text"] for n in notes))
-        forged = "sha256:x\nunreadable queue file: \x1b[8m"
+        forged = "drift\nunreadable queue file: \x1b[8m"
         self.engine.item_path("sha256:" + "d" * 64).write_text(json.dumps(
-            {"id": forged, "kind": "drift", "status": "open", "createdAt": "2026-12-12T00:00:00Z", "expiresAt": None,
-             "agent": None, "source": {"passport": "barry", "version": 1, "result": "r"}, "present": {}}))
-        for name, args in (("list_items", {}), ("show_item", {"id": "d" * 64})):
-            text = self.request("tools/call", {"name": name, "arguments": args})["content"][1]["text"]
-            self.assertIn("sha256:x\\nunreadable queue file: \\x1b[8m: ", text)
-            self.assertNotIn("\x1b", text)
+            {"id": "sha256:" + "d" * 64, "kind": forged, "status": "open", "createdAt": "2026-12-12T00:00:00Z", "expiresAt": None,
+             "agent": None, "source": {"runId": "none"}, "present": {}}))
         resources = self.request("resources/list")["resources"]
-        self.assertIn("drift x\\nunreadable", [r["name"] for r in resources])
+        self.assertTrue(any(r["name"].startswith("drift\\nunreadable") for r in resources), resources)
         self.assertTrue(all(c.isprintable() for r in resources for c in r["name"] + r["uri"]), resources)
         self.assertEqual("no resource x\\x1b[8m", self.request("resources/read", {"uri": "x\x1b[8m"})["message"])
         self.assertIn("\\x1b[8m", self.call("show_item", id="x\x1b[8m")[0])
@@ -1220,6 +1519,15 @@ class Corrupt(Base):
                 mock.patch("sys.argv", ["run.py", "--state-dir", str(self.tmp / "runs"), "status", "x"]):
             engine.main()
         self.assertEqual("held: no\\nrefused: x\\x1b[8m", stop.exception.code)
+
+    def test_the_mcp_server_shows_nothing_of_an_item_with_no_id(self):
+        drift = self.engine.drift({"passport": "barry", "version": 8, "sha256": "e" * 64}, "r", {"summary": "fell"})
+        self.edit(drift["id"], lambda item: item.pop("id"))
+        self.start()
+        text, error = self.call("show_item", id=drift["id"])
+        self.assertTrue(error)
+        self.assertIn("its ID isn't the one its file is named for", text)
+        self.assertNotIn("fell", text)
 
     def test_the_mcp_lists_survive_a_corrupt_file(self):
         self.start()

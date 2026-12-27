@@ -76,8 +76,9 @@ def summary(item):
     return f"{item['id'][7:19]}  {item['kind']:<10}  {item['status']:<8}  {where}{until}"
 
 
-def line(item):
-    """summary(item), marked when the item is malformed, as answering would refuse it; or,
+def line(item, changed=engine.Engine.edited):
+    """summary(item), marked when the item is malformed, as answering would refuse it, or
+    edited, as changed finds: an engine's own changed also holds an approval to its run. Or,
     for an item whose source lacks what its kind needs, a line that says so, so one
     malformed item can't stop the list. A well-formed item's line is summary(item)."""
     problem = engine.malformed(item)
@@ -88,8 +89,8 @@ def line(item):
                 f"malformed: {problem or 'its source is incomplete'}; see show")
     if problem is not None and ", malformed: " not in text:
         text += f", malformed: {problem}; see show"
-    if problem is None and engine.Engine.edited(item):
-        text += ", edited since it was asked: see show"
+    if problem is None and changed(item):
+        text += ", " + ("not as its run has it" if item["kind"] in ("approval", "escalation") else "edited since it was asked") + ": see show"
     return text
 
 
@@ -99,7 +100,7 @@ def cmd_list(args, e):
     items, unreadable = e.readable_items(None if args.all else "open")
     revoked = e.revocations()  # read live: a revocation after the item was asked shows too (#542)
     for item in items:
-        text = plain(line(item))
+        text = plain(line(item, e.changed))
         if e.revocation(item, revoked) and ", revoked: " not in text:
             text += ", a release of this configuration was revoked: see show"  # maybe not for this use
         print(text)
@@ -115,8 +116,8 @@ def cmd_show(args, e):
     print(json.dumps(item, indent=2))
     if problem := engine.malformed(item):
         print(plain(f"warning: it is malformed: {problem}"))
-    if note := e.edited(item):
-        print(f"warning: {note}")
+    if note := e.changed(item):
+        print(plain(f"warning: {note}"))
     if note := e.revocation(item, e.revocations()):  # from the log, live; the item isn't rewritten
         print(f"note: {note}")
     return 0

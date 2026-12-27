@@ -408,7 +408,7 @@ class Answering(Base):
         self.e.item_path(shown).write_bytes(self.e.item_path(other).read_bytes())
         for ref in (shown, shown[7:], shown[7:19]):
             for sign in (lambda m: self.fail("asked to sign"), None):
-                with self.subTest(ref=ref, sign=sign), self.assertRaisesRegex(engine.EngineError, "holds another item"):
+                with self.subTest(ref=ref, sign=sign), self.assertRaisesRegex(engine.EngineError, "its ID isn't the one its file is named for"):
                     self.e.answer_item(ref, "approved", "usr_a", sign=sign)
         self.assertEqual(self.e.item(other)["status"], "open")
 

@@ -25,6 +25,7 @@ import hashlib
 import json
 import os
 import re
+import stat
 import sys
 from pathlib import Path
 
@@ -563,6 +564,40 @@ def check(path, runs=None):
     if runs is not None and not errors:
         errors += check_runs(chain, runs, path.name)
     return errors
+
+
+class NotARegularFile(OSError):
+    """What is at a path is no file of its own to read, such as a named pipe or a link."""
+
+
+class TooLarge(OSError):
+    """A file holds more than anything written there would."""
+
+
+READ_LIMIT = 16 * 1024 * 1024  # characters; a queue item is a few thousand
+
+
+def read_regular(path):
+    """The text of the file at path, in a folder others may write, such as the review queue.
+    Anything but a regular file is refused with an OSError: reading a named pipe would wait
+    for whoever writes to it, perhaps forever. So is a link, symbolic or hard: whoever put it
+    there may not be allowed to read the file it leads to. So is a file over READ_LIMIT, which
+    could be more than memory holds."""
+    def opener(name, flags):  # opening a pipe waits too; Windows has neither flag
+        return os.open(name, flags | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_NONBLOCK", 0))
+
+    if os.path.islink(path):  # for Windows, and for an error that says why
+        raise NotARegularFile(f"{path} is a link, not a regular file")
+    with open(path, encoding="utf-8", opener=opener) as f:
+        found = os.fstat(f.fileno())
+        if not stat.S_ISREG(found.st_mode):
+            raise NotARegularFile(f"{path} isn't a regular file")
+        if found.st_nlink > 1:
+            raise NotARegularFile(f"{path} is also another file, by a hard link")
+        text = f.read(READ_LIMIT + 1)
+    if len(text) > READ_LIMIT:
+        raise TooLarge(f"{path} is over {READ_LIMIT} characters")
+    return text
 
 
 @contextlib.contextmanager
