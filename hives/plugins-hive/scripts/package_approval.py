@@ -25,7 +25,9 @@ configuration, saying why, through the same queue.
     enabled, connected, authorized) apart. It exits 1 while anything holds the use back.
     install.py asks the same question (install_holds) before it writes at a shared scope.
     A person's answer counts only when the hash-chained audit log backs it with a matching
-    package.answered entry; the queue item alone isn't evidence.
+    package.answered entry; the queue item alone isn't evidence. A request the log doesn't
+    name holds the use, whatever it was answered: anyone who can write the queue folder
+    could have put it there.
   - record writes the release record to packs/<pack>/results.jsonl, in knowledge-hive's
     results format, once a person has approved and nothing else holds the use back. Its
     publisher.commit is null when the working tree has changes git hasn't committed, so the
@@ -353,7 +355,10 @@ def held(name, target, use, scope, audience, items, hives=HIVES, targets=export_
                    f"\"{RECOVERY}\"")
     items, unusable = ck.check_audit.usable(items)
     out += unusable + queue_tampered(name, cfg, items, entries)
-    mine = in_request_order(asked(items, name, cfg, use, scope, audience), entries, cfg)
+    mine = ck.check_audit.current(asked(items, name, cfg, use, scope, audience), entries, "package", cfg)
+    if entries is not None and not problems:  # otherwise an approval is held already, and why is said
+        out += ck.check_audit.unordered(mine, entries, problems, "package", cfg, audit)
+    mine = in_request_order(mine, entries, cfg)
     latest = mine[-1] if mine else None
     answer = (latest or {}).get("answer") or {}
     if latest is None:

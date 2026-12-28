@@ -255,7 +255,9 @@ record to `packs/<pack>/results.jsonl` in knowledge-hive's results format. The a
 is in the hash-chained audit log, with who gave it and how. When the same use was asked
 more than once, the request that counts is the latest in the audit log, not the one with
 the latest `createdAt`, which can run ahead of the clock (workflows-hive's `DESIGN.md`). A
-queue item the log doesn't name never counts ahead of one it names.
+request the log doesn't name holds the use, however it was answered, since anyone who can
+write the queue folder could have put it there. After the log is archived, ask for the use
+again: a request made before the new log began doesn't count.
 
 ```bash
 python3 scripts/package_approval.py request web-discovery --harness claude-code --scope project \
@@ -276,6 +278,9 @@ what holds the use back:
 - a queue that no longer matches the log: an item edited since it was written (each item's
   ID is the digest of its contents), an item the log names for this configuration missing
   from the queue, or a queue file that can't be read;
+- a request for this use that the log doesn't name. If no one asked for it, move its file out
+  of the queue folder. If someone did, its entry was lost: see "When the audit log fails its
+  check" below;
 - an audit log that fails knowledge-hive's `check_audit.py`, one cut short before its last
   package entry included;
 - a harness or target that doesn't qualify;
@@ -412,9 +417,9 @@ check says:
   its record is in `results.jsonl` with no audit entry. An item that shows an answer the
   log doesn't hold, or a package, team or quality item whose `package.requested`,
   `team.requested` or `quality.requested` entry isn't in the log at all, means the end of
-  the log was cut, which is the last case. Look for the second by comparing the queue's
-  package, team and quality items with the log yourself, since `status` doesn't flag it
-  once another entry follows.
+  the log was cut, which is the last case. The second also holds the use it asks for, which
+  says `request ... isn't in the audit log`, and the review queue's `list` marks it while it is
+  open. An item that no one asked for looks the same, so find out which it is first.
 - **There's no approval anchor** though the log holds package, team or quality entries,
   after upgrading from before the anchor existed, or **the anchor is behind a later team or
   quality entry** (`a writer that doesn't keep it wrote that entry`), after upgrading from

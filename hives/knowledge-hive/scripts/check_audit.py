@@ -606,7 +606,10 @@ def misnamed(item, path):
     it led to isn't the queue's to show, copy or decide by."""
     if not isinstance(item, dict):
         return "it isn't a JSON object"
-    return None if item.get("id") == f"sha256:{Path(path).stem}" else "its ID isn't the one its file is named for"
+    if item.get("id") == f"sha256:{Path(path).stem}":
+        return None
+    return ("its ID isn't the one its file is named for; if it's a copy and the item's own file is still there, "
+            "move the copy out of the queue folder")
 
 
 @contextlib.contextmanager

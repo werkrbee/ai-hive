@@ -140,7 +140,7 @@ def outcomes(results, items):
             answer = i.get("answer") if isinstance(i.get("answer"), dict) else {}
             approvals.setdefault(i["source"]["runId"], []).append(
                 "open" if i["status"] == "open" else "expired" if i["status"] == "expired"
-                else answer.get("decision"))
+                else answer["decision"] if answer.get("decision") in ("approved", "denied", "cancelled") else "unreadable")
     return named, evals, approvals
 
 
@@ -157,6 +157,8 @@ def judge(kind, ref, named, evals, approvals):
         return 0, 0, "an approval of it is still open"
     if kind == "run" and ({"denied", "expired"} & set(asked)):
         return 1, 0, "an approval of it was denied or expired"
+    if "unreadable" in asked:  # it may be a denial
+        return 0, 0, "an approval of it has an answer that can't be read"
     if found is None:
         return 0, 0, "no result names it yet"
     if found["outcome"] == "passed":
