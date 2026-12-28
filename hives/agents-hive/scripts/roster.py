@@ -64,15 +64,15 @@ def personas():
 def queue(path):
     """The review queue's items as they are on disk, oldest first. Unlike the engine's
     listing this never settles an item, so it writes nothing. A file that can't be read, or
-    isn't an object with a source, id, kind, status and createdAt, is skipped."""
+    isn't the item it is named for, with a source, kind, status and createdAt, is skipped."""
     items = []
     for f in sorted(Path(path).expanduser().glob("*.json")) if Path(path).expanduser().is_dir() else []:
         try:
-            item = te.engine.Engine.read_item(f)
+            item = te.engine.Engine.named_item(f)
         except (OSError, ValueError, RecursionError):
             continue
-        if isinstance(item, dict) and isinstance(item.get("source"), dict) \
-                and all(isinstance(item.get(k), str) for k in ("id", "kind", "status", "createdAt")):
+        if isinstance(item.get("source"), dict) \
+                and all(isinstance(item.get(k), str) for k in ("kind", "status", "createdAt")):
             items.append(item)
     return sorted(items, key=lambda i: str(i.get("createdAt")))
 

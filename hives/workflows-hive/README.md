@@ -320,7 +320,15 @@ can't be read lists its item as an unreadable file, but an audit log that can't 
 entry expiring a due item stops `list`, naming the log, since the problem is the log's, not
 the queue file's. What decides on items, such as a package's or a team's approval, still
 stops at such a file, so a corrupt answer is never read as a missing one. An item in a file
-named for another ID is listed as unreadable too, and nothing it holds is shown or answered.
+named for another ID is an unreadable file too: it isn't answered, and nothing prints what it
+holds. So keep a copy of an item outside the queue folder, or under a name that doesn't end in
+`.json`. A run's outcome is on its record, so a queue file that can't be brought up to date
+with it is logged and doesn't stop the run.
+
+An open item that waits on no run and that the audit log has no request for is marked, in
+`list`, `show` and the MCP server, and in what the server asks the person. Anyone who can write
+the folder could have put it there. It can still be answered, since an item from before the log
+was archived isn't named either, but find out who asked first: an answer to it may not count.
 
 An agent must never answer its own queue. So `review_queue.py` refuses to answer when it
 isn't attached to an interactive terminal, which harness shells usually aren't, and when

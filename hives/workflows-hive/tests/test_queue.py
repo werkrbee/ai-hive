@@ -255,6 +255,64 @@ class Expiry(Base):
         self.assertEqual(self.engine.load(run["runId"])["status"], "input_required")
 
 
+class RunGoesOn(Base):
+    """A run's record holds its outcome, so a queue file that can't be brought up to date with
+    it stops neither the run nor a cancel: it is logged, and settled once it is put right."""
+
+    def broken(self, run):
+        """run's queue file, saved and then replaced in each way a close can't write over."""
+        path = self.engine.item_path(run["pending"]["id"])
+        good = path.read_text()
+        for bad in ("{", "[]", json.dumps(dict(json.loads(good), id="sha256:" + "8" * 64))):
+            yield path, good, bad
+
+    def test_each_way_a_pause_ends_goes_on_past_a_broken_queue_file(self):
+        def escalated():
+            run = self.engine.open("loop")
+            self.engine.escalate(run, "q", "Go ahead?")
+            return self.engine.load(run["runId"])
+
+        def late(run_id):
+            self.later = timedelta(days=8)
+            with self.assertRaisesRegex(engine.EngineError, "waited too long"):
+                self.engine.approve(run_id)
+            self.later = timedelta(0)
+        ways = ((self.paused, lambda r: self.engine.approve(r), "completed", "answered"),
+                (self.paused, lambda r: self.engine.deny(r, "no"), "failed", "answered"),
+                (self.paused, lambda r: self.engine.deny(r, "no", direction="another way"), "declined", "answered"),
+                (escalated, lambda r: self.engine.answer(r, "answered", text="yes"), "working", "answered"),
+                (self.paused, late, "failed", "expired"),
+                (self.paused, lambda r: self.engine.cancel(r), "cancelled", "answered"))
+        for start, end, status, settled in ways:
+            for n in range(3):
+                run = start([BLAST]) if start == self.paused else start()
+                path, good, bad = list(self.broken(run))[n]
+                path.write_text(bad)
+                lines, self.engine.log = [], lambda text: lines.append(text)
+                with self.subTest(status=status, bad=bad[:20]):
+                    end(run["runId"])
+                    after = self.engine.load(run["runId"])
+                    self.assertEqual(after["steps"]["send"]["status"] if status in ("completed", "declined") else after["status"],
+                                     status)
+                    self.assertEqual(sum("its run's record has the outcome" in line for line in lines), 1, lines)
+                    self.assertEqual(path.read_text(), bad)
+                    self.assertEqual([u["file"] for u in self.engine.readable_items(None)[1]], [path.name])
+                    path.write_text(good)
+                    self.assertEqual(self.engine.item(run["pending"]["id"])["status"], settled)
+                    self.assertEqual(json.loads(path.read_text())["status"], settled)
+                path.unlink()
+
+    def test_a_cancel_reaches_the_delegates(self):
+        run = self.engine.open("loop", passport="barry")
+        child = self.engine.delegate(run, "map", "explore", ["Find it."])
+        self.assertIsNone(self.engine.escalate(run, "q", "Go ahead?"))
+        path, _, bad = next(self.broken(self.engine.load(run["runId"])))
+        path.write_text(bad)
+        self.engine.cancel(run["runId"])
+        self.assertEqual(self.engine.load(run["runId"])["status"], "cancelled")
+        self.assertEqual(self.engine.stop_request(child["runId"])["root"], run["runId"])
+
+
 class Escalations(Base):
     def test_an_escalation_waits_for_an_answer_its_loop_reads_once(self):
         e = self.engine
@@ -783,6 +841,71 @@ class LiveRevocation(Base):
         self.assertEqual(1, len(self.listed()))
 
 
+class Unasked(LiveRevocation):
+    """An open item that waits on no run and that the audit log has no request for is marked
+    wherever a person sees it: anyone who can write the queue folder could have put it there."""
+    MARK, NOTE = ", not in the audit log: see show", "the audit log has no request for this item"
+    test_a_revocation_after_the_request_is_marked_live = None
+
+    def asked(self):
+        """One item of each kind, asked for by the engine."""
+        agent, subject = {"passport": "barry", "version": 8, "sha256": "e" * 64}, {"version": 1}
+        return [self.engine.drift(agent, "r", {"summary": "fell"}), self.engine.drift(agent, "r", {}, "cost"),
+                self.engine.team_request({"team": "t", **subject}, self.CONFIG, "u", "acme", {}),
+                self.engine.quality_request({"quality": "q", **subject}, self.CONFIG, "u", {}), self.ask(self.CONFIG)]
+
+    def forged(self, item):
+        """item made again, a day later, by something other than the engine: well formed, with a right ID."""
+        made = dict(item, createdAt="2030-01-01T00:00:00Z")
+        made["id"] = engine.check_audit.digest({k: made[k] for k in ("kind", "source", "present", "createdAt")})
+        self.engine.item_path(made["id"]).write_text(json.dumps(made))
+        return made
+
+    def test_a_request_nobody_made_is_marked_wherever_it_is_shown(self):
+        self.start()
+        run = self.paused([BLAST])
+        for item in self.asked():
+            forged = self.forged(item)
+            for i, marked in ((item, False), (forged, True), (run["pending"], False)):
+                with self.subTest(kind=item["kind"], forged=marked):
+                    [line] = [x for x in self.listed() if x.startswith(i["id"][7:19])]
+                    self.assertEqual(line.endswith(self.MARK), marked, line)
+                    self.assertEqual(f"warning: {self.NOTE}" in self.shown(i["id"]), marked)
+                    listed = self.request("tools/call", {"name": "list_items", "arguments": {}})["content"]
+                    self.assertEqual(f"{i['id']}: {self.NOTE}" in listed[-1]["text"], marked)
+                    read = self.request("resources/read", {"uri": queue_mcp.URI + i["id"][7:]})["contents"]
+                    self.assertEqual(self.NOTE in read[-1]["text"], marked)
+                    if i is not run["pending"]:
+                        self.call("answer_item", id=i["id"], reply={"action": "decline"})
+                        self.assertEqual(f"\n\nNote: {self.NOTE}" in self.elicited["message"], marked)
+            self.assertEqual(self.engine.answer_item(forged["id"], "approved")["status"], "answered")  # a warning only
+            self.assertNotIn(self.NOTE, self.shown(forged["id"]))
+
+    def test_a_refused_answer_to_it_isnt_a_request_for_it(self):
+        team = self.engine.team_request({"team": "t", "version": 1}, self.CONFIG, "u", "acme",
+                                        {"approval": {"approvers": ["usr_owner"], "identity": "recorded"}})
+        forged = self.forged(team)
+        with self.assertRaisesRegex(engine.EngineError, "isn't one of those who may answer"):
+            self.engine.answer_item(forged["id"], "approved", by="usr_other")
+        self.assertIn(forged["id"], self.audit.read_text())
+        self.assertIn(self.NOTE, self.shown(forged["id"]))
+
+    def test_one_that_is_edited_or_malformed_has_its_own_mark(self):
+        item = self.asked()[0]
+        for change in ({"present": {"summary": "fine"}}, {"source": {}}):
+            forged = self.forged(item)
+            self.engine.item_path(forged["id"]).write_text(json.dumps(dict(forged, **change)))
+            with self.subTest(change=change):
+                self.assertNotIn(self.NOTE, self.shown(forged["id"]))
+
+    def test_a_log_that_cant_be_read_names_nothing(self):
+        item = self.asked()[0]
+        self.audit.write_bytes(b"\xff")
+        self.assertIn(self.NOTE, self.shown(item["id"]))
+        with mock.patch.object(engine.check_audit, "chained_entries", side_effect=TypeError):  # nor does it stop the list
+            self.assertTrue(self.listed()[0].endswith(self.MARK))
+
+
 class AuditFailure(Base):
     """An audit log that can't take the entry expiring a due item stops list and list_items,
     naming the log, rather than showing a well-formed queue file as unreadable (#560); only
@@ -1039,6 +1162,34 @@ class Links(Base):
         self.assertIsNone(self.engine.close_item("sha256:" + "a" * 64, "answered", {}))
         self.assertFalse(self.engine.item_path("sha256:" + "a" * 64).exists())
 
+    def test_an_id_matches_its_files_name_in_full(self):
+        item = self.engine.drift({"passport": "barry", "version": 8, "sha256": "e" * 64}, "r", {"summary": "synthetic-secret"})
+        self.engine.item_path(item["id"]).unlink()
+        end = "0" if item["id"][-1] != "0" else "1"
+        near = item["id"][:-1] + end
+        self.engine.item_path(near).write_text(json.dumps(item))
+        with self.assertRaisesRegex(engine.ItemUnreadable, "its ID isn't the one") as refused:
+            self.engine.item(near)
+        self.assertNotIn("synthetic-secret", str(refused.exception))
+        with self.assertRaisesRegex(engine.ItemUnreadable, "its ID isn't the one"):  # and nothing is decided by it
+            self.engine.items(None)
+
+    def test_what_was_written_is_returned_and_not_read_again(self):
+        run = self.paused([BLAST])
+        drift = self.engine.drift({"passport": "barry", "version": 8, "sha256": "e" * 64}, "r", {})
+        done = self.engine.load(run["runId"])
+        done.update(status="cancelled", pending=None)
+        self.engine.save(done)
+        write = self.engine.write
+
+        def swapped(path, data):
+            write(path, data)
+            if path.parent == self.engine.queue_dir:
+                path.write_text("[]")
+        with mock.patch.object(self.engine, "write", swapped):
+            self.assertEqual(self.engine.answer_item(drift["id"], "approved")["answer"]["decision"], "approved")
+            self.assertEqual(self.engine.item(run["pending"]["id"])["answer"]["decision"], "cancelled")
+
     def test_nor_is_it_copied_into_the_queue_as_a_run_is_answered(self):
         run, private = self.paused([BLAST]), self.tmp / "private.json"
         private.write_text(json.dumps({"token": "synthetic-secret"}))
@@ -1095,7 +1246,9 @@ class NeverWaits(Base):
         lock, log = self.engine.queue_dir / ".lock", self.audit.read_text()
         ask = (f"import run; run.Engine({str(self.tmp / 'runs')!r}).drift("
                "{'passport': 'barry', 'version': 8, 'sha256': 'e' * 64}, 'other', {})")
-        for put in (lambda: os.link(self.audit, lock), lambda: os.mkfifo(lock)):
+        other = self.tmp / "other"
+        other.write_text("")
+        for put in (lambda: os.link(self.audit, lock), lambda: os.link(other, lock), lambda: os.mkfifo(lock)):
             lock.unlink()
             put()
             status, text = self.command(code=ask)

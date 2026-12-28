@@ -204,7 +204,8 @@ class Proposals(unittest.TestCase):
         bad = [dict(item, present=["x"]), dict(item, present={"actions": ["x"]}), dict(item, present={"rules": [5]}),
                dict(item, kind="drift", source=["x"]), dict(item, id=5), {k: v for k, v in item.items() if k != "id"}]
         for n, change in enumerate(bad):
-            (self.queue / f"{n}.json").write_text(json.dumps(change))
+            name = f"{n:x}" * 64
+            (self.queue / f"{name}.json").write_text(json.dumps(dict(change, id=f"sha256:{name}") if n < 4 else change))
         if hasattr(os, "mkfifo"):
             def stop(*_):
                 raise AssertionError("it waited on a named pipe")
@@ -216,7 +217,7 @@ class Proposals(unittest.TestCase):
             os.mkfifo(self.reviews / f"{pid[7:]}.json")
         out = self.propose()
         self.assertEqual([p["item"] for p in out["proposals"]], [pid])
-        self.assertEqual(sorted(s["why"] for s in out["skipped"]), ["it has no item ID"] * 2 + ["it is malformed"] * 4)
+        self.assertEqual(sorted(s["why"] for s in out["skipped"]), ["it is malformed"] * 4 + ["its ID isn't the one its file is named for"] * 2)
 
     def test_an_id_that_leads_to_another_file_finds_no_verdict(self):
         _, pid = self.paused()
@@ -228,7 +229,34 @@ class Proposals(unittest.TestCase):
             path.write_text(json.dumps(dict(item, id=bad)))
             with self.subTest(id=bad):
                 out = self.propose()
-                self.assertEqual((out["proposals"], out["skipped"]), ([], [{"item": bad, "why": "it has no item ID"}]))
+                self.assertEqual((out["proposals"], out["skipped"]), ([], [{
+                    "file": path.name, "why": "its ID isn't the one its file is named for"}]))
+        path.rename(self.queue / "short.json")
+        (self.queue / "short.json").write_text(json.dumps(dict(item, id="sha256:short")))  # its name, and no item's ID
+        self.assertEqual([s["file"] for s in self.propose()["skipped"]], ["short.json"])
+
+    def test_an_item_in_a_file_named_for_another_shows_nothing_it_holds(self):
+        _, pid = self.paused()
+        self.e.answer_item(pid, "denied", reason="synthetic-secret")
+        path = self.e.item_path(pid)
+        self.assertIn("synthetic-secret", str(self.propose()))
+        path.rename(self.queue / "other.json")
+        out = self.propose()
+        self.assertEqual([s["file"] for s in out["skipped"]], ["other.json"])
+        self.assertEqual(out["proposals"], [])
+        self.assertNotIn("synthetic-secret", str(out))
+
+    def test_a_checkout_made_with_hard_links_works(self):
+        root = self.tmp / "checkout"
+        passport = root / "hives" / "agents-hive" / "passports" / "patricia" / "passport.json"
+        suite = root / PATRICIA["eval"]["suite"]
+        for path in (passport, suite):
+            path.parent.mkdir(parents=True, exist_ok=True)
+        for path, text in ((passport, json.dumps(PATRICIA)), (suite, (pc.REPO_ROOT / PATRICIA["eval"]["suite"]).read_text())):
+            (self.tmp / path.name).write_text(text)
+            os.link(self.tmp / path.name, path)
+        with mock.patch.object(pc, "HIVE", root / "hives" / "agents-hive"), mock.patch.object(pc, "REPO_ROOT", root):
+            self.assertEqual(pc.suite_of("patricia")[0]["passport"], "patricia")
 
     def test_a_long_text_is_checked_in_good_time(self):
         for text in ("0." * 200_000, "a" * 400_000, "a@" * 200_000, "a@" + "a." * 200_000):

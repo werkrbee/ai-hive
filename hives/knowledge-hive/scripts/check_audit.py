@@ -600,6 +600,15 @@ def read_regular(path):
     return text
 
 
+def misnamed(item, path):
+    """Why item, read from the review queue's file at path, isn't the item that file is named
+    for, or None. A link that is put there and taken away in time isn't seen as one, and what
+    it led to isn't the queue's to show, copy or decide by."""
+    if not isinstance(item, dict):
+        return "it isn't a JSON object"
+    return None if item.get("id") == f"sha256:{Path(path).stem}" else "its ID isn't the one its file is named for"
+
+
 @contextlib.contextmanager
 def locked(f):
     """Hold an exclusive lock on the open log, so two processes can't both append entry n."""

@@ -97,6 +97,13 @@ class Roster(unittest.TestCase):
         self.assertTrue(all(c.isprintable() for line in lines for c in line), lines)
         self.assertIn("x\\n  promotion passes\\x1b[8m  since x\\n", "\n".join(lines))
 
+    def test_an_item_in_a_file_named_for_another_isnt_shown(self):
+        item = self.engine.drift(te.agent(te.passport("patricia")), "2030-01-15-patricia-eval", {})
+        path = self.engine.item_path(item["id"])
+        self.assertEqual([i["id"] for i in self.rows()["patricia"]["open"]], [item["id"]])
+        path.rename(path.with_name("f" * 64 + ".json"))
+        self.assertEqual(self.rows()["patricia"]["open"], [])
+
     def test_an_answered_drift_no_longer_waits_on_a_person(self):
         item = self.engine.drift(te.agent(te.passport("patricia")), "2030-01-15-patricia-eval", {})
         self.engine.answer_item(item["id"], "approved", by=APPROVER)

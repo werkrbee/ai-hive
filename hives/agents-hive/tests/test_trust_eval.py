@@ -711,7 +711,10 @@ class Backed(Promotion):
             with self.subTest(bad=bad):
                 self.path("sha256:" + "f" * 64).write_text(json.dumps(dict(self.engine.item(item), id=bad)))
                 self.assertEqual(len(self.held()), 1)
-                self.assertIn("1 queue item(s) have an id that isn't text", self.held()[0])
+                self.assertIn("its ID isn't the one its file is named for", self.held()[0])
+                with mock.patch.object(te.engine.check_audit, "misnamed", lambda *a: None):  # given one, it holds too
+                    self.assertEqual(len(self.held()), 1)
+                    self.assertIn("1 queue item(s) have an id that isn't text", self.held()[0])
 
     def test_no_drift_needs_no_log(self):
         self.assertFalse(self.engine.audit_path.exists())
