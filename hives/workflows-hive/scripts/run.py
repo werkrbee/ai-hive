@@ -81,6 +81,7 @@ import time
 import uuid
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
+from typing import NamedTuple, Optional
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
 WORKFLOWS_DIR = REPO_ROOT / "workflows"
@@ -334,6 +335,14 @@ def edited_advice(item, entry):
         return ("the audit log doesn't say which result it is about, so restore it from a copy, written back unchanged; "
                 "with no copy, move it out of the queue, which opens nothing, since what a result records still holds")
     return advice({"kind": "drift", "status": "open", "source": {k: entry.get(k) for k in ("result", "finding")}})
+
+
+class LogRead(NamedTuple):
+    """The audit log as read for showing the queue (Engine.read_log): the entries in its unbroken
+    part, the IDs of the items they ask a person about, and what is wrong with the log, or None."""
+    entries: list
+    asked: frozenset
+    trouble: Optional[str]
 
 
 class Stopped(Exception):
@@ -1856,34 +1865,42 @@ class Engine:
         self.log(f"revoke package {config}")
         return by
 
-    def log_entries(self):
-        """The unbroken part of the audit log, read live, for showing the queue. It never raises,
-        and an unreadable log gives []: what decides reads the log itself, and holds on it."""
+    def read_log(self):
+        """The audit log, read live, for showing the queue (LogRead). It never raises, and an
+        unreadable log gives no entries: what decides reads the log itself, and holds on it."""
         try:
-            return check_audit.chained_entries(self.audit_path)[0] or []
+            entries, problems = check_audit.chained_entries(self.audit_path)
         except Exception:  # noqa: BLE001 - showing the queue mustn't stop at the log
-            return []
+            entries, problems = None, []
+        trouble = "there's no readable audit log" if entries is None else \
+            f"the audit log fails its check ({problems[0]})" if problems else None
+        return LogRead(entries or [], frozenset(e["item"] for e in entries or [] if e.get("kind") in REQUESTED
+                                                and isinstance(e.get("item"), str)), trouble)
 
     @classmethod
-    def unasked(cls, item, entries):
-        """What a person is told of an open item that waits on no run when entries (log_entries())
-        has no request for it, or None. The engine logs each request before it writes the item,
-        so one the log doesn't name may have been put in the queue by anyone. It is a warning,
-        not a refusal: an item from before the log was archived isn't named either."""
+    def unasked(cls, item, log):
+        """What a person is told of an open item that waits on no run when log (read_log()) has
+        no request for it, or None. The engine logs each request before it writes the item, so
+        one the log doesn't name may have been put in the queue by anyone, and no gate counts an
+        approval of it. It is a warning, not a refusal: an item from before the log was archived
+        isn't named either. A log that is missing or broken is what a person has to look at first."""
         if malformed(item) is not None or item["status"] != "open" or item["kind"] in ("approval", "escalation") \
                 or cls.edited(item) is not None:
             return None
-        if any(e.get("item") == item["id"] and e.get("kind") in REQUESTED for e in entries):
+        if item["id"] in log.asked:
             return None
-        return ("the audit log has no request for this item, so nothing shows that anyone asked for it, and an answer "
-                "may not count: find out who asked before you answer")
+        if log.trouble is not None:
+            return (f"{log.trouble}, so whether anyone asked for this item can't be told: have a person look at the log "
+                    "with knowledge-hive's check_audit.py before you answer")
+        return ("the audit log has no request for this item, so nothing shows that anyone asked for it, and approving "
+                "it opens nothing: find out who asked before you answer")
 
-    def revocations(self, entries=None):
+    def revocations(self, log=None):
         """{configuration: its latest package.revoked entry} from the unbroken part of the audit
         log, read live, for showing the queue (#542). The log is the source of truth held()
         reads; a package item presents a revocation only as it stood when it was asked. Only
-        for showing. entries is the log when the caller has read it (log_entries())."""
-        return {e["package"]: e for e in (self.log_entries() if entries is None else entries)
+        for showing. log is the log when the caller has read it (read_log())."""
+        return {e["package"]: e for e in (self.read_log() if log is None else log).entries
                 if e.get("kind") == "package.revoked" and isinstance(e.get("package"), str)}
 
     @staticmethod
@@ -1918,9 +1935,12 @@ class Engine:
         source of truth, so a queue file that can't be brought up to date with it is logged, and
         doesn't stop the run, or a cancel before it reaches the run's delegates."""
         try:
-            self.close_item(item_id, status, answer)
+            problem = None if self.close_item(item_id, status, answer) else "it has no file of its own in the queue"
         except (OSError, ValueError, RecursionError) as err:
-            self.log(plain(f"queue item {item_id} couldn't be marked {status} ({err}); its run's record has the outcome"))
+            problem = err
+        if problem is not None:
+            self.log(plain(f"queue item {item_id} couldn't be marked {status} ({problem}); its run's record has the "
+                           "outcome"))
 
     def expire_if_due(self, run):
         """Fail the run if its approval or escalation has waited past its expiry. Returns
@@ -1965,9 +1985,8 @@ class Engine:
             if self.expire_if_due(run):
                 item.update(status="expired")
             return item
-        given = run.get("answers", {}).get(item["source"].get("ask")) \
-            or run["steps"].get(item["source"].get("step"), {}).get("approval")
-        if given and given.get("id") == item["id"]:
+        given = self.given(run, item)
+        if given:
             closed = self.close_item(item["id"], "answered", given)
         elif run["status"] == "cancelled":
             closed = self.close_item(item["id"], "answered", {"decision": "cancelled", "by": None, "at": run.get("updatedAt")})
@@ -1976,6 +1995,17 @@ class Engine:
         else:
             return item
         return closed or item
+
+    @staticmethod
+    def given(run, item):
+        """The answer run's record holds to item, or None. A step can be asked about more than
+        once, as when it is amended or rolled back, so its earlier approvals are looked at too:
+        an item whose file couldn't be updated when it was answered is still settled by its own."""
+        step = run["steps"].get(item["source"].get("step"), {})
+        kept = [run.get("answers", {}).get(item["source"].get("ask"))]
+        for state in (step, *reversed(step.get("history", []))):
+            kept += [state.get("approval"), *reversed(state.get("earlierApprovals", []))]
+        return next((a for a in kept if a and a.get("id") == item["id"]), None)
 
     def settled(self, path, item):
         """settle(path, item) for what decides on the item, or shows it alone. A run record or an item it can't
@@ -2361,7 +2391,10 @@ class Engine:
             self.log(f"answer {pending['ask']}")
             return run
         sid = pending["step"]
-        run["steps"][sid]["approval"] = record
+        state = run["steps"][sid]
+        if state.get("approval"):  # of what the step did before it was amended
+            state.setdefault("earlierApprovals", []).append(state["approval"])
+        state["approval"] = record
         self.audit(run, "approval.answered", step=sid, decision=decision, by=by, item=pending.get("id"), via=via,
                    direction=check_audit.digest(direction) if direction is not None else None)
         if decision == "denied" and direction is not None:  # declined: the run carries on without the step

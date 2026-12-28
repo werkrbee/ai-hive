@@ -354,16 +354,58 @@ class Approval(unittest.TestCase):
         forged = self.forge(denied, decision="approved", reason=None)
         held = self.held()
         self.assertTrue(any(f"its approval {denied['id']} was denied" in h for h in held), held)
-        self.assertFalse(any(forged["id"] in h for h in held), held)
+        self.assertEqual([h for h in held if forged["id"] in h], [self.unnamed(forged)])
 
-    def test_a_denial_the_log_doesnt_name_doesnt_hide_a_logged_approval(self):
+    @staticmethod
+    def unnamed(item):
+        return f"request {item['id']} isn't in the audit log, so which request is the latest can't be told"
+
+    def test_a_request_the_log_doesnt_name_holds_the_use_until_it_is_moved_out(self):
         self.harness = "codex"
         self.pack()
         approved = self.approve(self.request())
-        self.forge(approved, decision="denied", reason="forged")
+        for answer in ({"decision": "denied", "reason": "forged"}, {"decision": "approved"}):
+            forged = self.forge(approved, **answer)
+            with self.subTest(answer=answer):
+                self.assertEqual(self.held(), [self.unnamed(forged)])
+                self.assertEqual(self.install_holds(), [self.unnamed(forged)])
+                with self.assertRaisesRegex(ValueError, "isn't in the audit log"):
+                    self.record()
+            self.e.item_path(forged["id"]).unlink()
         self.assertEqual(self.record()["package"]["item"], approved["id"])
+        self.assertEqual((self.held(), self.install_holds()), ([], []))
+
+    def test_a_persons_approval_of_a_request_nobody_made_releases_nothing(self):
+        self.harness = "codex"
+        self.pack()
+        asked = self.request()
+        self.e.item_path(asked["id"]).unlink()
+        self.e.audit_path.unlink()
+        ck.check_audit.anchor_path(self.e.audit_path).unlink()
+        # The log begins with something else, and only then is the item put in the queue.
+        self.e.drift({"passport": "barry", "version": 8, "sha256": "e" * 64}, "eval_1", {})
+        forged = self.forge(dict(asked, answer={}))
+        self.e.write(self.e.item_path(forged["id"]), dict(forged, status="open", answer=None))
+        self.approve(forged)  # as a person misled by it would, through the queue: the log has the answer
+        self.assertIsNone(pa.answer_logged(pa.chained(self.e.audit_path)[0], None, self.e.item(forged["id"])))
+        self.assertEqual(self.held(), [self.unnamed(forged)])
+        self.assertEqual(self.install_holds(), [self.unnamed(forged)])
+        with self.assertRaisesRegex(ValueError, "isn't in the audit log"):
+            self.record()
+        self.assertFalse(pa.results_file("web-discovery", self.packs).exists())
+
+    def test_a_request_from_before_the_log_was_archived_doesnt_count(self):
+        self.pack()
+        clock, self.e.clock = self.e.clock, lambda: self.run.datetime(2026, 1, 1, tzinfo=self.run.timezone.utc)
+        old = self.approve(self.request(), "denied", reason="not yet")
+        for path in (self.e.audit_path, ck.check_audit.anchor_path(self.e.audit_path)):
+            path.rename(path.with_name(f"archived-{path.name}"))
+        self.e.clock = clock
+        new = self.request()
+        self.assertFalse(any(old["id"] in h for h in self.held()), self.held())
+        self.approve(new)
+        self.assertEqual(self.record()["package"]["item"], new["id"])
         self.assertEqual(self.held(), [])
-        self.assertEqual(self.install_holds(), [])
 
     def test_a_log_entry_for_another_configuration_doesnt_name_an_item(self):
         self.pack()
@@ -372,8 +414,7 @@ class Approval(unittest.TestCase):
         ck.check_audit.append_package(self.e.audit_path, {"kind": "package.requested", "package": "sha256:" + "0" * 64,
                                                           "item": forged["id"]})
         self.assertEqual(ck.check_audit.check(self.e.audit_path), [])
-        self.assertEqual(self.record()["package"]["item"], approved["id"])
-        self.assertEqual(self.held(), [])
+        self.assertEqual(self.held(), [self.unnamed(forged)])
 
     def test_nothing_the_status_command_prints_can_look_like_another_line(self):
         args = ["--state-dir", str(self.tmp / "runs"), "status", "web-discovery", "--harness", "claude-code", "--use", "u",

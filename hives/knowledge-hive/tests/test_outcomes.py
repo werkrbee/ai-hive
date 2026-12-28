@@ -91,6 +91,19 @@ class Outcomes(unittest.TestCase):
                 (queue / f"{n}.json").write_text(json.dumps(i))
         return outcomes.report([self.tmp / "ledger.jsonl"], [self.tmp / "results.jsonl"], queue, start, end)
 
+    def test_an_approval_whose_decision_cant_be_read_leaves_its_run_waiting(self):
+        for bad in (["denied"], {"denied": 1}, None, 5, "open", "SECRET"):
+            with self.subTest(decision=bad):
+                results = [result("r1", evidence=[{"kind": "run", "runId": "run_a"}])]
+                out = self.run_report([spent(runId="run_a")], results, [approval("run_a", decision=bad)])
+                [judged] = out["work"]
+                self.assertEqual((judged["outcomes"], judged["accepted"]), (0, 0), judged)
+                self.assertIn("has an answer that can't be read", judged["why"])
+                out = self.run_report([spent(runId="run_a")], results,
+                                      [approval("run_a", decision="denied"), approval("run_a", decision=bad)])
+                self.assertIn("was denied or expired", out["work"][0]["why"])
+                self.assertNotIn("SECRET", json.dumps(out))
+
     @staticmethod
     def row(out, agent):
         return next(r for r in out["rows"] if r["agent"] == agent)

@@ -178,7 +178,9 @@ its gated `actions`, the mandates that gate them (`rules`) and the `values` of t
 they must present. The same pause is an item in the review queue, below, and it expires
 seven days after `createdAt`, at `expiresAt`. The answer is kept on the step as
 `approval`: `decision` (`approved` or `denied`), `by`, `at`, `via` (`cli`, `mcp` or
-`a2a`), the `id` it answered, for a denial its `reason`, and any `direction`, below. `by`
+`a2a`), the `id` it answered, for a denial its `reason`, and any `direction`, below. When an
+amended step is asked about again, its last answer moves to the step's `earlierApprovals`,
+which only settles that answer's queue item: it approves nothing. `by`
 is an actor ID, which should be opaque. A step that needs approval runs only once its
 `approval.decision` is `approved` and its `approval.id` is the approval ID the step would
 pause on now, so resuming a paused run never runs it, and an approval of anything else is

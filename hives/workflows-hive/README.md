@@ -322,13 +322,16 @@ the queue file's. What decides on items, such as a package's or a team's approva
 stops at such a file, so a corrupt answer is never read as a missing one. An item in a file
 named for another ID is an unreadable file too: it isn't answered, and nothing prints what it
 holds. So keep a copy of an item outside the queue folder, or under a name that doesn't end in
-`.json`. A run's outcome is on its record, so a queue file that can't be brought up to date
-with it is logged and doesn't stop the run.
+`.json`, and move out a copy that is already there. A run's outcome is on its record, so a
+queue file that is missing, or can't be brought up to date with it, is logged and doesn't stop
+the run.
 
 An open item that waits on no run and that the audit log has no request for is marked, in
 `list`, `show` and the MCP server, and in what the server asks the person. Anyone who can write
 the folder could have put it there. It can still be answered, since an item from before the log
-was archived isn't named either, but find out who asked first: an answer to it may not count.
+was archived isn't named either, but find out who asked first: approving it opens nothing. If
+the log is missing or fails its check, the mark says that instead, and the log is what to look
+at first.
 
 An agent must never answer its own queue. So `review_queue.py` refuses to answer when it
 isn't attached to an interactive terminal, which harness shells usually aren't, and when

@@ -98,14 +98,14 @@ def cmd_list(args, e):
     """Print each item's line, then each file that couldn't be read as an item. Exits 1 when
     there was such a file, after listing everything else."""
     items, unreadable = e.readable_items(None if args.all else "open")
-    entries = e.log_entries()
-    revoked = e.revocations(entries)  # read live: a revocation after the item was asked shows too (#542)
+    log = e.read_log()
+    revoked = e.revocations(log)  # read live: a revocation after the item was asked shows too (#542)
     for item in items:
         text = plain(line(item, e.changed))
         if e.revocation(item, revoked) and ", revoked: " not in text:
             text += ", a release of this configuration was revoked: see show"  # maybe not for this use
-        if e.unasked(item, entries):
-            text += ", not in the audit log: see show"
+        if e.unasked(item, log):
+            text += ", " + ("not in the audit log" if log.trouble is None else "can't be checked against the audit log") + ": see show"
         print(text)
     for bad in unreadable:
         print(plain(f"unreadable queue file {bad['file']}: {bad['problem']}; {engine.CAUTION}"))
@@ -121,10 +121,10 @@ def cmd_show(args, e):
         print(plain(f"warning: it is malformed: {problem}"))
     if note := e.changed(item):
         print(plain(f"warning: {note}"))
-    entries = e.log_entries()
-    if note := e.unasked(item, entries):
-        print(f"warning: {note}")
-    if note := e.revocation(item, e.revocations(entries)):  # from the log, live; the item isn't rewritten
+    log = e.read_log()
+    if note := e.unasked(item, log):
+        print(plain(f"warning: {note}"))
+    if note := e.revocation(item, e.revocations(log)):  # from the log, live; the item isn't rewritten
         print(f"note: {note}")
     return 0
 
