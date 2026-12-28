@@ -180,7 +180,10 @@ seven days after `createdAt`, at `expiresAt`. The answer is kept on the step as
 `approval`: `decision` (`approved` or `denied`), `by`, `at`, `via` (`cli`, `mcp` or
 `a2a`), the `id` it answered, for a denial its `reason`, and any `direction`, below. When an
 amended step is asked about again, its last answer moves to the step's `earlierApprovals`,
-which only settles that answer's queue item: it approves nothing. `by`
+which only settles that answer's queue item: it approves nothing. The run's `unanswered`
+lists the IDs of what it asked that no person has answered since. A step rolled back and run
+again can ask under an ID it used before, and an ask on that list, once cancelled or expired,
+isn't settled by the answer to the earlier one. `by`
 is an actor ID, which should be opaque. A step that needs approval runs only once its
 `approval.decision` is `approved` and its `approval.id` is the approval ID the step would
 pause on now, so resuming a paused run never runs it, and an approval of anything else is

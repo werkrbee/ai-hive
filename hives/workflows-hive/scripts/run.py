@@ -1747,9 +1747,18 @@ class Engine:
         created = self.clock()
         pending.update(createdAt=stamp(created), expiresAt=stamp(created + EXPIRY))
         run.update(status="input_required", pending=pending)
+        self.leave_unanswered(run, pending)
         self.save(run)
         self.write(self.item_path(pending["id"]), self.waiting_item(run))
         self.cancel_requested(run)  # a stop that landed as it paused cancels it now, closing the item
+
+    @staticmethod
+    def leave_unanswered(run, pending):
+        """Keep in run's record that no person has answered pending, until answer() says one did.
+        A step rolled back and run again can ask under the same ID, and this is what tells its
+        new ask, once that is cancelled or expires, from the one a person answered (given)."""
+        if pending.get("id") and pending["id"] not in run.setdefault("unanswered", []):
+            run["unanswered"].append(pending["id"])
 
     @contextlib.contextmanager
     def queue_locked(self):
@@ -1956,6 +1965,7 @@ class Engine:
                                    f"the run record, or cancel the run (run.py cancel {run['runId']})") from None
         if self.clock() < due:
             return False
+        self.leave_unanswered(run, pending)
         run.update(status="failed", pending=None, error={
             "step": pending.get("step"), "message": f"the {pending['kind']} expired unanswered at {pending['expiresAt']}"})
         self.audit(run, "run.expired", step=pending.get("step"), item=pending["id"])
@@ -2000,11 +2010,14 @@ class Engine:
     def given(run, item):
         """The answer run's record holds to item, or None. A step can be asked about more than
         once, as when it is amended or rolled back, so its earlier approvals are looked at too:
-        an item whose file couldn't be updated when it was answered is still settled by its own."""
+        an item whose file couldn't be updated when it was answered is still settled by its own.
+        One asked again since, under the same ID, and not answered then has none."""
         step = run["steps"].get(item["source"].get("step"), {})
         kept = [run.get("answers", {}).get(item["source"].get("ask"))]
         for state in (step, *reversed(step.get("history", []))):
             kept += [state.get("approval"), *reversed(state.get("earlierApprovals", []))]
+        if item["id"] in run.get("unanswered", []):
+            return None
         return next((a for a in kept if a and a.get("id") == item["id"]), None)
 
     def settled(self, path, item):
@@ -2381,6 +2394,7 @@ class Engine:
         if direction is not None:
             record["direction"] = direction
         run["pending"] = None
+        run["unanswered"] = [i for i in run.get("unanswered", []) if i != pending.get("id")]
         if kind == "escalation":
             record["text"] = text
             run.setdefault("answers", {})[pending["ask"]] = record
@@ -2580,6 +2594,7 @@ class Engine:
         if not request:
             return False
         pending = run.get("pending") or {}
+        self.leave_unanswered(run, pending)
         run.update(status="cancelled", pending=None,
                    error={"step": run.get("next"), "message": f"cancelled by {request['by']}"})
         if request["root"] != run["runId"]:

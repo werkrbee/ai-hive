@@ -340,7 +340,7 @@ class RunGoesOn(Base):
         first = run["pending"]["id"]
         path, good, bad = next(self.broken(run))
         path.write_text(bad)
-        for n in (2, 3):  # amended twice, so the first approval is two behind
+        for n in (2, 3, 4):  # amended three times, so the first approval is two behind the step's own
             self.engine.amend(self.engine.load(run["runId"]), "send", {"n": n}, [BLAST])
             run = self.engine.approve(run["runId"], by=f"usr_{n}")
             self.assertEqual(run["status"], "input_required")
@@ -349,10 +349,92 @@ class RunGoesOn(Base):
         item = self.engine.item(first)
         self.assertEqual((item["status"], item["answer"]["by"], item["answer"]["id"]), ("answered", "usr_2", first))
         self.assertEqual(self.engine.item(run["pending"]["id"])["status"], "open")
-        self.assertEqual([a["by"] for a in run["steps"]["send"]["earlierApprovals"]], ["usr_2"])
+        self.assertEqual([a["by"] for a in run["steps"]["send"]["earlierApprovals"]], ["usr_2", "usr_3"])
         again = {"steps": {"send": {"history": [{"approval": item["answer"]}]}}}  # a step rolled back and run again
         self.assertEqual(self.engine.given(again, item), item["answer"])
         self.assertIsNone(self.engine.given({"steps": {"send": {}}}, item))
+
+    def test_an_ask_made_again_under_the_same_id_isnt_settled_by_the_first_asks_approval(self):
+        def amended():
+            run = self.paused([BLAST])
+            asked, inp = run["pending"]["id"], run["plan"]["steps"][0]["input"]
+            for changed in (dict(inp, n=2), inp):  # amended, then amended back
+                self.engine.amend(self.engine.load(run["runId"]), "send", changed, [BLAST])
+                run = self.engine.approve(run["runId"], by="usr_first")
+            self.assertEqual(run["pending"]["id"], asked)
+            return run
+
+        def rolled_back():
+            flow = self.tmp / "flows" / "ask-again"
+            flow.mkdir(parents=True, exist_ok=True)
+            (flow / "workflow.json").write_text(json.dumps({
+                "name": "ask-again", "version": 1, "description": "Ask.", "inputs": {}, "steps": [
+                    {"id": "read", "worker": "echo", "input": {"n": 0}},
+                    {"id": "send", "worker": "echo", "input": {"n": 1}, "approval": True}]}))
+            self.engine = self.make(workflows_dir=flow.parent)
+            run = self.engine.start("ask-again", {})
+            asked = run["pending"]["id"]
+            self.engine.approve(run["runId"], by="usr_first")
+            self.engine.rollback(run["runId"], "read", reason="again")
+            run = self.engine.resume(run["runId"])
+            self.assertEqual(run["pending"]["id"], asked)
+            return run
+
+        def expire(run_id):
+            self.later = timedelta(days=8)
+            self.engine.resume(run_id)
+            self.later = timedelta(0)
+        ends = ((lambda r: self.engine.cancel(r), "answered", "cancelled"), (expire, "expired", None),
+                (lambda r: self.engine.deny(r, "no", by="usr_second"), "answered", "denied"),
+                (lambda r: self.engine.approve(r, by="usr_second"), "answered", "approved"))
+        for start in (amended, rolled_back):
+            for in_flight in (False, True):  # True: it was waiting before the run kept what is unanswered
+                for end, status, decision in ends:
+                    with self.subTest(start=start.__name__, in_flight=in_flight, ended=decision or status):
+                        run = start()
+                        path, good, bad = next(self.broken(run))
+                        if in_flight:
+                            record = self.engine.record_path(run["runId"])
+                            kept = json.loads(record.read_text())
+                            del kept["unanswered"]
+                            record.write_text(json.dumps(kept))
+                        path.write_text(bad)
+                        end(run["runId"])
+                        path.write_text(good)
+                        item = self.engine.item(run["pending"]["id"])
+                        answer = item["answer"] or {}
+                        self.assertEqual((item["status"], answer.get("decision")), (status, decision))
+                        self.assertNotEqual(answer.get("by"), "usr_first")
+
+    def test_an_ask_amended_away_before_an_answer_isnt_settled_by_an_earlier_one(self):
+        run = self.paused([BLAST])
+        asked, inp = run["pending"]["id"], run["plan"]["steps"][0]["input"]
+        for n in (2, None, 3, 4):  # asked again under its first ID at None, and amended away at 3
+            run = self.engine.load(run["runId"])
+            self.engine.amend(run, "send", inp if n is None else dict(inp, n=n), [BLAST])
+            if n == 3:  # the loop decides the step again without an answer to what it asked
+                run.update(status="working", pending=None)
+                run = self.engine.execute(run)
+            else:
+                run = self.engine.approve(run["runId"], by="usr_first")
+            if n != 2:
+                self.assertEqual(self.engine.item(asked)["status"], "open")
+        self.engine.cancel(run["runId"])
+        self.assertEqual(self.engine.item(asked)["answer"]["decision"], "cancelled")
+
+    def test_an_expired_ask_stays_unanswered_when_its_run_is_rolled_back(self):
+        run = {"unanswered": ["sha256:1"], "error": None, "steps": {"send": {"history": [
+            {"approval": {"id": "sha256:1", "by": "usr_first"}}, {"approval": {"id": "sha256:2", "by": "usr_first"}}]}}}
+        self.assertIsNone(self.engine.given(run, {"id": "sha256:1", "source": {"step": "send"}}))
+        self.assertEqual(self.engine.given(run, {"id": "sha256:2", "source": {"step": "send"}})["by"], "usr_first")
+
+    def test_an_ordinary_answer_logs_no_trouble_with_its_queue_file(self):
+        for end in (self.engine.approve, self.engine.cancel, lambda r: self.engine.deny(r, "no")):
+            run, lines = self.paused([BLAST]), []
+            self.engine.log = lines.append
+            end(run["runId"])
+            self.assertTrue(lines)
+            self.assertFalse([line for line in lines if "couldn't be marked" in line])
 
     def test_a_cancel_reaches_the_delegates(self):
         run = self.engine.open("loop", passport="barry")
