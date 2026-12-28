@@ -91,14 +91,23 @@ def suite_of(name):
 
 
 def items(queue):
-    """The queue's answered items, oldest first, as they are on disk: reading never
-    settles one."""
+    """(items, misnamed): the queue's answered items, oldest first, as they are on disk, since
+    reading never settles one; and the names of the files that hold an answered item other than
+    the one they are named for, none of which is shown."""
     queue = Path(queue)
     if not queue.is_dir():
         raise ProposeError(f"no queue directory at {queue}")
-    found = [i for i in map(read_json, sorted(queue.glob("*.json")))
-             if isinstance(i, dict) and i.get("status") == "answered" and isinstance(i.get("answer"), dict)]
-    return sorted(found, key=lambda i: str(i.get("createdAt")))
+    found, misnamed = [], []
+    for path in sorted(queue.glob("*.json")):
+        item = read_json(path)
+        if not (isinstance(item, dict) and item.get("status") == "answered" and isinstance(item.get("answer"), dict)):
+            continue
+        # The ID also names the reviewer's file, so one that isn't an item's could lead anywhere.
+        if check_audit.misnamed(item, path) is None and check_audit.DIGEST.fullmatch(item["id"]):
+            found.append(item)
+        else:
+            misnamed.append(path.name)
+    return sorted(found, key=lambda i: str(i.get("createdAt"))), misnamed
 
 
 def leaks(value):
@@ -173,13 +182,12 @@ def propose(passport, queue, reviews=None):
     p, cases = suite_of(passport)
     out = {"passport": p["passport"], "version": p["version"], "suite": p["eval"]["suite"],
            "proposals": [], "refused": [], "skipped": []}
+    answered, misnamed = items(queue)
+    out["skipped"] += [{"file": name, "why": "its ID isn't the one its file is named for"} for name in misnamed]
     seen = {}  # what each kept proposal proposes, to its place in proposals
-    for item in items(queue):
+    for item in answered:
         try:
-            # The ID also names the reviewer's file, so one that isn't an item's could lead anywhere.
-            if not isinstance(item.get("id"), str) or not check_audit.DIGEST.fullmatch(item["id"]):
-                proposal, skipped = None, "it has no item ID"
-            elif item.get("kind") == "approval":
+            if item.get("kind") == "approval":
                 proposal, skipped = from_approval(item, cases, reviews)
             elif item.get("kind") == "drift":
                 proposal, skipped = from_drift(item, p, cases)

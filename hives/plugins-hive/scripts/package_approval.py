@@ -542,8 +542,10 @@ def queue_items(queue):
             item = json.loads(ck.check_audit.read_regular(path))
         except (OSError, ValueError, RecursionError) as err:
             raise ValueError(f"queue item {path} can't be read ({err}); nothing is decided until it can") from err
-        if not (isinstance(item, dict) and isinstance(item.get("source"), dict)
-                and all(k in item for k in ("id", "kind", "status")) and isinstance(item.get("createdAt"), str)):
+        if (problem := ck.check_audit.misnamed(item, path)) is not None:
+            raise ValueError(f"queue item {path} isn't an item ({problem}); nothing is decided until it is")
+        if not (isinstance(item.get("source"), dict)
+                and all(k in item for k in ("kind", "status")) and isinstance(item.get("createdAt"), str)):
             raise ValueError(f"queue item {path} isn't an item; nothing is decided until it is")
         found.append(item)
     return sorted(found, key=lambda i: i["createdAt"])

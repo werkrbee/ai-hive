@@ -119,7 +119,7 @@ class Server:
             except engine.EngineError as err:
                 raise RpcError(-32002, str(err)) from None
             contents = [{"uri": uri, "mimeType": "application/json", "text": json.dumps(item, indent=2)}]
-            if note := self.e.changed(item):
+            for note in filter(None, (self.e.changed(item), self.e.unasked(item, self.e.log_entries()))):
                 contents.append({"uri": uri, "mimeType": "text/plain", "text": engine.plain(note)})
             return {"contents": contents}
         raise RpcError(-32601, f"no method {method}")
@@ -146,9 +146,11 @@ class Server:
         text = result if isinstance(result, str) else json.dumps(result, indent=2)
         content = [{"type": "text", "text": text}]
         if name in ("list_items", "show_item"):  # from the log, live; no item is rewritten (#542)
-            revoked = self.e.revocations()
+            entries = self.e.log_entries()
+            revoked = self.e.revocations(entries)
             notes = [engine.plain(f"{i.get('id')}: {note}") for i in (result if name == "list_items" else [result])
-                     if isinstance(i, dict) for note in (self.e.changed(i), self.e.revocation(i, revoked)) if note]
+                     if isinstance(i, dict) for note in (self.e.changed(i), self.e.unasked(i, entries),
+                                                         self.e.revocation(i, revoked)) if note]
             if notes:
                 content.append({"type": "text", "text": "\n".join(notes)})
         if unreadable:  # the items listed are complete but for these, which a person should see
@@ -179,10 +181,11 @@ class Server:
                 schema["properties"]["direction"] = {
                     "type": "string", "title": "Direction (optional): what the agent should do next. "
                                                "With deny, the call is declined and the run carries on"}
-        note = self.e.revocation(item, self.e.revocations())
+        entries = self.e.log_entries()
+        notes = filter(None, (self.e.unasked(item, entries), self.e.revocation(item, self.e.revocations(entries))))
         reply = self.elicit(f"The review queue asks you to answer this {item['kind']}:\n\n"
                             f"{json.dumps({k: item.get(k) for k in ('id', 'source', 'agent', 'present')}, indent=2)}"
-                            + (f"\n\nNote: {engine.plain(note)}" if note else ""), schema)
+                            + "".join(f"\n\nNote: {engine.plain(note)}" for note in notes), schema)
         if reply.get("action") != "accept":
             return f"not answered: the person chose {reply.get('action', 'nothing')}"
         content = reply.get("content")

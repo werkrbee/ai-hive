@@ -443,8 +443,21 @@ class Gate(TeamBase):
         asked, = self.e.items(None)
         for bad in (["x"], {"x": 1}):
             (self.e.queue_dir / "copy.json").write_text(json.dumps(dict(asked, id=bad)))
-            with self.subTest(id=bad), self.assertRaisesRegex(engine.EngineError, "was edited after it was written"):
-                self.lead()
+            with self.subTest(id=bad):
+                with self.assertRaisesRegex(engine.EngineError, "copy.json can't be read as an item .its ID isn't the one its file is named for"):
+                    self.lead()
+                with mock.patch.object(engine.check_audit, "misnamed", lambda *a: None), \
+                        self.assertRaisesRegex(engine.EngineError, "was edited after it was written"):
+                    self.lead()  # what decides holds on one it is given, too
+
+    def test_a_denial_in_a_file_named_for_another_item_holds_and_isnt_shown(self):
+        self.approved()
+        asked, = self.e.items(None)
+        denied = dict(asked, answer=dict(asked["answer"], decision="denied", reason="synthetic-secret"))
+        (self.e.queue_dir / "copy.json").write_text(json.dumps(denied))
+        with self.assertRaisesRegex(engine.EngineError, "copy.json can't be read as an item") as held:
+            self.lead()
+        self.assertNotIn("synthetic-secret", str(held.exception))
 
     def test_an_approval_by_someone_unnamed_holds_though_the_log_backs_it(self):
         self.evidence()
@@ -544,7 +557,7 @@ class Gate(TeamBase):
         for change, why in (({"source": ["x"]}, "its source isn't an object"),
                             ({"answer": ["x"]}, "its answer isn't an object"),
                             ({"present": {"review": "\ud800"}}, "was edited after it was written")):
-            (self.e.queue_dir / "copy.json").write_text(json.dumps(dict(asked, **change)))
+            self.e.item_path(asked["id"]).write_text(json.dumps(dict(asked, **change)))
             with self.subTest(change=str(change).encode("ascii", "replace")), \
                     self.assertRaisesRegex(engine.EngineError, why):
                 self.lead()

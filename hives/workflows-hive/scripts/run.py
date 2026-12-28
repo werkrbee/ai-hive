@@ -206,6 +206,8 @@ ITEM_SOURCE = {"approval": ("runId", "step"), "escalation": ("runId", "ask"),
                "quality": ("quality", "version", "config", "use"),
                "package": ("package", "version", "config", "use", "scope", "audience")}
 ITEM_PRESENT = {"escalation": ("question",)}
+# The audit log's entries that ask a person about an item no run waits on.
+REQUESTED = ("drift", "eval.flagged", "team.requested", "quality.requested", "package.requested")
 # Every field new_item writes: any other was added since.
 ITEM_WRITTEN = {*ITEM_FIELDS, "agent", "expiresAt", "answer"}
 # A result's id as advice may quote it in a command: nothing a shell would act on, or read as
@@ -1708,14 +1710,11 @@ class Engine:
 
     @classmethod
     def named_item(cls, path):
-        """The item in the queue file at path, to show or to write back: only one that says it
-        is the item its file is named for. A link that is put there and taken away in time
-        isn't seen as one, and what it led to isn't the queue's to show or copy."""
+        """The item in the queue file at path: only one that says it is the item its file is
+        named for (check_audit.misnamed)."""
         item = cls.read_item(path)
-        if not isinstance(item, dict):
-            raise ItemUnreadable("it isn't a JSON object")
-        if item.get("id") != f"sha256:{path.stem}":
-            raise ItemUnreadable("its ID isn't the one its file is named for")
+        if (problem := check_audit.misnamed(item, path)) is not None:
+            raise ItemUnreadable(problem)
         return item
 
     @staticmethod
@@ -1857,17 +1856,34 @@ class Engine:
         self.log(f"revoke package {config}")
         return by
 
-    def revocations(self):
+    def log_entries(self):
+        """The unbroken part of the audit log, read live, for showing the queue. It never raises,
+        and an unreadable log gives []: what decides reads the log itself, and holds on it."""
+        try:
+            return check_audit.chained_entries(self.audit_path)[0] or []
+        except Exception:  # noqa: BLE001 - showing the queue mustn't stop at the log
+            return []
+
+    @classmethod
+    def unasked(cls, item, entries):
+        """What a person is told of an open item that waits on no run when entries (log_entries())
+        has no request for it, or None. The engine logs each request before it writes the item,
+        so one the log doesn't name may have been put in the queue by anyone. It is a warning,
+        not a refusal: an item from before the log was archived isn't named either."""
+        if malformed(item) is not None or item["status"] != "open" or item["kind"] in ("approval", "escalation") \
+                or cls.edited(item) is not None:
+            return None
+        if any(e.get("item") == item["id"] and e.get("kind") in REQUESTED for e in entries):
+            return None
+        return ("the audit log has no request for this item, so nothing shows that anyone asked for it, and an answer "
+                "may not count: find out who asked before you answer")
+
+    def revocations(self, entries=None):
         """{configuration: its latest package.revoked entry} from the unbroken part of the audit
         log, read live, for showing the queue (#542). The log is the source of truth held()
         reads; a package item presents a revocation only as it stood when it was asked. Only
-        for showing: it never raises, and an unreadable log gives {}, since what decides
-        (held()) reads the log itself and holds on it."""
-        try:
-            entries, _ = check_audit.chained_entries(self.audit_path)
-        except Exception:  # noqa: BLE001 - showing the queue mustn't stop at the log
-            return {}
-        return {e["package"]: e for e in entries or []
+        for showing. entries is the log when the caller has read it (log_entries())."""
+        return {e["package"]: e for e in (self.log_entries() if entries is None else entries)
                 if e.get("kind") == "package.revoked" and isinstance(e.get("package"), str)}
 
     @staticmethod
@@ -1897,6 +1913,15 @@ class Engine:
         self.write(path, item)
         return item
 
+    def close_for_run(self, item_id, status, answer=None):
+        """close_item for an item whose run's record already holds the outcome. The record is the
+        source of truth, so a queue file that can't be brought up to date with it is logged, and
+        doesn't stop the run, or a cancel before it reaches the run's delegates."""
+        try:
+            self.close_item(item_id, status, answer)
+        except (OSError, ValueError, RecursionError) as err:
+            self.log(plain(f"queue item {item_id} couldn't be marked {status} ({err}); its run's record has the outcome"))
+
     def expire_if_due(self, run):
         """Fail the run if its approval or escalation has waited past its expiry. Returns
         whether it did."""
@@ -1915,7 +1940,7 @@ class Engine:
             "step": pending.get("step"), "message": f"the {pending['kind']} expired unanswered at {pending['expiresAt']}"})
         self.audit(run, "run.expired", step=pending.get("step"), item=pending["id"])
         self.save(run)
-        self.close_item(pending["id"], "expired")
+        self.close_for_run(pending["id"], "expired")
         self.log(f"expire {run['runId']} ({pending['kind']} unanswered since {pending['createdAt']})")
         return True
 
@@ -1971,11 +1996,10 @@ class Engine:
         found = []
         for path in sorted(self.queue_dir.glob("*.json")):
             try:
-                item = self.read_item(path)
+                item = self.named_item(path)
                 # A status that isn't text is no reason to stop: the audit log's answer decides (#549).
-                if not isinstance(item, dict) or not all(k in item for k in ("id", "kind", "status")) \
-                        or not isinstance(item.get("createdAt"), str):
-                    raise ValueError("it has no id, kind or status, or no createdAt as text")
+                if not all(k in item for k in ("kind", "status")) or not isinstance(item.get("createdAt"), str):
+                    raise ValueError("it has no kind or status, or no createdAt as text")
                 if item["status"] == "open" and item["kind"] not in tuple(ITEM_SOURCE):
                     raise ValueError("it is open, and its kind isn't one the queue knows")
                 if item["kind"] in ("approval", "escalation") and (
@@ -2333,7 +2357,7 @@ class Engine:
             run["status"] = "working"
             self.audit(run, "escalation.answered", item=pending["id"], by=by, via=via)
             self.save(run)
-            self.close_item(pending["id"], "answered", record)
+            self.close_for_run(pending["id"], "answered", record)
             self.log(f"answer {pending['ask']}")
             return run
         sid = pending["step"]
@@ -2345,19 +2369,19 @@ class Engine:
             run["status"] = "working"
             self.save(run)
             if pending.get("id"):
-                self.close_item(pending["id"], "answered", record)
+                self.close_for_run(pending["id"], "answered", record)
             self.log(f"decline {sid} (with direction)")
             return self.execute(run)
         if decision == "denied":
             self.log(f"deny  {sid}")
             run = self.end(run, "failed", error={"step": sid, "message": f"approval denied by {by}: {reason}"})
             if pending.get("id"):
-                self.close_item(pending["id"], "answered", record)
+                self.close_for_run(pending["id"], "answered", record)
             return run
         run["status"] = "working"
         self.save(run)  # the approval is durable before the step runs
         if pending.get("id"):
-            self.close_item(pending["id"], "answered", record)
+            self.close_for_run(pending["id"], "answered", record)
         self.log(f"approve {sid}")
         return self.execute(run)
 
@@ -2530,7 +2554,7 @@ class Engine:
         self.audit(run, "run.cancelled", step=run.get("next"), by=request["by"])
         self.save(run)
         if pending.get("id"):  # a cancel answers what the run was waiting on, so a late answer finds nothing
-            self.close_item(pending["id"], "answered", {"decision": "cancelled", **request})
+            self.close_for_run(pending["id"], "answered", {"decision": "cancelled", **request})
         self.log(f"cancel {run['runId']}")
         return True
 

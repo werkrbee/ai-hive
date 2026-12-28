@@ -512,6 +512,14 @@ class Approval(unittest.TestCase):
         self.ship()
         path, = self.e.queue_dir.glob("*.json")
         good = json.loads(path.read_text())
+        (path.parent / "copy.json").write_text(json.dumps(dict(good, answer={"decision": "denied", "reason": "a-secret"})))
+        for read in (self.held, lambda: pa.queue_items(path.parent)):  # a file named for another item stops both
+            with self.assertRaisesRegex(ValueError, "copy.json.*its ID isn't the one its file is named for") as stopped:
+                read()
+            self.assertNotIn("a-secret", str(stopped.exception))
+        given = mock.patch.object(self.run.check_audit, "misnamed", lambda *a: None)
+        given.start()  # what decides holds on one it is given, too
+        self.addCleanup(given.stop)
         for change in ({"id": {"x": 1}}, {"id": 7}, {"id": None}, {"source": ["x"]}, {"answer": ["x"]}):
             (path.parent / "copy.json").write_text(json.dumps(dict(good, **change)))
             with self.subTest(change=change):
