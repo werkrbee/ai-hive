@@ -1079,6 +1079,7 @@ class Engine:
             "cost": {"usd": 0.0, "tokens": 0},
             "result": None,
             "error": None,
+            "unanswered": [],
             "audit": None,
             "createdAt": now(),
         }
@@ -1757,8 +1758,21 @@ class Engine:
         """Keep in run's record that no person has answered pending, until answer() says one did.
         A step rolled back and run again can ask under the same ID, and this is what tells its
         new ask, once that is cancelled or expires, from the one a person answered (given)."""
-        if pending.get("id") and pending["id"] not in run.setdefault("unanswered", []):
+        if pending.get("id") and pending["id"] not in Engine.unanswered(run):
             run["unanswered"].append(pending["id"])
+
+    @staticmethod
+    def unanswered(run):
+        """The run's list of what it asked that no person has answered since. A run from before
+        runs kept one starts with what its steps' earlier attempts were approved for, unless the
+        step now holds that approval: whether it was asked again since can't be told, so that
+        approval settles nothing. A new answer does, or the run's being cancelled or expiring."""
+        if "unanswered" not in run:
+            steps = run["steps"].values()
+            held = {(s.get("approval") or {}).get("id") for s in steps}
+            past = {(old.get("approval") or {}).get("id") for s in steps for old in s.get("history", [])}
+            run["unanswered"] = sorted(past - held - {None})
+        return run["unanswered"]
 
     @contextlib.contextmanager
     def queue_locked(self):
@@ -1985,26 +1999,79 @@ class Engine:
         run_id = item["source"]["runId"]
         if not isinstance(run_id, str) or not RUN_ID.fullmatch(run_id):  # a path elsewhere, say
             raise ValueError("its source names no run")
-        path = self.record_path(run_id)
-        if not path.is_file():
+        run = self.run_of(item)
+        if run is None:
             return item
-        run = json.loads(path.read_text())
-        if run["runId"] != run_id:  # what follows would act on the run the record names
-            raise ValueError("its run's record is another run's")
         if (run.get("pending") or {}).get("id") == item["id"]:
             if self.expire_if_due(run):
                 item.update(status="expired")
+                return self.keep_up(item, ("expired", None), item)
             return item
-        given = self.given(run, item)
-        if given:
-            closed = self.close_item(item["id"], "answered", given)
-        elif run["status"] == "cancelled":
-            closed = self.close_item(item["id"], "answered", {"decision": "cancelled", "by": None, "at": run.get("updatedAt")})
-        elif run["status"] == "failed" and "expired unanswered" in (run.get("error") or {}).get("message", ""):
-            closed = self.close_item(item["id"], "expired")
+        outcome = self.outcome(run, item)
+        if outcome[0] == "open":
+            return item
+        return self.keep_up(item, outcome, self.close_item(item["id"], *outcome))
+
+    def run_of(self, item):
+        """The record of the run that asked item, an approval or an escalation, or None without one."""
+        path = self.record_path(item["source"]["runId"])
+        if not path.is_file():
+            return None
+        run = json.loads(path.read_text())
+        if run["runId"] != item["source"]["runId"]:  # what follows would act on the run the record names
+            raise ValueError("its run's record is another run's")
+        return run
+
+    def outcome(self, run, item):
+        """The status and answer run's record gives item: open while the run waits on it, or when
+        the record holds no end to it."""
+        if (run.get("pending") or {}).get("id") == item["id"]:
+            return "open", None
+        if given := self.given(run, item):
+            return "answered", given
+        if run["status"] == "cancelled":
+            return "answered", {"decision": "cancelled", "by": None, "at": run.get("updatedAt")}
+        if run["status"] == "failed" and "expired unanswered" in (run.get("error") or {}).get("message", ""):
+            return "expired", None
+        return "open", None
+
+    def keep_up(self, item, outcome, written):
+        """Read item's run again after its file was written with outcome, and write what the run
+        says now until the two agree. Its owner may have gone on meanwhile, to ask again under the
+        same ID and have that ask end, and an old outcome written last would hide the new one. The
+        owner writes its record before the file, so whoever writes last has seen the last record.
+        Returns the item as written, or item if it has no file (written is None)."""
+        while written is not None:
+            run = self.run_of(item)
+            latest = outcome if run is None else self.outcome(run, item)
+            if latest == outcome:
+                break
+            outcome = latest
+            if outcome[0] == "open" and (run.get("pending") or {}).get("id") == item["id"]:
+                written = self.waiting_item(run)
+                self.write(self.item_path(item["id"]), written)
+            else:
+                written = self.close_item(item["id"], *outcome)
+        return written or item
+
+    def put_back(self, run):
+        """Put what run waits on in the queue as its record has it, when the queue doesn't: the
+        process can stop between the two writes of pause, or the file can be lost or damaged."""
+        pending = run["pending"]
+        try:
+            path, item = self.item_path(pending["id"]), self.waiting_item(run)
+            try:
+                if json.dumps(self.read_item(path), sort_keys=True) == json.dumps(item, sort_keys=True):  # as changed
+                    return
+            except (OSError, ValueError, RecursionError):  # missing or damaged: the record has it whole
+                pass
+            self.write(path, item)
+            self.keep_up(item, ("open", None), item)
+        except (OSError, ValueError, KeyError, TypeError, AttributeError) as err:
+            self.log(plain(f"what run {run['runId']} waits on couldn't be put back in the queue "
+                           f"({type(err).__name__}: {err})"))
         else:
-            return item
-        return closed or item
+            self.log(f"put {pending['id']} back in the queue, as its run's record has it")
 
     @staticmethod
     def given(run, item):
@@ -2016,7 +2083,7 @@ class Engine:
         kept = [run.get("answers", {}).get(item["source"].get("ask"))]
         for state in (step, *reversed(step.get("history", []))):
             kept += [state.get("approval"), *reversed(state.get("earlierApprovals", []))]
-        if item["id"] in run.get("unanswered", []):
+        if item["id"] in Engine.unanswered(run):
             return None
         return next((a for a in kept if a and a.get("id") == item["id"]), None)
 
@@ -2339,7 +2406,11 @@ class Engine:
             self.log(f"run {run['runId']} is already {run['status']}")
             return run
         if run["status"] == "input_required":  # resuming never answers an approval
-            self.log(f"run {run['runId']} is waiting for approval of {run['pending']['step']}")
+            self.put_back(run)
+            pending = run["pending"]
+            what = f"approval of {pending['step']}" if pending.get("kind") != "escalation" \
+                else f"an answer to {pending['ask']}"
+            self.log(f"run {run['runId']} is waiting for {what}")
             return run
         self.log(f"resume {run['runId']} at {run['next']}")
         return self.execute(run)
@@ -2394,7 +2465,7 @@ class Engine:
         if direction is not None:
             record["direction"] = direction
         run["pending"] = None
-        run["unanswered"] = [i for i in run.get("unanswered", []) if i != pending.get("id")]
+        run["unanswered"] = [i for i in self.unanswered(run) if i != pending.get("id")]
         if kind == "escalation":
             record["text"] = text
             run.setdefault("answers", {})[pending["ask"]] = record

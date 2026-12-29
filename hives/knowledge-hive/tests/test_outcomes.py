@@ -11,6 +11,8 @@ import json
 import os
 import shutil
 import signal
+import subprocess
+import sys
 import tempfile
 import unittest
 from datetime import datetime, timezone
@@ -77,7 +79,7 @@ class Outcomes(unittest.TestCase):
             (self.tmp / name).write_text(json.dumps(approval(f"run_{name}")))
             link(self.tmp / name, self.tmp / f"{name}.json")
         (self.tmp / "run.json").write_text(json.dumps(approval("run_a")))
-        self.assertEqual(outcomes.queue(self.tmp), [approval("run_a")])
+        self.assertEqual(outcomes.queue(self.tmp), ([approval("run_a")], 4))
 
     def run_report(self, ledger, results=(), items=None, start=START, end=END):
         (self.tmp / "ledger.jsonl").write_text("".join((e if isinstance(e, str) else json.dumps(e)) + "\n"
@@ -107,6 +109,35 @@ class Outcomes(unittest.TestCase):
     @staticmethod
     def row(out, agent):
         return next(r for r in out["rows"] if r["agent"] == agent)
+
+    def test_no_run_is_accepted_while_a_queue_file_that_may_hold_a_denial_cant_be_read(self):
+        ledger = [spent(runId="run_a"), spent(runId="run_b"), spent(runId="run_c"), spent(taskId="t1")]
+        results = [result("r1", evidence=[{"kind": "run", "runId": "run_a"}, {"kind": "task", "taskId": "t1"}]),
+                   result("r2", "failed", evidence=[{"kind": "run", "runId": "run_b"}])]
+        denied = dict(approval("run_a", decision="denied"), id="sha256:" + "9" * 64)
+        listing = [sys.executable, HIVE.parent / "workflows-hive" / "scripts" / "review_queue.py",
+                   "--state-dir", self.tmp / "runs"]
+        for text in ("{", "[]", "5", "[" * 200000, json.dumps(dict(denied, status=["answered"])),
+                     json.dumps(dict(denied, source=None)), json.dumps(dict(denied, source={"runId": 5})),
+                     json.dumps(dict(denied, kind=None))):
+            with self.subTest(text=text[:40]):
+                queue = self.tmp / "queue"
+                queue.mkdir(exist_ok=True)
+                bad = queue / f"{'9' * 64}.json"
+                bad.write_text(text)
+                out = self.run_report(ledger, results, [approval("run_c", decision="denied")])
+                judged = {w["id"]: (w["outcomes"], w["accepted"]) for w in out["work"]}
+                self.assertEqual(judged, {"run_a": (0, 0), "run_b": (1, 0), "run_c": (1, 0), "t1": (1, 1)})
+                self.assertEqual(out["coverage"]["unreadQueueFiles"], 1)
+                said = "\n".join(outcomes.table(out))
+                self.assertIn("coverage  1 queue file can't be read, so no run counts as accepted", said)
+                self.assertIn("review_queue.py list --all names", said)  # and it does:
+                listed = subprocess.run([*listing, "list", "--all"], capture_output=True, text=True).stdout
+                self.assertRegex(listed, "(?m)^.*9{12}.*(malformed|unreadable)|^unreadable.*9{12}")
+        bad.write_text(json.dumps({"id": "x", "kind": "team", "status": None}))  # no approval of a run
+        out = self.run_report(ledger, results, [])
+        self.assertEqual((out["coverage"]["unreadQueueFiles"], out["totals"]["run"]["accepted"]), (0, 1))
+        self.assertNotIn("queue file", "\n".join(outcomes.table(out)))
 
     def test_an_approval_that_was_cancelled_can_be_read(self):
         results = [result("r1", evidence=[{"kind": "run", "runId": "run_a"}])]
