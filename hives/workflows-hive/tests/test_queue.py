@@ -648,6 +648,71 @@ class RunGoesOn(Base):
             self.assertTrue(lines)
             self.assertFalse([line for line in lines if "couldn't be marked" in line])
 
+    def test_an_item_keeps_who_cancelled_it_when_the_queue_is_listed_meanwhile(self):
+        reader = self.make()
+        close = self.engine.close_for_run
+
+        def late(*args):  # the record says cancelled, and the item isn't settled yet
+            self.assertEqual(reader.items(), [])
+            close(*args)
+        run = self.paused([BLAST])
+        asked, run_id = run["pending"]["id"], run["runId"]
+        with mock.patch.object(self.engine, "close_for_run", late):
+            self.engine.cancel(run_id, by="usr_stops")
+        first = self.engine.item(asked)["answer"]
+        self.assertEqual((first["decision"], first["by"], first["root"]), ("cancelled", "usr_stops", run_id))
+        run = self.paused([BLAST])
+        with mock.patch.object(self.engine, "close_for_run"):  # its file isn't updated, and the request is gone
+            self.engine.cancel(run["runId"], by="usr_stops")
+        self.assertIsNone(self.engine.stop_request(run["runId"]))
+        self.assertEqual(self.engine.item(run["pending"]["id"])["answer"]["by"], "usr_stops")
+        for error in ({"message": "cancelled by usr_stops"}, None):  # from before the record kept who
+            self.assertEqual(self.engine.cancelled({"runId": "run_a", "updatedAt": "then", "error": error}),
+                             {"decision": "cancelled", "by": None, "at": "then", "root": "run_a"})
+
+    def test_a_delegates_item_names_the_run_its_stop_started_from(self):
+        run = self.engine.open("loop", passport="barry")
+        child = self.engine.delegate(run, "map", "explore", ["Find it."])
+        self.assertIsNone(self.engine.escalate(child, "q", "Go ahead?"))
+        asked = self.engine.load(child["runId"])["pending"]["id"]
+        with mock.patch.object(self.engine, "close_for_run"):
+            self.engine.cancel(run["runId"], by="usr_stops")
+            self.engine.resume(child["runId"])
+        answer = self.engine.item(asked)["answer"]
+        self.assertEqual((answer["by"], answer["root"]), ("usr_stops", run["runId"]))
+
+    def test_a_record_with_a_damaged_history_can_still_be_answered(self):
+        for old in (True, False):  # True: from before the run kept what is unanswered
+            for history in (None, 5, "x", [None], [{"approval": "x"}], [{"approval": {"id": [1]}}],
+                            [{"approval": {"id": 1}}, {"approval": {"id": "sha256:1"}}], [{"earlierApprovals": 5}]):
+                with self.subTest(old=old, history=history):
+                    run = self.asks_to_send()
+                    record = self.engine.record_path(run["runId"])
+                    kept = json.loads(record.read_text())
+                    kept["steps"]["read"]["history"] = kept["steps"].setdefault("send", {})["history"] = history
+                    if old:
+                        del kept["unanswered"]
+                    record.write_text(json.dumps(kept))
+                    asked = run["pending"]["id"]
+                    self.assertEqual(self.engine.item(asked)["status"], "open")
+                    with mock.patch.object(self.engine, "close_for_run"):  # its file isn't updated
+                        run = self.engine.approve(run["runId"], by="usr_1")
+                    self.assertEqual(run["steps"]["send"]["status"], "completed")
+                    self.assertEqual(self.engine.item(asked)["answer"]["by"], "usr_1")
+        history = [{"approval": {"id": "x", "by": by}} for by in ("usr_1", "usr_2")]
+        twice = {"unanswered": [], "steps": {"send": {"history": history}}}
+        self.assertEqual(self.engine.given(twice, {"id": "x", "source": {"step": "send"}})["by"], "usr_2")  # the latest
+        self.assertIsNone(self.engine.given({"unanswered": [], "steps": {"send": {"approval": "x"}}},
+                                            {"id": "x", "source": {"step": "send"}}))
+
+    def test_resume_logs_an_item_nested_too_deep_to_put_back(self):
+        run = self.asks_to_send()
+        lines, self.engine.log = [], lambda text: lines.append(text)
+        self.engine.item_path(run["pending"]["id"]).unlink()
+        with mock.patch.object(self.engine, "write", side_effect=RecursionError("too deep")):
+            self.assertEqual(self.engine.resume(run["runId"])["status"], "input_required")
+        self.assertIn("couldn't be put back in the queue (RecursionError", "".join(lines))
+
     def test_a_cancel_reaches_the_delegates(self):
         run = self.engine.open("loop", passport="barry")
         child = self.engine.delegate(run, "map", "explore", ["Find it."])

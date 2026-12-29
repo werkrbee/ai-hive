@@ -119,10 +119,10 @@ still keeps that ID. `review_queue.py` always names the ID.
 cancelled at once, its review item closed as cancelled, so an answer that arrives later
 finds nothing to answer; a working one stops before its next step, turn or delegation, in
 whichever process is running it, or when it's resumed. A cancelled run keeps who cancelled
-it as its error, and a delegate stopped with its job also names the run the stop started
-from (`stoppedWith`). Cancelling a delegate stops it and its own delegates, not its
-delegator. Asking again changes nothing already asked, and the request is a file beside the
-record, so it survives a restart.
+it, and when, as its error, and the item it was waiting on says the same. A delegate stopped
+with its job also names the run the stop started from (`stoppedWith`). Cancelling a delegate
+stops it and its own delegates, not its delegator. Asking again changes nothing already
+asked, and the request is a file beside the record, so it survives a restart.
 
 ```bash
 python3 scripts/run.py cancel <run-id> --by you

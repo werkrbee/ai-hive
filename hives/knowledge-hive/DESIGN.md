@@ -337,8 +337,10 @@ completed with its gated actions approved. A review's verdict goes back to the c
 and only the caller knows whether a person overturned it, so the caller records that as
 a result with `task` evidence. Work whose outcome no record gives yet, a run with an open
 approval included, is awaiting one. So is a run that would be accepted while a file in the
-queue can't be read, since it may hold a denial and doesn't say of which run. Its spend is shown apart and counts neither for nor
-against the agent.
+queue can't be read, since it may hold a denial and doesn't say of which run. An approval
+that names no run, and an item of a kind the queue doesn't know, count as files that can't
+be read. When the queue folder can't be listed, the report stops. The spend on work awaiting
+an outcome is shown apart and counts neither for nor against the agent.
 
 **The figure.** Cost per accepted outcome is the spend on work with a known outcome,
 accepted or not, divided by the accepted outcomes, so work that failed raises it. With

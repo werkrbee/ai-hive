@@ -37,6 +37,8 @@ Usage:
 """
 import argparse
 import json
+import os
+import re
 import sys
 from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
@@ -45,6 +47,10 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 import check_audit  # noqa: E402
 
 KINDS = ("eval", "run", "task")
+# The kinds of item the review queue knows, and what a run's ID looks like: ITEM_SOURCE and
+# RUN_ID in workflows-hive's run.py.
+QUEUE_KINDS = ("approval", "escalation", "drift", "team", "quality", "package")
+RUN_ID = re.compile(r"[A-Za-z0-9_-]{1,128}")
 UNIT = {"eval": "evaluation", "run": "run", "task": "task"}  # a piece of work
 OUTCOME = {"eval": "case", "run": "run", "task": "task"}  # one outcome of it
 
@@ -94,9 +100,18 @@ def lines(paths):
 def queue(path):
     """The review queue's items as they are on disk, read only and never settled (as
     agents-hive's roster.py reads it), and how many files may hold an approval that can't be
-    read: which run it is of can't be told."""
+    read: which run it is of can't be told. A folder that can't be listed stops the report, as
+    a ledger that can't be read does: what it holds would be missed."""
     items, unread = [], 0
-    for f in sorted(Path(path).expanduser().glob("*.json")) if path and Path(path).expanduser().is_dir() else []:
+    if not path:
+        return items, unread
+    folder = Path(os.path.expanduser(path))
+    try:
+        names = sorted(name for name in os.listdir(folder) if name.endswith(".json"))
+    except OSError as err:
+        raise ReportError(f"the queue folder {path} can't be listed ({err.strerror or err}); without --queue, "
+                          "a run's approvals aren't read, and the report says so")
+    for f in (folder / name for name in names):
         try:
             item = json.loads(check_audit.read_regular(f))
         except (OSError, ValueError, RecursionError):
@@ -104,8 +119,9 @@ def queue(path):
             continue
         whole = isinstance(item, dict) and isinstance(item.get("source"), dict) and isinstance(item.get("status"), str)
         kind = item.get("kind") if isinstance(item, dict) else None
-        named = whole and isinstance(item["source"].get("runId"), str)
-        if not isinstance(kind, str) or (kind == "approval" and not named):
+        run_id = item["source"].get("runId") if whole else None
+        named = isinstance(run_id, str) and RUN_ID.fullmatch(run_id)
+        if kind not in QUEUE_KINDS or (kind == "approval" and not named):
             unread += 1
         elif whole:
             items.append(item)
