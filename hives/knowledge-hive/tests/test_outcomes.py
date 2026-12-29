@@ -17,6 +17,7 @@ import tempfile
 import unittest
 from datetime import datetime, timezone
 from pathlib import Path
+from unittest import mock
 
 HIVE = Path(__file__).resolve().parent.parent
 
@@ -119,7 +120,9 @@ class Outcomes(unittest.TestCase):
                    "--state-dir", self.tmp / "runs"]
         for text in ("{", "[]", "5", "[" * 200000, json.dumps(dict(denied, status=["answered"])),
                      json.dumps(dict(denied, source=None)), json.dumps(dict(denied, source={"runId": 5})),
-                     json.dumps(dict(denied, kind=None))):
+                     json.dumps(dict(denied, source={"runId": ""})), json.dumps(dict(denied, source={"runId": "run_a/b"})),
+                     json.dumps(dict(denied, kind=None)), json.dumps(dict(denied, kind=["approval"])),
+                     json.dumps(dict(denied, kind="")), json.dumps(dict(denied, kind="aproval"))):
             with self.subTest(text=text[:40]):
                 queue = self.tmp / "queue"
                 queue.mkdir(exist_ok=True)
@@ -138,6 +141,31 @@ class Outcomes(unittest.TestCase):
         out = self.run_report(ledger, results, [])
         self.assertEqual((out["coverage"]["unreadQueueFiles"], out["totals"]["run"]["accepted"]), (0, 1))
         self.assertNotIn("queue file", "\n".join(outcomes.table(out)))
+
+    def test_the_queue_is_read_as_the_engine_writes_it(self):
+        spec = importlib.util.spec_from_file_location("engine", HIVE.parent / "workflows-hive" / "scripts" / "run.py")
+        engine = importlib.util.module_from_spec(spec)
+        with mock.patch.object(sys, "path", [str(HIVE.parent / "workflows-hive" / "scripts"), *sys.path]):
+            spec.loader.exec_module(engine)
+        self.assertEqual(set(outcomes.QUEUE_KINDS), set(engine.ITEM_SOURCE))
+        self.assertEqual(outcomes.RUN_ID.pattern, engine.RUN_ID.pattern)
+
+    def test_a_queue_folder_that_cant_be_listed_stops_the_report(self):
+        (self.tmp / "ledger.jsonl").write_text(json.dumps(spent(runId="run_a")) + "\n")
+        (self.tmp / "file").write_text("{}")
+        shut = self.tmp / "shut"
+        shut.mkdir()
+        shut.chmod(0)
+        self.addCleanup(shut.chmod, 0o700)
+        for name in ("missing", "file", "shut"):
+            if name == "shut" and os.access(shut, os.R_OK):  # root reads it all the same
+                continue
+            with self.subTest(queue=name), self.assertRaises(SystemExit) as stopped:
+                outcomes.main(["--ledger", str(self.tmp / "ledger.jsonl"), "--queue", str(self.tmp / name)])
+            self.assertIn(f"{name} can't be listed", str(stopped.exception))
+        (self.tmp / "empty").mkdir()
+        self.assertEqual(outcomes.queue(self.tmp / "empty"), ([], 0))
+        self.assertEqual(outcomes.queue(None), ([], 0))
 
     def test_an_approval_that_was_cancelled_can_be_read(self):
         results = [result("r1", evidence=[{"kind": "run", "runId": "run_a"}])]

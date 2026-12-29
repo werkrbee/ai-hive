@@ -344,7 +344,8 @@ class Cancel(Base):
         self.assertEqual(e.cancel(run["runId"], by="ci")["status"], "working")
         run = e.execute(run)
         self.assertEqual(run["status"], "cancelled")
-        self.assertEqual(run["error"], {"step": "s1", "message": "cancelled by ci"})
+        self.assertEqual({k: run["error"][k] for k in ("step", "message", "by")},
+                         {"step": "s1", "message": "cancelled by ci", "by": "ci"})
         self.assertEqual(calls(self.log), [f"model {run['runId']}:turn:t1"])
         with self.assertRaises(engine.Stopped):
             e.turn(run, "t2", self.model("late"))

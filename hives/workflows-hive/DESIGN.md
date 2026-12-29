@@ -232,10 +232,11 @@ The engine keeps these rules:
    outside the system, newest first, before marking any step `rolledBack`, and refuse a
    rollback past an effect with no compensation.
 
-A cancelled run ends in `cancelled`, with who cancelled it as its `error`. The request is
-kept apart from the record until a process applies it, so the save of a step in flight
-doesn't lose it: a paused run is cancelled at once, and a working one before its next step,
-turn or delegation. The request is for the whole job: it is written for the run first, then
+A cancelled run ends in `cancelled`, with who cancelled it and when as its `error` (`by`,
+`at`), which its queue item is settled with. The request is kept apart from the record until
+a process applies it, so the save of a step in flight doesn't lose it: a paused run is
+cancelled at once, and a working one before its next step, turn or delegation. The request
+is for the whole job: it is written for the run first, then
 for each delegate down the tree, and a run that ends with a request still on it hands the
 request to its open delegates before dropping its own, so the stop reaches them even when
 no one is driving the delegator. A delegate made while the request lands checks its

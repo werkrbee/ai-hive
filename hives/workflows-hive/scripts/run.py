@@ -1768,11 +1768,23 @@ class Engine:
         step now holds that approval: whether it was asked again since can't be told, so that
         approval settles nothing. A new answer does, or the run's being cancelled or expiring."""
         if "unanswered" not in run:
-            steps = run["steps"].values()
-            held = {(s.get("approval") or {}).get("id") for s in steps}
-            past = {(old.get("approval") or {}).get("id") for s in steps for old in s.get("history", [])}
-            run["unanswered"] = sorted(past - held - {None})
+            held, past = set(), set()
+            for step in run["steps"].values():
+                for n, state in enumerate(Engine.attempts(step)):
+                    approval = state.get("approval")
+                    if isinstance(approval, dict) and isinstance(approval.get("id"), str):
+                        (past if n else held).add(approval["id"])
+            run["unanswered"] = sorted(past - held)
         return run["unanswered"]
+
+    @staticmethod
+    def attempts(step):
+        """A step's state, then each earlier attempt at it, the latest first. A part that isn't
+        what the engine writes, as in a record edited by hand, holds no approval and is left out,
+        but the state always comes first."""
+        step = step if isinstance(step, dict) else {}
+        history = step.get("history")
+        return [step, *(old for old in reversed(history if isinstance(history, list) else []) if isinstance(old, dict))]
 
     @contextlib.contextmanager
     def queue_locked(self):
@@ -2030,10 +2042,18 @@ class Engine:
         if given := self.given(run, item):
             return "answered", given
         if run["status"] == "cancelled":
-            return "answered", {"decision": "cancelled", "by": None, "at": run.get("updatedAt")}
+            return "answered", self.cancelled(run)
         if run["status"] == "failed" and "expired unanswered" in (run.get("error") or {}).get("message", ""):
             return "expired", None
         return "open", None
+
+    @staticmethod
+    def cancelled(run):
+        """The answer a cancelled run gives what it was waiting on: who cancelled it, when, and
+        the run the stop started from. A run cancelled before its record kept them names nobody."""
+        error = run["error"] if isinstance(run.get("error"), dict) else {}
+        return {"decision": "cancelled", "by": error.get("by"), "at": error.get("at") or run.get("updatedAt"),
+                "root": error.get("stoppedWith") or run["runId"]}
 
     def keep_up(self, item, outcome, written):
         """Read item's run again after its file was written with outcome, and write what the run
@@ -2067,7 +2087,7 @@ class Engine:
                 pass
             self.write(path, item)
             self.keep_up(item, ("open", None), item)
-        except (OSError, ValueError, KeyError, TypeError, AttributeError) as err:
+        except (OSError, ValueError, KeyError, TypeError, AttributeError, RecursionError) as err:
             self.log(plain(f"what run {run['runId']} waits on couldn't be put back in the queue "
                            f"({type(err).__name__}: {err})"))
         else:
@@ -2081,11 +2101,12 @@ class Engine:
         One asked again since, under the same ID, and not answered then has none."""
         step = run["steps"].get(item["source"].get("step"), {})
         kept = [run.get("answers", {}).get(item["source"].get("ask"))]
-        for state in (step, *reversed(step.get("history", []))):
-            kept += [state.get("approval"), *reversed(state.get("earlierApprovals", []))]
+        for state in Engine.attempts(step):
+            earlier = state.get("earlierApprovals")
+            kept += [state.get("approval"), *reversed(earlier if isinstance(earlier, list) else [])]
         if item["id"] in Engine.unanswered(run):
             return None
-        return next((a for a in kept if a and a.get("id") == item["id"]), None)
+        return next((a for a in kept if isinstance(a, dict) and a.get("id") == item["id"]), None)
 
     def settled(self, path, item):
         """settle(path, item) for what decides on the item, or shows it alone. A run record or an item it can't
@@ -2667,13 +2688,14 @@ class Engine:
         pending = run.get("pending") or {}
         self.leave_unanswered(run, pending)
         run.update(status="cancelled", pending=None,
-                   error={"step": run.get("next"), "message": f"cancelled by {request['by']}"})
+                   error={"step": run.get("next"), "message": f"cancelled by {request['by']}",
+                          "by": request["by"], "at": request.get("at")})
         if request["root"] != run["runId"]:
             run["error"]["stoppedWith"] = request["root"]
         self.audit(run, "run.cancelled", step=run.get("next"), by=request["by"])
         self.save(run)
         if pending.get("id"):  # a cancel answers what the run was waiting on, so a late answer finds nothing
-            self.close_for_run(pending["id"], "answered", {"decision": "cancelled", **request})
+            self.close_for_run(pending["id"], "answered", self.cancelled(run))
         self.log(f"cancel {run['runId']}")
         return True
 
