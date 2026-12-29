@@ -184,7 +184,9 @@ which only settles that answer's queue item: it approves nothing. The run's `una
 lists the IDs of what it asked that no person has answered since. A step rolled back and run
 again can ask under an ID it used before, and an ask on that list, once cancelled or expired,
 isn't settled by the answer to the earlier one. A run from before the list was kept is settled
-by its steps' latest attempts, or by being cancelled or expiring, not by an earlier attempt's approval. `by`
+by its steps' latest attempts, or by being cancelled or expiring, not by an earlier attempt's approval.
+When an approval in the record can't be read, an earlier one under the same ID doesn't settle the
+item, since the later one may be a denial: the item is reported as one that can't be read. `by`
 is an actor ID, which should be opaque. A step that needs approval runs only once its
 `approval.decision` is `approved` and its `approval.id` is the approval ID the step would
 pause on now, so resuming a paused run never runs it, and an approval of anything else is
@@ -233,8 +235,9 @@ The engine keeps these rules:
    rollback past an effect with no compensation.
 
 A cancelled run ends in `cancelled`, with who cancelled it and when as its `error` (`by`,
-`at`), which its queue item is settled with. The request is kept apart from the record until
-a process applies it, so the save of a step in flight doesn't lose it: a paused run is
+`at`), which its queue item is settled with. That is only an item the run asked and nobody
+answered: one that names the run and isn't on its `unanswered` list stays open. The request
+is kept apart from the record until a process applies it, so the save of a step in flight doesn't lose it: a paused run is
 cancelled at once, and a working one before its next step, turn or delegation. The request
 is for the whole job: it is written for the run first, then
 for each delegate down the tree, and a run that ends with a request still on it hands the
