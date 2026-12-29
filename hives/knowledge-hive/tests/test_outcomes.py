@@ -122,7 +122,10 @@ class Outcomes(unittest.TestCase):
                      json.dumps(dict(denied, source=None)), json.dumps(dict(denied, source={"runId": 5})),
                      json.dumps(dict(denied, source={"runId": ""})), json.dumps(dict(denied, source={"runId": "run_a/b"})),
                      json.dumps(dict(denied, kind=None)), json.dumps(dict(denied, kind=["approval"])),
-                     json.dumps(dict(denied, kind="")), json.dumps(dict(denied, kind="aproval"))):
+                     json.dumps(dict(denied, kind="")), json.dumps(dict(denied, kind="aproval")),
+                     *(json.dumps(dict(denied, kind=kind, source=source)) for source in (denied["source"], None)
+                       for kind in outcomes.ITEM_SOURCE if kind != "approval"),
+                     json.dumps(dict(denied, kind="escalation", source={"runId": "run_a/b", "ask": "q"}))):
             with self.subTest(text=text[:40]):
                 queue = self.tmp / "queue"
                 queue.mkdir(exist_ok=True)
@@ -137,9 +140,11 @@ class Outcomes(unittest.TestCase):
                 self.assertIn("review_queue.py list --all names", said)  # and it does:
                 listed = subprocess.run([*listing, "list", "--all"], capture_output=True, text=True).stdout
                 self.assertRegex(listed, "(?m)^.*9{12}.*(malformed|unreadable)|^unreadable.*9{12}")
-        bad.write_text(json.dumps({"id": "x", "kind": "team", "status": None}))  # no approval of a run
-        out = self.run_report(ledger, results, [])
-        self.assertEqual((out["coverage"]["unreadQueueFiles"], out["totals"]["run"]["accepted"]), (0, 1))
+        for kind, needs in outcomes.ITEM_SOURCE.items():  # no approval of a run
+            if kind != "approval":
+                bad.write_text(json.dumps({"id": "x", "kind": kind, "status": None, "source": dict.fromkeys(needs, "run_a")}))
+                out = self.run_report(ledger, results, [])
+                self.assertEqual((out["coverage"]["unreadQueueFiles"], out["totals"]["run"]["accepted"]), (0, 1), kind)
         self.assertNotIn("queue file", "\n".join(outcomes.table(out)))
 
     def test_the_queue_is_read_as_the_engine_writes_it(self):
@@ -147,7 +152,7 @@ class Outcomes(unittest.TestCase):
         engine = importlib.util.module_from_spec(spec)
         with mock.patch.object(sys, "path", [str(HIVE.parent / "workflows-hive" / "scripts"), *sys.path]):
             spec.loader.exec_module(engine)
-        self.assertEqual(set(outcomes.QUEUE_KINDS), set(engine.ITEM_SOURCE))
+        self.assertEqual(outcomes.ITEM_SOURCE, engine.ITEM_SOURCE)
         self.assertEqual(outcomes.RUN_ID.pattern, engine.RUN_ID.pattern)
 
     def test_a_queue_folder_that_cant_be_listed_stops_the_report(self):

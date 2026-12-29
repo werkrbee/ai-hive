@@ -47,9 +47,11 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 import check_audit  # noqa: E402
 
 KINDS = ("eval", "run", "task")
-# The kinds of item the review queue knows, and what a run's ID looks like: ITEM_SOURCE and
-# RUN_ID in workflows-hive's run.py.
-QUEUE_KINDS = ("approval", "escalation", "drift", "team", "quality", "package")
+# What the source of each kind of item the review queue knows must hold, and what a run's ID
+# looks like: ITEM_SOURCE and RUN_ID in workflows-hive's run.py.
+ITEM_SOURCE = {"approval": ("runId", "step"), "escalation": ("runId", "ask"), "drift": ("passport", "version"),
+               "team": ("team", "version", "config", "use", "tenant"), "quality": ("quality", "version", "config", "use"),
+               "package": ("package", "version", "config", "use", "scope", "audience")}
 RUN_ID = re.compile(r"[A-Za-z0-9_-]{1,128}")
 UNIT = {"eval": "evaluation", "run": "run", "task": "task"}  # a piece of work
 OUTCOME = {"eval": "case", "run": "run", "task": "task"}  # one outcome of it
@@ -100,8 +102,9 @@ def lines(paths):
 def queue(path):
     """The review queue's items as they are on disk, read only and never settled (as
     agents-hive's roster.py reads it), and how many files may hold an approval that can't be
-    read: which run it is of can't be told. A folder that can't be listed stops the report, as
-    a ledger that can't be read does: what it holds would be missed."""
+    read: which run it is of can't be told. An item whose source isn't its kind's is one, since
+    it may be an approval whose kind was changed. A folder that can't be listed stops the report,
+    as a ledger that can't be read does: what it holds would be missed."""
     items, unread = [], 0
     if not path:
         return items, unread
@@ -117,11 +120,14 @@ def queue(path):
         except (OSError, ValueError, RecursionError):
             unread += 1
             continue
-        whole = isinstance(item, dict) and isinstance(item.get("source"), dict) and isinstance(item.get("status"), str)
-        kind = item.get("kind") if isinstance(item, dict) else None
-        run_id = item["source"].get("runId") if whole else None
-        named = isinstance(run_id, str) and RUN_ID.fullmatch(run_id)
-        if kind not in QUEUE_KINDS or (kind == "approval" and not named):
+        item = item if isinstance(item, dict) else {}
+        kind, source = item.get("kind"), item.get("source")
+        needs = ITEM_SOURCE.get(kind) if isinstance(kind, str) else None
+        sound = needs and isinstance(source, dict) and all(k in source for k in needs)
+        if sound and "runId" in needs:
+            sound = isinstance(source["runId"], str) and RUN_ID.fullmatch(source["runId"])
+        whole = isinstance(item.get("status"), str)
+        if not sound or (kind == "approval" and not whole):
             unread += 1
         elif whole:
             items.append(item)

@@ -1780,11 +1780,11 @@ class Engine:
     @staticmethod
     def attempts(step):
         """A step's state, then each earlier attempt at it, the latest first. A part that isn't
-        what the engine writes, as in a record edited by hand, holds no approval and is left out,
-        but the state always comes first."""
-        step = step if isinstance(step, dict) else {}
-        history = step.get("history")
-        return [step, *(old for old in reversed(history if isinstance(history, list) else []) if isinstance(old, dict))]
+        what the engine writes, as in a record edited by hand, keeps its place, as an attempt whose
+        approval can't be read."""
+        history = step.get("history", []) if isinstance(step, dict) else []
+        found = [step, *(reversed(history) if isinstance(history, list) else [history])]
+        return [state if isinstance(state, dict) else {"approval": "unreadable"} for state in found]
 
     @contextlib.contextmanager
     def queue_locked(self):
@@ -2039,9 +2039,12 @@ class Engine:
         the record holds no end to it."""
         if (run.get("pending") or {}).get("id") == item["id"]:
             return "open", None
+        listed = "unanswered" in run  # before given() adds the list to a run from before runs kept one
         if given := self.given(run, item):
             return "answered", given
-        if run["status"] == "cancelled":
+        # A cancel ends only what the run asked and nobody answered: any other item may be made up,
+        # or have an answer the record lost.
+        if run["status"] == "cancelled" and (not listed or item["id"] in run["unanswered"]):
             return "answered", self.cancelled(run)
         if run["status"] == "failed" and "expired unanswered" in (run.get("error") or {}).get("message", ""):
             return "expired", None
@@ -2098,15 +2101,28 @@ class Engine:
         """The answer run's record holds to item, or None. A step can be asked about more than
         once, as when it is amended or rolled back, so its earlier approvals are looked at too:
         an item whose file couldn't be updated when it was answered is still settled by its own.
-        One asked again since, under the same ID, and not answered then has none."""
-        step = run["steps"].get(item["source"].get("step"), {})
+        One asked again since, under the same ID, and not answered then has none. When a later
+        approval can't be read, it may be the item's own and a denial, so an earlier one doesn't
+        settle the item: that is a ValueError."""
         kept = [run.get("answers", {}).get(item["source"].get("ask"))]
-        for state in Engine.attempts(step):
-            earlier = state.get("earlierApprovals")
-            kept += [state.get("approval"), *reversed(earlier if isinstance(earlier, list) else [])]
+        for state in Engine.attempts(run["steps"].get(item["source"].get("step"), {})):
+            earlier = state.get("earlierApprovals", [])
+            earlier = reversed(earlier) if isinstance(earlier, list) else [None]
+            kept += [state.get("approval"), *("unreadable" if a is None else a for a in earlier)]  # never written as null
         if item["id"] in Engine.unanswered(run):
             return None
-        return next((a for a in kept if isinstance(a, dict) and a.get("id") == item["id"]), None)
+        unread = False
+        for answer in kept:  # the latest first
+            if answer is None:
+                continue
+            if not isinstance(answer, dict) or not isinstance(answer.get("id"), str) \
+                    or not check_audit.DIGEST.fullmatch(answer["id"]):
+                unread = True
+            elif answer["id"] == item["id"]:
+                if unread:
+                    raise ValueError("its run's record holds a later approval that can't be read")
+                return answer
+        return None
 
     def settled(self, path, item):
         """settle(path, item) for what decides on the item, or shows it alone. A run record or an item it can't

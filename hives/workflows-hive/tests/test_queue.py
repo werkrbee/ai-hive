@@ -480,9 +480,10 @@ class RunGoesOn(Base):
         old = {"steps": {"send": {"history": [{"approval": {"id": f"sha256:{n}"}} for n in (1, 2, 3)]}}}
         self.engine.leave_unanswered(old, {"id": "sha256:4"})  # it asks again before anything else reads the list
         self.assertEqual(old["unanswered"], [f"sha256:{n}" for n in (1, 2, 3, 4)])
-        old = {"steps": {"send": {"approval": {"id": "sha256:1", "by": "usr_2"},
-                                  "history": [{"approval": {"id": "sha256:1", "by": "usr_1"}}]}}}
-        self.assertEqual(self.engine.given(old, {"id": "sha256:1", "source": {"step": "send"}})["by"], "usr_2")
+        asked = "sha256:" + "1" * 64
+        old = {"steps": {"send": {"approval": {"id": asked, "by": "usr_2"},
+                                  "history": [{"approval": {"id": asked, "by": "usr_1"}}]}}}
+        self.assertEqual(self.engine.given(old, {"id": asked, "source": {"step": "send"}})["by"], "usr_2")
 
     def test_a_slow_reader_doesnt_write_an_old_outcome_over_a_new_one(self):
         def expire(run_id):
@@ -665,7 +666,13 @@ class RunGoesOn(Base):
         with mock.patch.object(self.engine, "close_for_run"):  # its file isn't updated, and the request is gone
             self.engine.cancel(run["runId"], by="usr_stops")
         self.assertIsNone(self.engine.stop_request(run["runId"]))
-        self.assertEqual(self.engine.item(run["pending"]["id"])["answer"]["by"], "usr_stops")
+        record = self.engine.record_path(run["runId"])
+        kept = json.loads(record.read_text())
+        self.assertRegex(kept["error"]["at"], r"^\d{4}-\d\d-\d\dT")
+        kept["error"]["at"] = "2030-01-02T03:04:05Z"  # not when the record was last saved
+        record.write_text(json.dumps(kept))
+        answer = self.engine.item(run["pending"]["id"])["answer"]
+        self.assertEqual((answer["by"], answer["at"]), ("usr_stops", "2030-01-02T03:04:05Z"))
         for error in ({"message": "cancelled by usr_stops"}, None):  # from before the record kept who
             self.assertEqual(self.engine.cancelled({"runId": "run_a", "updatedAt": "then", "error": error}),
                              {"decision": "cancelled", "by": None, "at": "then", "root": "run_a"})
@@ -680,6 +687,55 @@ class RunGoesOn(Base):
             self.engine.resume(child["runId"])
         answer = self.engine.item(asked)["answer"]
         self.assertEqual((answer["by"], answer["root"]), ("usr_stops", run["runId"]))
+
+    def test_a_cancelled_run_settles_only_what_it_asked(self):
+        run = self.engine.open("loop")
+        self.engine.cancel(run["runId"], by="usr_stops")
+        self.engine.resume(run["runId"])
+        made_up = {"id": "sha256:" + "9" * 64, "kind": "approval", "source": {"runId": run["runId"], "step": "s"},
+                   "agent": None, "present": {}, "createdAt": "2030-01-01T00:00:00Z", "expiresAt": None,
+                   "status": "open", "answer": None}
+        path = self.engine.item_path(made_up["id"])
+        path.write_text(json.dumps(made_up))
+        [item], unreadable = self.engine.readable_items()
+        self.assertEqual((item, unreadable, json.loads(path.read_text())), (made_up, [], made_up))
+        run = self.paused([BLAST])  # and one from before runs kept what is unanswered is still settled
+        with mock.patch.object(self.engine, "close_for_run"):
+            self.engine.cancel(run["runId"])
+        record = self.engine.record_path(run["runId"])
+        kept = json.loads(record.read_text())
+        del kept["unanswered"]
+        record.write_text(json.dumps(kept))
+        self.assertEqual(self.engine.item(run["pending"]["id"])["answer"]["decision"], "cancelled")
+
+    def test_an_earlier_approval_doesnt_settle_an_item_whose_later_answer_is_damaged(self):
+        def lose(name, value):
+            def damage(step):
+                step[name] = value
+            return damage
+        run = self.rolled_back()  # approved, then asked again under the same ID
+        asked, record = run["pending"]["id"], self.engine.record_path(run["runId"])
+        with mock.patch.object(self.engine, "close_for_run"):  # its file isn't updated
+            self.engine.deny(run["runId"], "no", by="usr_denies")
+        good = record.read_text()
+        for damage in (*(lose("approval", bad) for bad in ("x", 5, 0, [], {}, {"id": None}, {"id": asked[:-1]})),
+                       lose("earlierApprovals", 5), lose("earlierApprovals", [5]), lose("earlierApprovals", [None]),
+                       lambda step: step["history"].append("x")):
+            kept = json.loads(good)
+            step = kept["steps"]["send"]
+            damage(step)
+            if isinstance(step["approval"], dict) and step["approval"].get("id") == asked:
+                step["approval"] = None  # so that what is damaged is the latest there is
+            record.write_text(json.dumps(kept))
+            with self.subTest(step=step):
+                items, [unreadable] = self.engine.readable_items(None)
+                self.assertEqual(items, [])
+                self.assertIn("a later approval that can't be read", unreadable["problem"])
+                with self.assertRaisesRegex(engine.EngineError, "a later approval that can't be read"):
+                    self.engine.item(asked)
+                self.assertEqual(json.loads(self.engine.item_path(asked).read_text())["status"], "open")
+        record.write_text(good)
+        self.assertEqual(self.engine.item(asked)["answer"]["by"], "usr_denies")
 
     def test_a_record_with_a_damaged_history_can_still_be_answered(self):
         for old in (True, False):  # True: from before the run kept what is unanswered
@@ -699,11 +755,15 @@ class RunGoesOn(Base):
                         run = self.engine.approve(run["runId"], by="usr_1")
                     self.assertEqual(run["steps"]["send"]["status"], "completed")
                     self.assertEqual(self.engine.item(asked)["answer"]["by"], "usr_1")
-        history = [{"approval": {"id": "x", "by": by}} for by in ("usr_1", "usr_2")]
-        twice = {"unanswered": [], "steps": {"send": {"history": history}}}
-        self.assertEqual(self.engine.given(twice, {"id": "x", "source": {"step": "send"}})["by"], "usr_2")  # the latest
-        self.assertIsNone(self.engine.given({"unanswered": [], "steps": {"send": {"approval": "x"}}},
-                                            {"id": "x", "source": {"step": "send"}}))
+        item = {"id": "sha256:" + "1" * 64, "source": {"step": "send"}}
+        first, last = ({"id": item["id"], "by": by} for by in ("usr_1", "usr_2"))
+        for step in ({"history": [{"approval": first}, {"approval": last}]}, {"earlierApprovals": [first, last]},
+                     {"approval": last, "earlierApprovals": [first]},
+                     {"earlierApprovals": [last], "history": [{"approval": first}]}):
+            self.assertEqual(self.engine.given({"unanswered": [], "steps": {"send": step}}, item)["by"], "usr_2")
+        for step in ({"approval": "x"}, "x", None):  # with no earlier one to take for it
+            self.assertIsNone(self.engine.given({"unanswered": [], "steps": {"send": step}}, item))
+            self.assertEqual(self.engine.unanswered({"steps": {"send": step}}), [])
 
     def test_resume_logs_an_item_nested_too_deep_to_put_back(self):
         run = self.asks_to_send()
