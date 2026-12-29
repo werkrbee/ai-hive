@@ -10,7 +10,8 @@ its own rule for acceptance (DESIGN.md, "Accepted outcomes and their cost"):
         an accepted outcome, of the cases the suite has
   run   an entry's runId names a workflows-hive run; it is accepted when a result that
         passed names the run as evidence and no approval of the run in the queue was
-        denied or expired
+        denied or expired. While a queue file can't be read, a run that would be accepted
+        is awaiting instead, since that file may hold a denial of it
   task  an entry's taskId names an A2A task with no run, such as a hosted review; it is
         accepted when a result that passed names the task as evidence (for a review, the
         verdict stood), and not when one failed (a person overturned it)
@@ -91,17 +92,24 @@ def lines(paths):
 
 
 def queue(path):
-    """The review queue's items as they are on disk; read only, never settled (as
-    agents-hive's roster.py reads it)."""
-    items = []
+    """The review queue's items as they are on disk, read only and never settled (as
+    agents-hive's roster.py reads it), and how many files may hold an approval that can't be
+    read: which run it is of can't be told."""
+    items, unread = [], 0
     for f in sorted(Path(path).expanduser().glob("*.json")) if path and Path(path).expanduser().is_dir() else []:
         try:
             item = json.loads(check_audit.read_regular(f))
         except (OSError, ValueError, RecursionError):
+            unread += 1
             continue
-        if isinstance(item, dict) and isinstance(item.get("source"), dict) and isinstance(item.get("status"), str):
+        whole = isinstance(item, dict) and isinstance(item.get("source"), dict) and isinstance(item.get("status"), str)
+        kind = item.get("kind") if isinstance(item, dict) else None
+        named = whole and isinstance(item["source"].get("runId"), str)
+        if not isinstance(kind, str) or (kind == "approval" and not named):
+            unread += 1
+        elif whole:
             items.append(item)
-    return items
+    return items, unread
 
 
 def key(e):
@@ -144,8 +152,9 @@ def outcomes(results, items):
     return named, evals, approvals
 
 
-def judge(kind, ref, named, evals, approvals):
-    """(outcomes known, accepted, why) for one piece of work; known is 0 while it awaits one."""
+def judge(kind, ref, named, evals, approvals, unread=0):
+    """(outcomes known, accepted, why) for one piece of work; known is 0 while it awaits one.
+    unread is how many queue files couldn't be read (queue)."""
     if kind == "eval":
         e = evals.get(ref)
         if e is None:
@@ -161,6 +170,8 @@ def judge(kind, ref, named, evals, approvals):
         return 0, 0, "an approval of it has an answer that can't be read"
     if found is None:
         return 0, 0, "no result names it yet"
+    if found["outcome"] == "passed" and kind == "run" and unread:
+        return 0, 0, "a queue file that can't be read may hold a denial of it"
     if found["outcome"] == "passed":
         return 1, 1, "a result that passed names it" + (" (the verdict stood)" if kind == "task" else "")
     return 1, 0, f"a result that {found['outcome']} names it" + (" (overturned)" if kind == "task" else "")
@@ -208,7 +219,8 @@ def summary(units, judged):
 def report(ledgers, results, queue_dir=None, start=None, end=None):
     entries, unread_ledger = lines(ledgers)
     found, unread_results = lines(results)
-    named, evals, approvals = outcomes(found, queue(queue_dir))
+    items, unread_items = queue(queue_dir)
+    named, evals, approvals = outcomes(found, items)
     kept, undated = [], 0
     for e in entries:
         t = when(e.get("at"))
@@ -228,7 +240,7 @@ def report(ledgers, results, queue_dir=None, start=None, end=None):
         g["units"][k[0]].setdefault(k[1], []).append(e)
         totals[k[0]].setdefault(k[1], []).append(e)
         if k[1] not in judged[k[0]]:
-            judged[k[0]][k[1]] = judge(k[0], k[1], named, evals, approvals)
+            judged[k[0]][k[1]] = judge(k[0], k[1], named, evals, approvals, unread_items)
     seen = {}
     for g in groups.values():
         for kind in KINDS:
@@ -252,6 +264,7 @@ def report(ledgers, results, queue_dir=None, start=None, end=None):
                      for kind in KINDS for ref, (n, ok, why) in sorted(judged[kind].items())],
             "coverage": {"ledgers": len(ledgers), "results": len(results),
                          "queue": "read" if queue_dir else "not given",
+                         "unreadQueueFiles": unread_items,
                          "unreadLines": unread_ledger + unread_results, "undatedEntries": undated,
                          "note": "spend is the ledger's; an outcome is read only from the results and queue given"}}
 
@@ -307,6 +320,9 @@ def table(out):
     c = out["coverage"]
     if c["queue"] == "not given":
         text.append("coverage  queue not given: a run's open or denied approvals aren't read")
+    if c["unreadQueueFiles"]:
+        text.append(f"coverage  {plural(c['unreadQueueFiles'], 'queue file')} can't be read, so no run counts as "
+                    "accepted: workflows-hive's review_queue.py list names what to fix")
     if c["unreadLines"] or c["undatedEntries"]:
         text.append(f"coverage  {c['unreadLines']} lines unread, {c['undatedEntries']} ledger entries undated")
     return text + [f"note  {c['note']}"]

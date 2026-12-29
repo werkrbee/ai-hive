@@ -99,7 +99,8 @@ error, and the step never runs. The record keeps who answered, when and how. Who
 actor ID: `--by`, or `WORKFLOWS_HIVE_ACTOR` when `--by` is left out. Use an opaque one.
 The engine refuses an answer or a cancel without one, and one with a space or the shape of
 an email address, but it can't tell a name from an ID. `resume` never answers for you: a
-run restarted while paused stays paused.
+run restarted while paused stays paused. It does put what the run waits on back in the review
+queue when its file is missing, damaged or out of date.
 
 ```bash
 export WORKFLOWS_HIVE_ACTOR=usr_7f3a                                      # your opaque ID

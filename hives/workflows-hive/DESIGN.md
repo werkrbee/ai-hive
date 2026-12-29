@@ -183,7 +183,8 @@ amended step is asked about again, its last answer moves to the step's `earlierA
 which only settles that answer's queue item: it approves nothing. The run's `unanswered`
 lists the IDs of what it asked that no person has answered since. A step rolled back and run
 again can ask under an ID it used before, and an ask on that list, once cancelled or expired,
-isn't settled by the answer to the earlier one. `by`
+isn't settled by the answer to the earlier one. A run from before the list was kept is settled
+by its steps' latest attempts and its own end, not by an earlier attempt's approval. `by`
 is an actor ID, which should be opaque. A step that needs approval runs only once its
 `approval.decision` is `approved` and its `approval.id` is the approval ID the step would
 pause on now, so resuming a paused run never runs it, and an approval of anything else is
@@ -406,7 +407,10 @@ cost grows with the log, about 200 ms at 20,000 entries; only a person archives 
 The run record stays the source of truth for an approval or an escalation. The engine
 writes the item after the record, and reading the queue brings each open item up to date
 with its run: an item whose pause is past its expiry expires its run, and one its run
-answered some other way, such as by a cancel, is closed. An escalation's answer is kept in
+answered some other way, such as by a cancel, is closed. A reader takes no lock: once it has
+written an item it reads the run again, and writes what the run says now until the two agree.
+Resuming a run that waits puts its item back when the queue doesn't have it as the record does,
+as when the process stopped between the two writes. An escalation's answer is kept in
 the record under `answers`, keyed by its `ask` ID, with `text`, `by`, `at`, `via` and the
 item's `id`, and the run goes back to `working` for its loop. Answering drift writes a
 `drift.answered` entry to the audit log and closes the item; the promotion check that
