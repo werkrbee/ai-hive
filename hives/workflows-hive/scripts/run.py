@@ -1766,7 +1766,7 @@ class Engine:
         """The run's list of what it asked that no person has answered since. A run from before
         runs kept one starts with what its steps' earlier attempts were approved for, unless the
         step now holds that approval: whether it was asked again since can't be told, so that
-        approval settles nothing, and the run's own end does."""
+        approval settles nothing. A new answer does, or the run's being cancelled or expiring."""
         if "unanswered" not in run:
             steps = run["steps"].values()
             held = {(s.get("approval") or {}).get("id") for s in steps}
@@ -2061,7 +2061,7 @@ class Engine:
         try:
             path, item = self.item_path(pending["id"]), self.waiting_item(run)
             try:
-                if self.read_item(path) == item:
+                if json.dumps(self.read_item(path), sort_keys=True) == json.dumps(item, sort_keys=True):  # as changed
                     return
             except (OSError, ValueError, RecursionError):  # missing or damaged: the record has it whole
                 pass

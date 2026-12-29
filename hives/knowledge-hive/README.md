@@ -130,7 +130,7 @@ each case its last run met is accepted. A run is accepted when a result that pas
 it and no approval of it was denied or expired; while an approval of it is open, or has an
 answer that can't be read, it awaits an outcome. So does every run that would be accepted
 while a queue file can't be read, since that file may hold a denial; the report says how many
-there are, and workflows-hive's `review_queue.py list` names them. A task with no run, such as a hosted
+there are, and workflows-hive's `review_queue.py list --all` names them. A task with no run, such as a hosted
 review, is accepted when the caller records a result that passed naming it, meaning the
 verdict stood; a failed one means a person overturned it. Work no record has judged yet is
 awaiting an outcome, and its spend is shown apart. A ledger entry that names no work is

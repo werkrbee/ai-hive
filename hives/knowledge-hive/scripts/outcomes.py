@@ -322,7 +322,7 @@ def table(out):
         text.append("coverage  queue not given: a run's open or denied approvals aren't read")
     if c["unreadQueueFiles"]:
         text.append(f"coverage  {plural(c['unreadQueueFiles'], 'queue file')} can't be read, so no run counts as "
-                    "accepted: workflows-hive's review_queue.py list names what to fix")
+                    "accepted: workflows-hive's review_queue.py list --all names what to fix")
     if c["unreadLines"] or c["undatedEntries"]:
         text.append(f"coverage  {c['unreadLines']} lines unread, {c['undatedEntries']} ledger entries undated")
     return text + [f"note  {c['note']}"]

@@ -477,6 +477,9 @@ class RunGoesOn(Base):
         kept["steps"]["read"]["history"] = [{"approval": {"id": "sha256:1", "by": "usr_1"}}]
         record.write_text(json.dumps(kept))
         self.assertEqual(self.engine.approve(run["runId"], by="usr_2")["unanswered"], ["sha256:1"])
+        old = {"steps": {"send": {"history": [{"approval": {"id": f"sha256:{n}"}} for n in (1, 2, 3)]}}}
+        self.engine.leave_unanswered(old, {"id": "sha256:4"})  # it asks again before anything else reads the list
+        self.assertEqual(old["unanswered"], [f"sha256:{n}" for n in (1, 2, 3, 4)])
         old = {"steps": {"send": {"approval": {"id": "sha256:1", "by": "usr_2"},
                                   "history": [{"approval": {"id": "sha256:1", "by": "usr_1"}}]}}}
         self.assertEqual(self.engine.given(old, {"id": "sha256:1", "source": {"step": "send"}})["by"], "usr_2")
@@ -516,6 +519,50 @@ class RunGoesOn(Base):
                 if expected[0] == "open":
                     self.assertEqual(on_disk, self.engine.waiting_item(self.engine.load(run_id)))
 
+    def test_a_slow_reader_keeps_up_with_a_run_that_goes_on_twice(self):
+        run = self.asks_to_send()
+        asked, run_id = run["pending"]["id"], run["runId"]
+        with mock.patch.object(self.engine, "close_item", side_effect=OSError("stopped")):
+            self.engine.approve(run_id, by="usr_first")
+        reader = self.make(workflows_dir=self.tmp / "flows")
+        write = reader.write
+
+        def expire():
+            self.later = timedelta(days=8)
+            self.engine.resume(run_id)
+            self.later = timedelta(0)
+        ends = [expire, lambda: self.engine.approve(run_id, by="usr_second")]
+
+        def late(path, data):
+            if ends:
+                self.engine.rollback(run_id, "read", reason="again")
+                self.engine.resume(run_id)
+                ends.pop(0)()
+            write(path, data)
+        reader.write = late
+        self.assertEqual(reader.item(asked)["answer"]["by"], "usr_second")
+        self.assertEqual(json.loads(self.engine.item_path(asked).read_text())["answer"]["by"], "usr_second")
+
+    def test_a_slow_reader_writes_nothing_once_the_file_or_the_record_is_gone(self):
+        run = self.asks_to_send()
+        asked, path = run["pending"]["id"], self.engine.item_path(run["pending"]["id"])
+        item = json.loads(path.read_text())
+        path.unlink()
+        self.assertEqual(self.engine.keep_up(item, ("answered", {"by": "usr_first"}), None), item)
+        self.assertFalse(path.exists())  # someone took it out of the queue
+
+        self.engine.resume(run["runId"])
+        with mock.patch.object(self.engine, "close_item", side_effect=OSError("stopped")):
+            self.engine.approve(run["runId"], by="usr_first")
+        reader = self.make(workflows_dir=self.tmp / "flows")
+        write = reader.write
+
+        def late(p, data):
+            write(p, data)
+            self.engine.record_path(run["runId"]).unlink()
+        reader.write = late
+        self.assertEqual(reader.item(asked)["answer"]["by"], "usr_first")
+
     def test_a_reader_that_expires_a_run_doesnt_hide_what_it_asks_next(self):
         run = self.asks_to_send()
         asked, run_id = run["pending"]["id"], run["runId"]
@@ -552,6 +599,23 @@ class RunGoesOn(Base):
         self.assertEqual(self.engine.resume(run["runId"])["status"], "input_required")
         self.assertIn("couldn't be put back in the queue", "".join(lines))
         path.rmdir()
+
+    def test_resume_puts_back_a_file_that_only_looks_the_same(self):
+        run = self.paused([BLAST])
+        path = self.engine.item_path(run["pending"]["id"])
+        good = json.loads(path.read_text())
+        edited = json.loads(json.dumps(good))
+        edited["present"]["values"]["recipient count"] = 14.0  # to Python, equal to 14
+        path.write_text(json.dumps(edited))
+        self.engine.resume(run["runId"])
+        self.assertIs(type(json.loads(path.read_text())["present"]["values"]["recipient count"]), int)
+        elsewhere = self.tmp / "elsewhere.json"
+        elsewhere.write_text(json.dumps(good))
+        path.unlink()
+        path.symlink_to(elsewhere)
+        self.engine.resume(run["runId"])
+        self.assertFalse(path.is_symlink())
+        self.assertEqual((json.loads(path.read_text()), json.loads(elsewhere.read_text())), (good, good))
 
     def test_resume_doesnt_reopen_what_was_answered_meanwhile(self):
         run = self.asks_to_send()
