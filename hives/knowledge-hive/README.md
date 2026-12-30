@@ -180,7 +180,7 @@ knowledge-hive/
 │   ├── check_knowledge.py        # check a knowledge/ directory against the format
 │   ├── check_audit.py            # check an audit log's chain and end; the engine's writer
 │   └── outcomes.py               # cost per accepted outcome, from a ledger, results and the queue
-├── tests/                        # the audit log's rules, the verifier and the outcome report
+├── tests/                        # the audit log's rules, the verifier, the outcome report and the draft AI spend contracts
 ├── DESIGN.md                     # the format of each part
 ├── LICENSE
 └── README.md

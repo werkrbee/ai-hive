@@ -76,9 +76,18 @@ job. A role in one team says nothing about another. Someone with no role sees no
   up. If nobody knows how many people a figure covers, it is treated as fewer than five. The
   operator's job-by-job view needs the same limit before that role is used. Nor can the figure be
   worked out by subtraction. If a unit of 20 used $100 and its four-person team used $15, showing
-  "the other 16 used $85" gives the team away, so neither part is shown. The exceptions are
-  deliberate: people see their own jobs, a lead sees their own area, and an auditor sees their
-  assigned scope, on the record.
+  "the other 16 used $85" gives the team away, so neither part is shown. The same goes
+  for cost recorded on a wider level with no team named, because nobody knows how many people it
+  covers: a team inside that level is hidden too, so the cost can't be singled out. When counting
+  to five, people in no team are left out, because any cost of theirs is on the wider level itself.
+  The exceptions are deliberate: people see their own jobs, a lead sees their own area, and an
+  auditor sees their assigned scope, on the record.
+- **What counting people can't do.** These are known limits, and there may be others:
+  - It counts the people in teams, not who spent. If everyone else behind a figure spent nothing,
+    it equals the small group's cost, though the figure doesn't say so.
+  - Someone in two teams or projects is counted in each, so a hidden group can be smaller than it
+    looks. Avoiding that needs a count of different people, not a sum. Whoever builds this should
+    use one where people can be in several areas.
 
 ## How a request to see something is decided
 
@@ -184,7 +193,9 @@ With made-up customers, teams and people:
 2. A request covering A and B from someone with only A is refused whole.
 3. Someone has a real job ID and no role. Refused.
 4. Finance sees totals and no jobs. A four-person team appears only inside the level above, and
-   can't be worked out by subtraction.
+   can't be worked out by subtraction, from its neighbours or from the areas inside them. Nor can
+   cost recorded on a wider level with no team named. This holds within the limits listed under
+   Roles, and the made-up people are each in one team.
 5. A record with an email, a key, a prompt and an unknown field comes in. None is stored, and the
    report names the fields only.
 6. Copies expire. Every line of the ledger and audit log is still there, byte for byte.
@@ -192,6 +203,13 @@ With made-up customers, teams and people:
 8. The permission check fails to load. Everything is refused.
 9. An export over the row limit is refused and not quietly cut short.
 10. Content is requested under an exception that ended yesterday. Refused.
+
+Offline tests now cover all ten, in
+[`observability-hive/tests/test_ai_spend_privacy.py`](../../hives/observability-hive/tests/test_ai_spend_privacy.py).
+Only the parts that exist are tested as real code: stripping fields from incoming telemetry (5) and
+deleting old telemetry files (6). For the rest, the tests check a written-out copy of these rules,
+because there is no access control to test. In 5, the import drops the fields but its report doesn't
+name them yet.
 
 Passing these shows the rules work on made-up data. It doesn't show that a live sign-in system, a
 hosted database or a vendor's dashboard enforces them. Those are separate tests, each needing the
@@ -227,6 +245,9 @@ shown as out of date and not relied on.
 5. **Who approves a content exception?** *Recommended:* the product's owner and someone from
    outside the team that wants it.
 6. **Does counsel need to review retention** before real people's records are kept?
+7. **What if one person holds two roles that together give a small group away?** Someone who is
+   finance for a unit and leads its large team can subtract one from the other. *Recommended:*
+   check for this when a role is given, and don't give both. The tests don't cover it.
 
 ## What this doesn't do
 

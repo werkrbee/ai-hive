@@ -963,6 +963,25 @@ class ServerTest(unittest.TestCase):
         self.assertEqual(entry["tokenDetail"], {"input": 13000, "output": 500, "cacheRead": 10000,
                                                 "cacheWrite": 2000, "reasoning": 200})
 
+    def test_the_reporting_map_examples_come_out_of_the_real_parsers(self):
+        # Made-up replies the reporting map's own tests use too (docs/ai-spend/reporting-map.md).
+        path = REPO_ROOT / "hives/observability-hive/tests/fixtures/ai-spend/mapping.json"
+        cases = [c for c in json.loads(path.read_text(encoding="utf-8"))["producers"] if c["kind"] in ("direct", "hosted")]
+        self.assertEqual({c["api"] for c in cases}, {"messages", "chat-completions"})
+        for case in cases:
+            with self.subTest(case["name"]):
+                headers, body = {case["requestIdHeader"]: case["requestId"]}, case["body"]
+                if case["api"] == "messages":
+                    response = httpx.Response(200, headers=headers, json={
+                        **body, "content": [{"type": "text", "text": "{}"}]})
+                else:
+                    response = sse({"choices": [{"delta": {"content": "{}"}}]}, {**body, "choices": []}, headers=headers)
+                entry = self.line(self.replies(case["api"], response, publisher=case["publisher"]))
+                expect = case["expect"]
+                self.assertEqual({k: entry[k] for k in expect}, expect)
+                self.assertEqual("servedModel" in entry, "servedModel" in expect, "the name asked for is never copied")
+                self.assertEqual(entry["usage"], body["usage"])
+
     def test_a_fact_a_provider_leaves_out_is_missing_not_zero(self):
         facts = ("servedModel", "requestId", "cacheRead", "cacheWrite", "reasoning")
         silent = dict.fromkeys(facts, "not-exposed")

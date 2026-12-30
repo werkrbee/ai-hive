@@ -1,0 +1,41 @@
+{
+  "about": "Made-up producers for docs/ai-spend/reporting-map.md: a direct model call, a harness, a custom hosted agent and a product that sells credits, each with facts missing. The shapes of the direct call and the hosted agent are read by the real server's tests too. The harness and the credit product are neutral inventions, not any vendor's format.",
+  "producers": [
+    {
+      "name": "a direct model call that doesn't report reasoning",
+      "kind": "direct", "source": "the provider's reply", "api": "messages", "publisher": "Anthropic", "contractApi": "anthropic-messages",
+      "asked": "test-model", "requestIdHeader": "request-id", "requestId": "req_direct",
+      "body": { "model": "model-direct-2030", "usage": { "input_tokens": 1000, "cache_read_input_tokens": 10000, "cache_creation_input_tokens": 0, "output_tokens": 500 } },
+      "expect": {
+        "servedModel": "model-direct-2030", "requestId": "req_direct",
+        "tokens": 11500, "tokenDetail": { "input": 11000, "output": 500, "cacheRead": 10000, "cacheWrite": 0 },
+        "missing": { "reasoning": "not-exposed" }
+      }
+    },
+    {
+      "name": "a custom hosted agent behind a deployment name",
+      "kind": "hosted", "source": "the host's reply", "api": "chat-completions", "publisher": "Test Labs", "contractApi": "openai-chat-completions", "documented": false,
+      "asked": "our-fast-model", "requestIdHeader": "apim-request-id", "requestId": "0f1e-hosted",
+      "body": { "usage": { "prompt_tokens": 100, "completion_tokens": 20, "prompt_tokens_details": { "cached_tokens": 64 } } },
+      "expect": {
+        "requestId": "0f1e-hosted",
+        "tokens": 120, "tokenDetail": { "input": 100, "output": 20 },
+        "missing": { "servedModel": "not-exposed", "cacheRead": "not-collected", "cacheWrite": "not-exposed", "reasoning": "not-exposed" }
+      }
+    },
+    {
+      "name": "a harness that names a model but not which one answered",
+      "kind": "harness", "source": "the harness's own output", "asked": "model-menu-name", "session": "ses_1",
+      "body": { "model": "model-menu-name", "tokens": { "new": 200, "cacheRead": 800, "output": 50 }, "estimatedUsd": 0.0031 },
+      "expect": {
+        "tokens": 1050, "tokenDetail": { "input": 1000, "output": 50, "cacheRead": 800 }, "usd": 0.0031,
+        "missing": { "servedModel": "not-exposed", "requestId": "not-exposed", "cacheWrite": "not-exposed", "reasoning": "not-exposed" }
+      }
+    },
+    {
+      "name": "a product that reports only its own credits",
+      "kind": "credits", "source": "an administrator's report", "body": { "credits": 7 },
+      "expect": { "units": { "supplier-credits": 7 }, "missing": { "servedModel": "not-exposed", "requestId": "not-exposed", "tokens": "not-exposed", "usd": "not-exposed" } }
+    }
+  ]
+}
