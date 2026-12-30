@@ -26,9 +26,9 @@ probably cost.
 | **Actual** | What did it cost? | The accounts | No, it's history |
 
 A forecast is never permission. A low forecast doesn't raise a budget, and approving a forecast
-doesn't approve the spending or any action the job takes. A job that passes its high figure keeps
-running and its owner is told. Stopping work because of cost is left to budgets and the monthly
-ceiling.
+doesn't approve the spending or any action the job takes. A job that passes its high figure,
+counting what it spent on parts nobody forecast, keeps running and its owner is told. Stopping
+work because of cost is left to budgets and the monthly ceiling.
 
 ## What a forecast contains
 
@@ -73,6 +73,8 @@ forecast isn't revised once the job has ended.
 
 - Compare like with like: only the parts that both the forecast and the accounts cover. The rest
   is listed as "not forecast" or "not recorded".
+- Name what is missing on either side: use or a cost that was forecast but not recorded, or the
+  other way round, and a part that ran whose cost nobody knows.
 - Compare use before cost, so a price change isn't mistaken for a planning error.
 - Say which kind of cost the actual is (rate-card, provider-stated or invoiced).
 - Wait for late figures, or label the comparison provisional.
@@ -82,7 +84,7 @@ forecast isn't revised once the job has ended.
 ## Worked example
 
 Made up, prices included: $2 per million input tokens and $10 per million output. Offline tests
-check these figures.
+check these prices, the table and the figures below it against the made-up data they use.
 
 *Review a set of documents and suggest changes.*
 

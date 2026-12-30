@@ -6,12 +6,12 @@
     "id": "fc_1", "revision": 1, "job": "job_review", "scope": "Review a set of documents and suggest changes",
     "budgetUsd": 2.00, "reservedUsd": 2.00,
     "parts": [
-      { "name": "main model work", "usd": { "low": 0.08, "likely": 0.18, "high": 0.72 }, "tokens": { "low": 32000, "likely": 66000, "high": 264000 },
+      { "name": "main model work", "restsOn": "2, 3 or 6 turns; no caching assumed", "usd": { "low": 0.08, "likely": 0.18, "high": 0.72 }, "tokens": { "low": 32000, "likely": 66000, "high": 264000 },
         "madeFrom": { "low": { "input": 30000, "output": 2000 }, "likely": { "input": 60000, "output": 6000 }, "high": { "input": 240000, "output": 24000 } } },
-      { "name": "agent review", "usd": { "low": 0.02, "likely": 0.05, "high": 0.15 } },
-      { "name": "retries", "usd": { "low": 0.00, "likely": 0.02, "high": 0.18 } },
-      { "name": "document search tool", "unknown": "the supplier publishes no price" },
-      { "name": "a person's review", "units": { "unit": "minutes", "low": 10, "likely": 20, "high": 45 }, "unknown": "no hourly rate supplied" }
+      { "name": "agent review", "restsOn": "One review; two if it finds problems", "usd": { "low": 0.02, "likely": 0.05, "high": 0.15 } },
+      { "name": "retries", "restsOn": "None, one short turn or a quarter of the work", "usd": { "low": 0.00, "likely": 0.02, "high": 0.18 } },
+      { "name": "document search tool", "restsOn": "The supplier publishes no price", "unknown": "the supplier publishes no price" },
+      { "name": "a person's review", "restsOn": "No hourly rate supplied", "units": { "unit": "minutes", "low": 10, "likely": 20, "high": 45 }, "unknown": "no hourly rate supplied" }
     ]
   },
   "firstExpect": { "label": "known parts", "usd": { "low": 0.10, "likely": 0.25, "high": 1.05 }, "unknown": ["document search tool", "a person's review"], "mayPassBudget": false },
@@ -36,8 +36,8 @@
       { "name": "a person's review", "units": { "minutes": 25 } }
     ]
   },
-  "againstSecond": { "spent": 0.62, "overLikely": 0.12, "useOverLikely": { "main model work": { "tokens": 18000 }, "a person's review": { "minutes": -15 } }, "inside": true, "tellOwner": false, "notRecorded": ["document search tool"], "notForecast": [], "provisional": false, "countsForNext": true },
-  "againstFirst": { "spent": 0.62, "overLikely": 0.37, "useOverLikely": { "main model work": { "tokens": 84000 }, "a person's review": { "minutes": 5 } }, "inside": true, "tellOwner": false, "notRecorded": ["document search tool"], "notForecast": [], "provisional": false, "countsForNext": true },
+  "againstSecond": { "spent": 0.62, "overLikely": 0.12, "useOverLikely": { "main model work": { "tokens": 18000 }, "a person's review": { "minutes": -15 } }, "inside": true, "tellOwner": false, "notRecorded": ["document search tool"], "notForecast": [], "costUnknown": ["a person's review"], "useNotRecorded": {}, "useNotForecast": {}, "provisional": false, "countsForNext": true },
+  "againstFirst": { "spent": 0.62, "overLikely": 0.37, "useOverLikely": { "main model work": { "tokens": 84000 }, "a person's review": { "minutes": 5 } }, "inside": true, "tellOwner": false, "notRecorded": ["document search tool"], "notForecast": [], "costUnknown": ["a person's review"], "useNotRecorded": {}, "useNotForecast": {}, "provisional": false, "countsForNext": true },
   "priceChange": {
     "forecast": { "parts": [ { "name": "main model work", "usd": { "low": 0.08, "likely": 0.18, "high": 0.72 }, "tokens": { "low": 32000, "likely": 66000, "high": 264000 } } ] },
     "actual": { "outcome": "completed", "costKind": "rate-card", "parts": [ { "name": "main model work", "usd": 0.27, "tokens": 66000 } ] },

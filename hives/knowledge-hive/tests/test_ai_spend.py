@@ -121,8 +121,9 @@ class Jobs(Case):
 
     def test_what_names_no_business_unit_is_unattributed_not_dropped(self):
         a = CASES["attribution"]
-        self.assertEqual(spend.by(a["lines"], "team"), a["byTeam"])
-        self.assertEqual(spend.by(a["lines"], "businessUnit"), a["byBusinessUnit"])
+        self.assertEqual(spend.by(a["lines"], "team"), (a["byTeam"], []))
+        self.assertEqual(spend.by(a["lines"], "businessUnit"), (a["byBusinessUnit"], []))
+        self.assertEqual(spend.by([*a["lines"], a["late"]], "team"), (a["byTeam"], [a["late"]["id"]]))
 
     def test_the_owner_is_told_when_a_late_figure_passes_the_ceiling(self):
         c = CASES["ceiling"]
@@ -246,15 +247,47 @@ class Forecasts(Case):
         actual = copy.deepcopy(FORECAST["actual"])
         del actual["parts"][0]["usd"]
         got = spend.compare(FORECAST["second"], actual)
-        self.subset({"costNotRecorded": ["main model work"], "compared": ["agent review", "retries"],
-                     "spent": Decimal("0.17"), "provisional": True, "countsForNext": False,
-                     "useOverLikely": FORECAST["againstSecond"]["useOverLikely"]}, got)
+        self.subset({"costNotRecorded": ["main model work"], "costUnknown": ["a person's review"], "compared": ["agent review", "retries"],
+                     "spent": Decimal("0.17"), "provisional": True,
+                     "countsForNext": False, "useOverLikely": FORECAST["againstSecond"]["useOverLikely"]}, got)
 
     def test_a_cost_nobody_forecast_is_named_and_not_compared(self):
         actual = copy.deepcopy(FORECAST["actual"])
         actual["parts"].append({"name": "document search tool", "usd": 4})
         self.subset({"costNotForecast": ["document search tool"], "spent": Decimal("0.62"), "notRecorded": []},
                     spend.compare(FORECAST["second"], actual))
+
+    def test_use_that_only_one_side_has_is_named(self):
+        for name, change, expect in (
+                ("forecast in tokens, none recorded", {0: {"tokens": None}},
+                 {"useNotRecorded": {"main model work": ["tokens"]}, "provisional": True, "countsForNext": False}),
+                ("recorded in tokens, none forecast", {1: {"tokens": 900}},
+                 {"useNotForecast": {"agent review": ["tokens"]}, "provisional": False, "countsForNext": True}),
+                ("forecast in minutes, recorded in hours", {3: {"units": {"hours": 1}}},
+                 {"useNotRecorded": {"a person's review": ["minutes"]}, "useNotForecast": {"a person's review": ["hours"]},
+                  "provisional": True})):
+            actual = copy.deepcopy(FORECAST["actual"])
+            for i, new in change.items():
+                part = {**actual["parts"][i], **new}
+                actual["parts"][i] = {k: v for k, v in part.items() if v is not None}
+            with self.subTest(name):
+                self.subset(expect, spend.compare(FORECAST["second"], actual))
+
+    def test_a_part_that_ran_with_no_cost_on_either_side_is_named(self):
+        actual = copy.deepcopy(FORECAST["actual"])
+        actual["parts"] += [{"name": "document search tool"}, {"name": "an extra tool"}]
+        self.subset({"costUnknown": ["a person's review", "document search tool", "an extra tool"], "notRecorded": [],
+                     "notForecast": ["an extra tool"]}, spend.compare(FORECAST["second"], actual))
+
+    def test_the_owner_is_told_when_costs_nobody_forecast_pass_the_high_figure(self):
+        for usd, told in ((Decimal("1.48"), False), (Decimal("1.49"), True), (40, True)):  # 0.62 and 2.10 at most
+            actual = copy.deepcopy(FORECAST["actual"])
+            actual["parts"].append({"name": "an extra tool", "usd": usd})
+            self.subset({"tellOwner": told, "inside": True, "stops": False}, spend.compare(FORECAST["second"], actual))
+
+    def test_the_owner_is_told_when_the_parts_that_ran_pass_their_own_high_figures(self):
+        actual = {**FORECAST["actual"], "parts": [{"name": "agent review", "usd": Decimal("0.31")}]}
+        self.subset({"tellOwner": True, "inside": False}, spend.compare(FORECAST["second"], actual))
 
     def test_nothing_to_compare_is_not_inside_the_range(self):
         got = spend.compare(FORECAST["second"], {**FORECAST["actual"], "parts": []})
@@ -271,6 +304,7 @@ class Forecasts(Case):
         self.assertEqual(spend.likelihood([done] * least, least), least)
 
 
+PERSON = "a person's review"
 NUMBER = re.compile(r"\d[\d,]*(?:\.\d+)?")
 
 
@@ -314,14 +348,31 @@ class Documents(Case):
                     checked += len(numbers)
         self.assertGreater(checked, 40)
 
-    def test_the_forecast_table_is_the_first_forecast(self):
+    def test_the_forecast_example_prints_the_made_up_forecast(self):
         text = (DOCS / "forecast.md").read_text(encoding="utf-8").split("## Worked example")[1].split("\n## ")[0]
+        first, second, price = FORECAST["first"], FORECAST["second"], FORECAST["price"]
         rows = [[flat(c) for c in line.strip("|").split("|")] for line in text.splitlines() if line.startswith("|")][2:]
         want = [(p["name"], [f"${p['usd'][k]:.2f}" for k in spend.RANGE] if "usd" in p
-                 else [f"{p['units'][k]} min" for k in spend.RANGE] if "units" in p else ["unknown"] * 3)
-                for p in FORECAST["first"]["parts"]]
-        want.append(("known parts, dollars", [f"${FORECAST['firstExpect']['usd'][k]:.2f}" for k in spend.RANGE]))
-        self.assertEqual([(r[0].lower(), r[1:4]) for r in rows], want)
+                 else [f"{p['units'][k]} min" for k in spend.RANGE] if "units" in p else ["unknown"] * 3, p["restsOn"])
+                for p in first["parts"]]
+        want.append(("known parts, dollars", [f"${FORECAST['firstExpect']['usd'][k]:.2f}" for k in spend.RANGE],
+                     "Search and the person's time not included"))
+        self.assertEqual([(r[0].lower(), r[1:4], r[4]) for r in rows], want)
+        made = [first["parts"][0]["madeFrom"][k] for k in spend.RANGE]
+        low, likely, high = ((f"{m['input']:,}", f"{m['output']:,}") for m in made)
+        actual = {p["name"]: p for p in FORECAST["actual"]["parts"]}
+        last, before = FORECAST["againstSecond"], FORECAST["againstFirst"]
+        usd = [f"${FORECAST['secondExpect']['usd'][k]:.2f}" for k in spend.RANGE]
+        for sentence in (
+                f"${price['new']} per million input tokens and ${price['output']} per million output.",
+                f"Budget: ${first['budgetUsd']:.2f}, all of it reserved",
+                f"low is {low[0]} input and {low[1]} output tokens, likely {likely[0]} and {likely[1]}, high {high[0]} and {high[1]}.",
+                f'Revision {second["revision"]} says "{second["why"]}", with known parts of {usd[0]}, {usd[1]} and {usd[2]}.',
+                f"now above the ${second['budgetUsd']:.2f} budget",
+                f"cost ${last['spent']:.2f} at the rate card and took {actual[PERSON]['units']['minutes']} minutes",
+                f"Against revision {second['revision']} it is inside the range and ${last['overLikely']:.2f} over the likely figure.",
+                f"Against revision {first['revision']} it is ${before['overLikely']:.2f} over"):
+            self.assertIn(sentence, flat(text))
         after = text[text.index("Budget: "):]
         counts = {Decimal(FORECAST[k]["revision"]) for k in ("first", "second")}
         self.assertEqual(printed(after) - held(FORECAST) - counts, set())

@@ -84,6 +84,20 @@
       "price": "a", "usd": 0.0140, "unsure": ["cacheWrite", "extra", "reasoning"]
     },
     {
+      "name": "the provider's total is higher and it doesn't say what else it counted",
+      "api": "google-gemini",
+      "usage": { "promptTokenCount": 5000, "cachedContentTokenCount": 0, "candidatesTokenCount": 400, "totalTokenCount": 6000 },
+      "expect": { "detail": { "input": 5000, "output": 400, "cacheRead": 0 }, "total": 5400, "disagrees": true, "providerTotal": 6000, "leftOut": ["extra", "reasoning"], "missing": { "cacheWrite": "not-exposed", "reasoning": "not-exposed" } },
+      "price": "a", "usd": 0.0140, "unsure": ["cacheWrite", "extra", "reasoning"]
+    },
+    {
+      "name": "the provider's total agrees, so what it doesn't mention wasn't left out",
+      "api": "google-gemini",
+      "usage": { "promptTokenCount": 5000, "cachedContentTokenCount": 0, "candidatesTokenCount": 400, "totalTokenCount": 5400 },
+      "expect": { "detail": { "input": 5000, "output": 400, "cacheRead": 0 }, "total": 5400, "providerTotal": 5400, "missing": { "cacheWrite": "not-exposed", "reasoning": "not-exposed" } },
+      "price": "a", "usd": 0.0140, "unsure": ["cacheWrite"]
+    },
+    {
       "name": "another publisher's model answering through Chat Completions",
       "api": "openai-chat-completions", "documented": false,
       "usage": { "prompt_tokens": 100, "prompt_tokens_details": { "cached_tokens": 64 }, "completion_tokens": 20, "completion_tokens_details": { "reasoning_tokens": 9 } },
@@ -233,6 +247,7 @@
   "attribution": {
     "doc": "Team known, business unit not.",
     "lines": [ { "id": "ln_t1", "job": "j1", "team": "team-a", "usd": 5.00 }, { "id": "ln_t2", "job": "j2", "team": "team-b", "businessUnit": "unit-1", "usd": 1.00 } ],
+    "late": { "id": "ln_t3", "job": "j3", "team": "team-b" },
     "byTeam": { "team-a": 5, "team-b": 1 },
     "byBusinessUnit": { "unattributed": 5, "unit-1": 1 }
   },

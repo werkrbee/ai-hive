@@ -97,7 +97,9 @@ def view(world, grant, ask):
     if ask["view"] == "job":
         jobs, unowned, hidden = [j for j in world["jobs"] if j["id"] == ask["job"]], [], False
     elif role["reach"] == "own":
-        jobs = [j for j in jobs if mine(world, grant, j)]
+        own = [j for j in world["jobs"] if j["by"] == grant["who"]]
+        jobs = [j for j in own if mine(world, grant, j)]
+        hidden = hidden or len(jobs) < len(own)  # their own, but outside the scope of this role
     if ask["view"] == "export":
         first, last = date.fromisoformat(ask["from"]), date.fromisoformat(ask["to"])
         if not first <= last < year_after(first):
@@ -149,18 +151,22 @@ def alone(world, area):
     parent, least = world["areas"][area]["in"], world["policy"]["smallestGroup"]
     if (world["areas"][area]["people"] or 0) < least:
         return False
-    return parent is None or alone(world, parent) and area in shown(world["areas"], parent, least)
+    return parent is None or alone(world, parent) and area in shown(world, parent, least)
 
 
-def shown(areas, parent, least):
+def shown(world, parent, least):
     """Which areas directly inside parent may have their own figure. Whoever is left once those
     are taken from the parent's own figure must be nobody, or enough people: so when a small
     group is hidden, its smallest neighbours are hidden with it until there are enough. People in
-    the parent who are in none of its areas count as hidden too."""
+    the parent who are in none of its areas count as hidden too. So does cost recorded on the
+    parent itself, for a number of people nobody knows. Every job counts, whatever dates were
+    asked for, so that two requests can't be compared."""
+    areas = world["areas"]
     size = {a: v["people"] or 0 for a, v in areas.items() if v["in"] == parent}
     show = {a for a, n in size.items() if n >= least}
     rest = max(0, (areas[parent]["people"] or 0) - sum(size.values()))
-    while show and (len(show) < len(size) or rest) and rest + sum(n for a, n in size.items() if a not in show) < least:
+    direct = any(j["team"] == parent for j in world["jobs"])
+    while show and (len(show) < len(size) or rest or direct) and rest + sum(n for a, n in size.items() if a not in show) < least:
         show.remove(min(show, key=lambda a: (size[a], a)))
     return show
 

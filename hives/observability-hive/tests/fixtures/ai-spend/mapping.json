@@ -1,5 +1,5 @@
 {
-  "about": "Made-up producers for docs/ai-spend/reporting-map.md: a direct model call, a harness, a custom hosted agent and a product that sells credits, each with facts missing. The shapes of the first and third are read by the real server's tests too. The harness and the credit product are neutral inventions, not any vendor's format.",
+  "about": "Made-up producers for docs/ai-spend/reporting-map.md: a direct model call, a harness, a custom hosted agent and a product that sells credits, each with facts missing. The shapes of the direct call and the hosted agent are read by the real server's tests too. The harness and the credit product are neutral inventions, not any vendor's format.",
   "producers": [
     {
       "name": "a direct model call that doesn't report reasoning",

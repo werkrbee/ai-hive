@@ -61,7 +61,8 @@ def tokens(api, usage, documented=True):
     """A provider's usage in the common form. detail holds the two totals and the parts inside
     them; missing says why a part isn't there; providerTotal is the provider's own, and
     disagrees says it differs. leftOut names text that belongs in a total and was given, but
-    couldn't be read: the total is then at least that much. An API nobody has read the rules of
+    couldn't be read, or that wasn't given although the provider's total is higher: the total is
+    then at least that much. An API nobody has read the rules of
     gets no detail and no total. When documented is False, another publisher's model answered
     through Chat Completions: its two totals are kept, marked unconfirmed, and its parts aren't
     sorted into them."""
@@ -92,6 +93,9 @@ def tokens(api, usage, documented=True):
                 if kept.pop(p, None) is not None:
                     missing[p] = "not-collected"
     total = totals["input"] + totals["output"]
+    if own is not None and own > total:
+        left_out += ["extra"] if rule.get("extra") and extra is None else []
+        left_out += [p for p in rule["beside"] if missing.get(p) == "not-exposed"]
     return {**out, "detail": {**totals, **kept}, "total": total, "disagrees": own is not None and own != total,
             "leftOut": left_out, "unconfirmed": not documented}
 
@@ -231,15 +235,15 @@ def share(total, uses=None, amounts=None):
 
 
 def by(lines, field, records=()):
-    """Known cost by one attribution field, before any invoice. What doesn't name it is
-    unattributed, not dropped."""
+    """Known cost by one attribution field, before any invoice, and the lines whose cost isn't
+    known. What doesn't name the field is unattributed, not dropped."""
     each, out = costs(lines, records), {}
     for line in one_each(lines, "line").values():
         usd = each[line["id"]][0]
         if usd is not None:
             who = line.get(field, "unattributed")
             out[who] = out.get(who, Decimal(0)) + usd
-    return out
+    return out, sorted(i for i, (usd, _) in each.items() if usd is None)
 
 
 def passed_ceiling(lines, records, ceiling):
@@ -303,25 +307,34 @@ def revise(revisions, new, ended=False):
 
 def compare(f, actual):
     """One forecast against what happened, part by part: use first, then cost, each over only
-    what both cover, with everything else named. While a forecast part's cost is still to come,
-    the comparison is provisional."""
+    what both cover, with everything else named. While use or a cost that was forecast for a part
+    that ran is still to come, the comparison is provisional. costUnknown is what ran with no
+    cost on either side. The owner is told when the like-for-like cost, or everything the job is
+    known to have cost, passes the high figure."""
     ours, theirs = {p["name"]: p for p in f["parts"]}, {p["name"]: p for p in actual["parts"]}
     met = [n for n in ours if n in theirs]
-    use = {}
+    use, use_late, use_extra = {}, {}, {}
     for n in met:
         used = {**({"tokens": theirs[n]["tokens"]} if "tokens" in theirs[n] else {}), **theirs[n].get("units", {})}
         over = {unit: used[unit] - ranges["likely"] for unit, ranges in amounts(ours[n]).items() if unit in used}
         use.update({n: over} if over else {})
+        for out, first, second in ((use_late, amounts(ours[n]), used), (use_extra, used, amounts(ours[n]))):
+            out.update({n: sorted(set(first) - set(second))} if set(first) - set(second) else {})
     has = {n: (bool(ours[n].get("usd")), theirs[n].get("usd") is not None) for n in met}
     both = [n for n in met if has[n] == (True, True)]
     late = [n for n in met if has[n] == (True, False)]
     spent = sum((Decimal(theirs[n]["usd"]) for n in both), Decimal(0)) if both else None
     expect = {k: sum((Decimal(ours[n]["usd"][k]) for n in both), Decimal(0)) for k in RANGE}
-    provisional = bool(actual.get("pending") or late)
+    provisional = bool(actual.get("pending") or late or use_late)
+    everything = sum((Decimal(p["usd"]) for p in theirs.values() if p.get("usd") is not None), Decimal(0))
+    highs = [Decimal(p["usd"]["high"]) for p in ours.values() if p.get("usd")]
+    past = bool(both) and spent > expect["high"] or bool(highs) and everything > sum(highs)
     return {"compared": both, "spent": spent, "overLikely": spent - expect["likely"] if both else None,
             "useOverLikely": use, "inside": expect["low"] <= spent <= expect["high"] if both else None,
-            "tellOwner": bool(both) and spent > expect["high"], "stops": False, "costNotRecorded": late,
+            "tellOwner": past, "stops": False, "costNotRecorded": late,
             "costNotForecast": [n for n in met if has[n] == (False, True)],
+            "costUnknown": [n for n, p in theirs.items() if p.get("usd") is None and n not in late],
+            "useNotRecorded": use_late, "useNotForecast": use_extra,
             "notRecorded": sorted(n for n in ours if n not in theirs),
             "notForecast": sorted(n for n in theirs if n not in ours),
             "provisional": provisional, "costKind": actual["costKind"],

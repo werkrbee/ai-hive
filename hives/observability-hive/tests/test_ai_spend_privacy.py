@@ -76,9 +76,9 @@ class Access(unittest.TestCase):
     def test_no_small_group_can_be_worked_out_by_subtraction(self):
         """Nested made-up areas, asked about one at a time by finance for the whole House. For each
         figure given, take away every figure given for the areas inside it: whoever is left must be
-        nobody, or enough people."""
+        enough people, or nobody and no cost."""
         rng, least = random.Random(351), WORLD["policy"]["smallestGroup"]
-        some_left = some_deep = 0
+        some_left = some_deep = some_direct = 0
         for _ in range(1500):
             areas, people = {"house": {"in": None}}, {}
 
@@ -93,10 +93,13 @@ class Access(unittest.TestCase):
 
             grow("house", 0)
             world = {**WORLD, "areas": areas, "grants": [{"who": "usr_f", "role": "finance", "scope": "house"}]}
-            world["jobs"] = [{**WORLD["jobs"][0], "id": f"job_{a}", "team": a} for a in areas]
-            given = set()
+            wider = {v["in"] for v in areas.values()}
+            world["jobs"] = [{**WORLD["jobs"][0], "id": f"job_{a}", "team": a, "usd": rng.randint(1, 99)}
+                             for a in areas if a not in wider or rng.random() < 0.3]
+            given = {}
             for area in areas:
-                given |= {r["area"] for r in access.decide(world, "usr_f", {"view": "totals", "areas": [area]})["rows"]}
+                got = access.decide(world, "usr_f", {"view": "totals", "areas": [area]})
+                given.update({r["area"]: r["usd"] for r in got["rows"]})
 
             def nearest(area):
                 """The figures given closest below area, passing over areas with none."""
@@ -105,10 +108,12 @@ class Access(unittest.TestCase):
 
             for area in given:
                 left = people[area] - sum(people[a] for a in nearest(area))
-                self.assertTrue(left == 0 or left >= least, (area, areas, given))
+                cost = given[area] - sum(given[a] for a in nearest(area))
+                self.assertTrue(left >= least or left == cost == 0, (area, areas, given))
+                some_direct += area in wider and any(j["team"] == area for j in world["jobs"]) and bool(nearest(area))
                 some_left += 0 < left < people[area]
                 some_deep += area.count("-") >= 2
-        self.assertGreater(min(some_left, some_deep), 100, "the made-up areas are too easy")
+        self.assertGreater(min(some_left, some_deep, some_direct), 100, "the made-up areas are too easy")
 
     def test_a_hidden_level_isnt_given_away_by_the_areas_inside_it(self):
         areas = {"house": {"in": None, "people": 50}, "s": {"in": "house", "people": 3}, "m": {"in": "house", "people": 10},
@@ -118,6 +123,29 @@ class Access(unittest.TestCase):
         world = {**WORLD, "areas": areas, "jobs": jobs, "grants": [{"who": "usr_f", "role": "finance", "scope": "house"}]}
         got = access.decide(world, "usr_f", {"view": "totals", "areas": ["house", "l", "m1", "m2"]})
         self.assertEqual(got["rows"], [{"area": "house", "usd": 161}, {"area": "l", "usd": 100}])
+
+    def test_cost_recorded_on_a_wider_level_isnt_given_away_by_the_areas_inside_it(self):
+        """One job names the unit and no team. Showing both teams would leave its cost over."""
+        areas = {"u": {"in": None, "people": 20}, "t1": {"in": "u", "people": 9}, "t2": {"in": "u", "people": 11}}
+        lines = [("u", 15, "2030-03-02"), ("t1", 40, "2030-03-20"), ("t2", 30, "2030-03-20")]
+        jobs = [{**WORLD["jobs"][0], "id": t, "team": t, "usd": usd, "on": on} for t, usd, on in lines]
+        grants = [{"who": "usr_f", "role": "finance", "scope": "u"}]
+        world = {**WORLD, "house": "u", "areas": areas, "jobs": jobs, "grants": grants}
+        want = {"view": "totals", "areas": ["u", "t1", "t2"]}
+        got = access.decide(world, "usr_f", want)
+        self.assertEqual((got["rows"], got["folded"]), ([{"area": "u", "usd": 85}, {"area": "t2", "usd": 30}], ["t1"]))
+        # The same areas are hidden in an export whose dates leave that job out.
+        dates = {"view": "export", "purpose": "review", "from": "2030-03-10", "to": "2030-03-31"}
+        self.assertEqual(access.decide(world, "usr_f", {**want, **dates})["folded"], ["t1"])
+        got = access.decide({**world, "jobs": jobs[1:]}, "usr_f", want)
+        self.assertEqual((len(got["rows"]), got["folded"]), (3, []), "with no such job, nothing needs hiding")
+
+    def test_a_requester_is_told_when_their_own_job_is_left_out(self):
+        for left_out, jobs in ((True, ("job_a1", "job_away")), (True, ("job_a1", "job_stray")), (False, ("job_a1", "job_a2"))):
+            world = {**WORLD, "jobs": [j for j in WORLD["jobs"] if j["id"] in jobs]}
+            for view in ("totals", "jobs"):
+                got = access.decide(world, "usr_asker", {"view": view})
+                self.assertEqual((len(got["rows"]), got["partial"]), (1, left_out), (view, jobs))
 
     def test_when_the_check_cant_run_everything_is_refused(self):
         cases = [*WORLD["allowed"], *WORLD["refused"]]
