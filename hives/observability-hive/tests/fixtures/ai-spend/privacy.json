@@ -2,7 +2,7 @@
   "about": "Made-up people, teams, jobs and money for docs/ai-spend/privacy.md. No real person, customer or price is here. 'policy' is the contract's draft rules as data; it grants nothing to anyone.",
   "policy": {
     "version": "draft-2030-03-01",
-    "smallestGroup": 5, "exportDays": 366, "exportRows": 5, "exportsKeptDays": 7, "telemetryKeptDays": 30, "contentDays": 30,
+    "smallestGroup": 5, "exportRows": 5, "exportsKeptDays": 7, "telemetryKeptDays": 30, "contentDays": 30,
     "contentFields": ["prompt", "answer", "code"],
     "jobFields": ["id", "team", "on", "usd", "by"],
     "roles": {
@@ -48,6 +48,8 @@
     { "id": "job_e1", "team": "team-e", "on": "2030-03-04", "usd": 20, "likelyUsd": 20, "billedUsd": 20, "by": "usr_e", "requestId": "req_6" },
     { "id": "job_f1", "team": "team-f", "on": "2030-03-04", "usd": 5, "likelyUsd": 5, "billedUsd": 5, "by": "usr_f", "requestId": "req_7" },
     { "id": "job_z1", "team": "team-z", "on": "2030-03-04", "usd": 200, "likelyUsd": 200, "billedUsd": 200, "by": "usr_z", "requestId": "req_8" },
+    { "id": "job_away", "team": "team-z", "on": "2030-03-06", "usd": 77, "likelyUsd": 77, "billedUsd": 77, "by": "usr_asker", "requestId": "req_10" },
+    { "id": "job_stray", "team": null, "on": "2030-03-06", "usd": 3, "likelyUsd": 3, "billedUsd": 3, "by": "usr_asker", "requestId": "req_11" },
     { "id": "job_old", "team": null, "on": "2030-03-05", "usd": 7, "likelyUsd": 7, "billedUsd": 7, "by": null, "requestId": "req_9" }
   ],
   "refused": [
@@ -63,6 +65,8 @@
     { "proof": 3, "name": "a real job ID and no role", "who": "usr_nobody", "ask": { "view": "job", "job": "job_a1" } },
     { "proof": 3, "name": "a role claimed in the request", "who": "usr_nobody", "ask": { "view": "jobs", "areas": ["team-a"], "role": "auditor", "who": "usr_auditor" } },
     { "proof": 3, "name": "someone else's job in the asker's own team", "who": "usr_asker", "ask": { "view": "job", "job": "job_a2" } },
+    { "proof": 3, "name": "the asker's own job, for another customer", "who": "usr_asker", "ask": { "view": "job", "job": "job_away" } },
+    { "proof": 3, "name": "the asker's own job, naming no customer", "who": "usr_asker", "ask": { "view": "job", "job": "job_stray" } },
     { "proof": 4, "name": "finance asks for jobs", "who": "usr_finance", "ask": { "view": "jobs", "areas": ["unit-1"] } },
     { "proof": 4, "name": "finance asks for one job", "who": "usr_finance", "ask": { "view": "job", "job": "job_a1" } },
     { "name": "a requester asks for invoices", "who": "usr_asker", "ask": { "view": "invoices" } },
@@ -72,13 +76,15 @@
     { "name": "a view nobody defined", "who": "usr_auditor", "ask": { "view": "prompts", "areas": ["unit-1"] } },
     { "name": "an export with no purpose", "who": "usr_lead_a", "ask": { "view": "export", "areas": ["team-a"], "purpose": " ", "from": "2030-03-01", "to": "2030-03-31" } },
     { "name": "an export of more than a year", "who": "usr_lead_a", "ask": { "view": "export", "areas": ["team-a"], "purpose": "review", "from": "2029-01-01", "to": "2030-03-31" } },
+    { "name": "an export of a year and a day", "who": "usr_lead_a", "ask": { "view": "export", "areas": ["team-a"], "purpose": "review", "from": "2029-03-01", "to": "2030-03-01" } },
     { "name": "an export whose dates run backwards", "who": "usr_lead_a", "ask": { "view": "export", "areas": ["team-a"], "purpose": "review", "from": "2030-03-31", "to": "2030-03-01" } }
   ],
   "allowed": [
     { "name": "a lead's own team, however small", "who": "usr_lead_b", "ask": { "view": "totals", "areas": ["team-b"] }, "rows": [ { "area": "team-b", "usd": 15 } ], "partial": true },
     { "name": "a lead's jobs, without who asked", "who": "usr_lead_b", "ask": { "view": "jobs", "areas": ["team-b"] }, "rows": [ { "id": "job_b1", "team": "team-b", "on": "2030-03-03", "usd": 15 } ], "removed": ["billedUsd", "by", "likelyUsd", "requestId"], "logged": true },
     { "name": "a requester's own total", "who": "usr_asker", "ask": { "view": "totals" }, "rows": [ { "area": "own", "usd": 60 } ] },
-    { "name": "a requester's own job", "who": "usr_asker", "ask": { "view": "job", "job": "job_a1" }, "rows": [ { "id": "job_a1", "team": "team-a", "on": "2030-03-02", "usd": 60, "by": "usr_asker" } ], "logged": true },
+    { "name": "a requester's own job", "who": "usr_asker", "ask": { "view": "job", "job": "job_a1" }, "rows": [ { "id": "job_a1", "team": "team-a", "on": "2030-03-02", "usd": 60, "by": "usr_asker" } ], "logged": true, "partial": false },
+    { "name": "a requester's own jobs, only those in their scope", "who": "usr_asker", "ask": { "view": "jobs" }, "rows": [ { "id": "job_a1", "team": "team-a", "on": "2030-03-02", "usd": 60, "by": "usr_asker" } ], "logged": true },
     { "name": "finance sees a business unit", "who": "usr_finance", "ask": { "view": "totals", "areas": ["unit-1"] }, "rows": [ { "area": "unit-1", "usd": 100 } ] },
     { "proof": 4, "name": "a four-person team is folded into the unit, and so is the team that would give it away", "who": "usr_finance", "ask": { "view": "totals", "areas": ["team-a", "team-b"] }, "rows": [ { "area": "unit-1", "usd": 100 } ], "folded": ["team-a", "team-b"] },
     { "proof": 4, "name": "a team of unknown size takes its smallest neighbour with it", "who": "usr_finance", "ask": { "view": "totals", "areas": ["team-c", "team-d", "team-e", "team-f", "unit-2"] }, "rows": [ { "area": "team-c", "usd": 40 }, { "area": "team-d", "usd": 30 }, { "area": "unit-2", "usd": 95 } ], "folded": ["team-e", "team-f"] },
@@ -86,14 +92,19 @@
     { "proof": 4, "name": "and for invoice splits", "who": "usr_finance", "ask": { "view": "invoices", "areas": ["team-b"] }, "rows": [ { "area": "unit-1", "usd": 96 } ], "folded": ["team-b"], "logged": true },
     { "proof": 4, "name": "and for exports", "who": "usr_finance", "ask": { "view": "export", "areas": ["team-b"], "purpose": "review", "from": "2030-03-01", "to": "2030-03-10" }, "rows": [ { "area": "unit-1", "usd": 75 } ], "folded": ["team-b"], "logged": true },
     { "proof": 4, "name": "a small group with no wider level in scope gets no figure", "who": "usr_finance_b", "ask": { "view": "totals", "areas": ["team-b"] }, "rows": [], "folded": ["team-b"] },
-    { "name": "an auditor sees the coded ID, on the record", "who": "usr_auditor", "ask": { "view": "job", "job": "job_b1" }, "rows": [ { "id": "job_b1", "team": "team-b", "on": "2030-03-03", "usd": 15, "by": "usr_small" } ], "logged": true },
-    { "name": "only the whole House's auditor sees lines that name no customer", "who": "usr_chief_auditor", "ask": { "view": "totals", "areas": ["tenant-1"] }, "rows": [ { "area": "tenant-1", "usd": 195 }, { "area": null, "usd": 7 } ], "partial": false },
+    { "name": "an auditor sees the coded ID, on the record", "who": "usr_auditor", "ask": { "view": "job", "job": "job_b1" }, "rows": [ { "id": "job_b1", "team": "team-b", "on": "2030-03-03", "usd": 15, "by": "usr_small" } ], "logged": true, "partial": false },
+    { "name": "only the whole House's auditor sees lines that name no customer", "who": "usr_chief_auditor", "ask": { "view": "totals", "areas": ["tenant-1"] }, "rows": [ { "area": "tenant-1", "usd": 195 }, { "area": null, "usd": 10 } ], "partial": false },
+    { "name": "and is told when a list of jobs leaves those lines out", "who": "usr_chief_auditor", "ask": { "view": "jobs", "areas": ["team-b"] }, "rows": [ { "id": "job_b1", "team": "team-b", "on": "2030-03-03", "usd": 15, "by": "usr_small" } ], "logged": true, "partial": true },
+    { "name": "exactly a year is allowed", "who": "usr_lead_a", "ask": { "view": "export", "areas": ["team-a"], "purpose": "review", "from": "2029-03-03", "to": "2030-03-02" }, "rows": [ { "area": "team-a", "usd": 60 } ], "logged": true },
     { "name": "one of two roles is enough when it covers the whole request", "who": "usr_two_hats", "ask": { "view": "totals", "areas": ["team-c"] }, "rows": [ { "area": "team-c", "usd": 40 } ] }
   ],
-  "tooMany": { "who": "usr_auditor", "ask": { "view": "export", "areas": ["tenant-1"], "purpose": "yearly audit", "from": "2030-03-01", "to": "2030-03-31" }, "rows": 7 },
-  "exception": { "why": "a made-up failure", "fields": ["prompt"], "who": ["usr_auditor"], "removedFirst": ["emails"], "days": 7, "approvedBy": ["usr_owner", "usr_outside"], "ends": "2030-04-02" },
+  "tooMany": { "proof": 9, "who": "usr_auditor", "ask": { "view": "export", "areas": ["tenant-1"], "purpose": "yearly audit", "from": "2030-03-01", "to": "2030-03-31" }, "rows": 7 },
+  "exception": { "product": "product-1", "why": "a made-up failure", "fields": ["prompt"], "who": ["usr_auditor"], "removedFirst": ["emails"], "days": 7, "approvedBy": ["usr_owner", "usr_outside"], "ends": "2030-04-02" },
   "badExceptions": [
     { "name": "ended yesterday", "proof": 10, "change": { "ends": "2030-04-01" } },
+    { "name": "an end that isn't a date", "change": { "ends": "never" } },
+    { "name": "an end that isn't written as a date", "change": { "ends": "2030-4-1" } },
+    { "name": "another product's", "change": { "product": "product-2" } },
     { "name": "private reasoning", "change": { "fields": ["prompt", "reasoning"] } },
     { "name": "secrets", "change": { "fields": ["prompt", "credentials"] } },
     { "name": "tool results", "change": { "fields": ["prompt", "toolResult"] } },

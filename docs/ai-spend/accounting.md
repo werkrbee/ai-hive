@@ -125,8 +125,11 @@ Providers report this differently, so each needs its own rule:
 | OpenAI Chat Completions | Yes: its document calls cached tokens part of the prompt count | Yes |
 | Anthropic Messages | **No.** Add cache reads and cache writes to get the input | Yes |
 | Google Gemini | Yes | **No.** Add "thoughts" to the answer. Tool-use text is also separate |
-| Another publisher through one of these APIs | Unknown until its document is read. Keep its two totals, marked unconfirmed, and sort no parts into them | Same |
+| Another publisher through Chat Completions | Unknown until its document is read. Keep its two totals, marked unconfirmed, and sort no parts into them. *Decided 2026-12-30* | Same |
 | Any other API | Unknown until its document is read. Keep the raw numbers, make no total | Same |
+
+A reply through Anthropic Messages is sorted by that API's own rule, whoever made the model, as the
+server does today.
 
 If the provider's own total disagrees with ours, keep both and flag it. If a part is missing, the
 total can still be right (a provider's input total stands without its cached part), but the
@@ -202,7 +205,7 @@ How a line looks today, and what the same call would still add:
 |---|---|---|
 | Identity | `runId`, `step`, `taskId`, `requestId` | line ID, job, request, attempt, artifacts |
 | Model | `provider`, `api`, `model`, `servedModel` | host, biller, effort asked for and used |
-| Tokens | `tokens`, `tokenDetail` {input, output, cacheRead, cacheWrite, reasoning}, `usage`, `missing` | the same for other publishers, once their rules are read |
+| Tokens | `tokens`, `tokenDetail` {input, output, cacheRead, cacheWrite, reasoning}, `usage`, `missing` | the same for other publishers, once their rules are read; a mark for unconfirmed totals |
 | Money | `usd`, `basis` | price reference; separate evidence for tokens and dollars |
 | Attribution | `client`, `passport`, `capability` | customer, project, application, workload, team, business unit, purpose |
 
@@ -217,9 +220,10 @@ them, and its planning record should point to these accounts and not repeat them
 
 ## Worked examples
 
-All made up, prices included. Offline tests check every one against made-up cases in
+All made up, prices included. Each has a made-up case in
 [`knowledge-hive/tests/fixtures/ai-spend/`](../../hives/knowledge-hive/tests/fixtures/ai-spend/), and
-the server's tests check the token counts of the first two. The tests show that these rules agree
+a test fails if a figure printed here isn't in its case or worked out from it. The server's tests
+check the token counts of the first two. The tests show that these rules agree
 with each other and with today's ledger. They don't show that anything keeps these accounts yet.
 
 **Cached input and reasoning.** A provider reports 12,000 input tokens, 8,000 of them cached, and

@@ -69,21 +69,55 @@ class Access(unittest.TestCase):
                 if got["log"]:
                     self.assertEqual(set(got["log"]), LOG, "the log never repeats what was shown")
 
+    def test_the_whole_houses_auditor_can_list_every_job_and_is_told_it_is_complete(self):
+        got = access.decide(WORLD, "usr_chief_auditor", {"view": "jobs", "areas": ["house"]})
+        self.assertEqual(({r["id"] for r in got["rows"]}, got["partial"]), ({j["id"] for j in WORLD["jobs"]}, False))
+
     def test_no_small_group_can_be_worked_out_by_subtraction(self):
+        """Nested made-up areas, asked about one at a time by finance for the whole House. For each
+        figure given, take away every figure given for the areas inside it: whoever is left must be
+        nobody, or enough people."""
         rng, least = random.Random(351), WORLD["policy"]["smallestGroup"]
-        hidden_some = 0
-        for _ in range(3000):
-            sizes = [rng.choice([None, *range(1, 25)]) for _ in range(rng.randint(1, 6))]
-            outside = rng.choice([0, 0, rng.randint(1, 9)])
-            areas = {"unit": {"in": None, "people": sum(n or 3 for n in sizes) + outside}}
-            areas.update({f"t{i}": {"in": "unit", "people": n} for i, n in enumerate(sizes)})
-            show = access.shown(areas, "unit", least)
-            self.assertTrue(all(areas[a]["people"] >= least for a in show))
-            # Whoever is left when every shown team is taken from the unit's own figure.
-            left = areas["unit"]["people"] - sum(areas[a]["people"] for a in show)
-            self.assertTrue(left == 0 or left >= least or not show, (areas, show))
-            hidden_some += left > 0
-        self.assertGreater(hidden_some, 500)
+        some_left = some_deep = 0
+        for _ in range(1500):
+            areas, people = {"house": {"in": None}}, {}
+
+            def grow(area, depth):
+                inside = [f"{area}-{i}" for i in range(rng.randint(2, 4))] if depth < 3 and rng.random() < 0.8 else []
+                for child in inside:
+                    areas[child] = {"in": area}
+                    grow(child, depth + 1)
+                people[area] = sum(people[c] for c in inside) + (
+                    rng.choice([0, 0, 0, rng.randint(1, 9)]) if inside else rng.randint(1, 14))
+                areas[area]["people"] = people[area] if rng.random() < 0.9 else None
+
+            grow("house", 0)
+            world = {**WORLD, "areas": areas, "grants": [{"who": "usr_f", "role": "finance", "scope": "house"}]}
+            world["jobs"] = [{**WORLD["jobs"][0], "id": f"job_{a}", "team": a} for a in areas]
+            given = set()
+            for area in areas:
+                given |= {r["area"] for r in access.decide(world, "usr_f", {"view": "totals", "areas": [area]})["rows"]}
+
+            def nearest(area):
+                """The figures given closest below area, passing over areas with none."""
+                below = [a for a, v in areas.items() if v["in"] == area]
+                return [x for a in below for x in ([a] if a in given else nearest(a))]
+
+            for area in given:
+                left = people[area] - sum(people[a] for a in nearest(area))
+                self.assertTrue(left == 0 or left >= least, (area, areas, given))
+                some_left += 0 < left < people[area]
+                some_deep += area.count("-") >= 2
+        self.assertGreater(min(some_left, some_deep), 100, "the made-up areas are too easy")
+
+    def test_a_hidden_level_isnt_given_away_by_the_areas_inside_it(self):
+        areas = {"house": {"in": None, "people": 50}, "s": {"in": "house", "people": 3}, "m": {"in": "house", "people": 10},
+                 "l": {"in": "house", "people": 37}, "m1": {"in": "m", "people": 5}, "m2": {"in": "m", "people": 5}}
+        jobs = [{**WORLD["jobs"][0], "id": t, "team": t, "usd": usd} for t, usd in
+                (("s", 11), ("m1", 20), ("m2", 30), ("l", 100))]
+        world = {**WORLD, "areas": areas, "jobs": jobs, "grants": [{"who": "usr_f", "role": "finance", "scope": "house"}]}
+        got = access.decide(world, "usr_f", {"view": "totals", "areas": ["house", "l", "m1", "m2"]})
+        self.assertEqual(got["rows"], [{"area": "house", "usd": 161}, {"area": "l", "usd": 100}])
 
     def test_when_the_check_cant_run_everything_is_refused(self):
         cases = [*WORLD["allowed"], *WORLD["refused"]]
@@ -93,6 +127,9 @@ class Access(unittest.TestCase):
                 with self.subTest(broken=name, case=case["name"]):
                     got = ask(case, {**WORLD, **broken})
                     self.assertEqual((got["allowed"], got["message"]), (False, access.REFUSED))
+
+        for world in (None, {}, [], "x", {**WORLD, "policy": "x"}, {**WORLD, "grants": "x"}):
+            self.assertEqual(access.decide(world, "usr_auditor", cases[0]["ask"])["message"], access.REFUSED)
 
     def test_an_export_over_the_row_limit_is_refused_not_cut_short(self):
         case = WORLD["tooMany"]
@@ -112,13 +149,13 @@ class Access(unittest.TestCase):
 class Content(unittest.TestCase):
     def test_content_needs_a_current_complete_exception(self):
         today, good, policy = WORLD["now"][:10], WORLD["exception"], WORLD["policy"]
-        self.assertTrue(access.content(good, "usr_auditor", "prompt", today, policy))
+        self.assertTrue(access.content(good, "product-1", "usr_auditor", "prompt", today, policy))
         for who, field, exception in (("usr_lead_a", "prompt", good), ("usr_auditor", "answer", good),
                                       ("usr_auditor", "prompt", None), ("usr_auditor", "prompt", {})):
-            self.assertFalse(access.content(exception, who, field, today, policy))
+            self.assertFalse(access.content(exception, "product-1", who, field, today, policy))
         for case in WORLD["badExceptions"]:
             with self.subTest(case["name"]):
-                self.assertFalse(access.content({**good, **case["change"]}, "usr_auditor", "prompt", today, policy))
+                self.assertFalse(access.content({**good, **case["change"]}, "product-1", "usr_auditor", "prompt", today, policy))
 
     def test_no_text_cell_can_run_as_a_formula(self):
         for text in ("=1+1", "+1", "-1", "@SUM(A1)", " =1", "\t=1", "\r=1", "\n=1"):
@@ -128,7 +165,7 @@ class Content(unittest.TestCase):
 
 
 class RealTelemetry(unittest.TestCase):
-    """The parts of the contract that code already does."""
+    """The parts of the contract that code already does, and a late correction, which it doesn't."""
 
     def setUp(self):
         tmp = tempfile.TemporaryDirectory()
@@ -187,6 +224,27 @@ class RealTelemetry(unittest.TestCase):
 
 
 class Proofs(unittest.TestCase):
+    # The ten things the contract lists. Those with made-up cases mark them in the fixture; the
+    # rest name the test that shows them.
+    CASES = {1: 6, 2: 2, 3: 3, 4: 6, 9: 1, 10: 1}
+    TESTS = {5: (RealTelemetry, "test_an_email_a_key_a_prompt_and_an_unknown_field_are_never_stored"),
+             6: (RealTelemetry, "test_old_copies_expire_and_the_record_stays_byte_for_byte"),
+             7: (RealTelemetry, "test_a_late_correction_keeps_both_figures_and_changes_the_total_once"),
+             8: (Access, "test_when_the_check_cant_run_everything_is_refused")}
+
+    def test_each_of_the_ten_has_its_cases_or_its_test(self):
+        listed = (ROOT / "docs/ai-spend/privacy.md").read_text(encoding="utf-8")
+        listed = listed.split("## What must be proven offline")[1].split("\n## ")[0]
+        numbers = {int(line.split(".")[0]) for line in listed.splitlines() if line.split(".")[0].isdigit()}
+        self.assertEqual(numbers, set(self.CASES) | set(self.TESTS))
+        found = [c["proof"] for c in [*WORLD["refused"], *WORLD["allowed"], *WORLD["badExceptions"], WORLD["tooMany"]]
+                 if "proof" in c]
+        self.assertEqual(set(found), set(self.CASES))
+        for number, least in self.CASES.items():
+            self.assertGreaterEqual(found.count(number), least, number)
+        for where, name in self.TESTS.values():
+            self.assertTrue(callable(getattr(where, name)))
+
     def test_the_cases_follow_what_the_contract_decided(self):
         text = " ".join((ROOT / "docs/ai-spend/privacy.md").read_text(encoding="utf-8").split())
         p = WORLD["policy"]

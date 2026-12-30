@@ -184,7 +184,7 @@ With made-up customers, teams and people:
 2. A request covering A and B from someone with only A is refused whole.
 3. Someone has a real job ID and no role. Refused.
 4. Finance sees totals and no jobs. A four-person team appears only inside the level above, and
-   can't be worked out by subtraction.
+   can't be worked out by subtraction, from its neighbours or from the areas inside them.
 5. A record with an email, a key, a prompt and an unknown field comes in. None is stored, and the
    report names the fields only.
 6. Copies expire. Every line of the ledger and audit log is still there, byte for byte.

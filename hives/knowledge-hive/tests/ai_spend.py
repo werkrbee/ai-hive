@@ -60,44 +60,47 @@ def count(value):
 def tokens(api, usage, documented=True):
     """A provider's usage in the common form. detail holds the two totals and the parts inside
     them; missing says why a part isn't there; providerTotal is the provider's own, and
-    disagrees says it differs. atLeast is true when a part that belongs in a total was given but
-    couldn't be read. An API nobody has read the rules of gets no detail and no total. When
-    documented is False, another publisher's model answered through a documented API: its two
-    totals are kept, marked unconfirmed, and its parts aren't sorted into them."""
+    disagrees says it differs. leftOut names text that belongs in a total and was given, but
+    couldn't be read: the total is then at least that much. An API nobody has read the rules of
+    gets no detail and no total. When documented is False, another publisher's model answered
+    through Chat Completions: its two totals are kept, marked unconfirmed, and its parts aren't
+    sorted into them."""
     rule = APIS.get(api)
+    if not documented and api != "openai-chat-completions":
+        raise ContractError("only Chat Completions has a rule for another publisher's counts")
+    out = {"detail": None, "total": None, "providerTotal": None, "disagrees": False, "leftOut": [],
+           "unconfirmed": False, "missing": dict.fromkeys(PARTS, "not-collected")}
     if rule is None:
-        return {"detail": None, "total": None, "providerTotal": None, "disagrees": False, "atLeast": False,
-                "unconfirmed": False, "missing": dict.fromkeys(PARTS, "not-collected")}
+        return out
     given = {part: dig(usage, rule[part]) for part in PARTS}
     totals = {side: count(dig(usage, rule[side])) for side in ("input", "output")}
-    extra = dig(usage, rule.get("extra"))
+    own, extra = count(dig(usage, rule["total"])), dig(usage, rule.get("extra"))
     missing = {p: "not-exposed" if v is None else "not-collected" for p, v in given.items()
                if count(v) is None or not documented}
+    out.update(missing=missing, providerTotal=own)
     if None in totals.values():
-        return {"detail": None, "total": None, "providerTotal": count(dig(usage, rule["total"])), "disagrees": False,
-                "atLeast": False, "unconfirmed": False, "missing": missing}
-    at_least = extra is not None and count(extra) is None
+        return out
+    left_out = ["extra"] if extra is not None and count(extra) is None else []
     totals["input"] += count(extra) or 0
     for part in rule["beside"]:
         totals["output" if part == "reasoning" else "input"] += count(given[part]) or 0
-        at_least = at_least or missing.get(part) == "not-collected"
+        left_out += [part] if missing.get(part) == "not-collected" else []
     kept = {p: v for p, v in given.items() if p not in missing}
     for side, names in (("input", ("cacheRead", "cacheWrite")), ("output", ("reasoning",))):
         if sum(kept.get(p, 0) for p in names) > totals[side]:  # parts can't be larger than their total
             for p in names:
                 if kept.pop(p, None) is not None:
                     missing[p] = "not-collected"
-    total, own = totals["input"] + totals["output"], count(dig(usage, rule["total"]))
-    return {"detail": {**totals, **kept}, "total": total, "providerTotal": own,
-            "disagrees": own is not None and own != total, "atLeast": at_least, "unconfirmed": not documented,
-            "missing": missing}
+    total = totals["input"] + totals["output"]
+    return {**out, "detail": {**totals, **kept}, "total": total, "disagrees": own is not None and own != total,
+            "leftOut": left_out, "unconfirmed": not documented}
 
 
 def rate_card(counted, price):
     """Use times price. price gives dollars per million for new, cacheRead, cacheWrite and
     output. unpriced lists the kinds of token used that have no price: the figure is then what
-    is known, not a total. unsure lists the parts whose size isn't known, so their tokens were
-    charged as new input."""
+    is known, not a total. unsure lists the parts whose size isn't known: cached text was then
+    charged as new input, and text left out of a total wasn't charged at all."""
     d = counted["detail"]
     if d is None or price is None:
         return {"usd": None, "unpriced": ["all"], "unsure": []}
@@ -105,8 +108,8 @@ def rate_card(counted, price):
     use["new"] = d["input"] - use["cacheRead"] - use["cacheWrite"]
     unpriced = sorted(k for k, n in use.items() if n and k not in price)
     usd = sum(Decimal(n) * price[k] / MILLION for k, n in use.items() if k in price)
-    return {"usd": usd, "unpriced": unpriced,
-            "unsure": sorted(p for p in ("cacheRead", "cacheWrite") if p in counted["missing"])}
+    cached = {p for p in ("cacheRead", "cacheWrite") if p in counted["missing"]}
+    return {"usd": usd, "unpriced": unpriced, "unsure": sorted(cached | set(counted["leftOut"]))}
 
 
 # ---- What a job cost -----------------------------------------------------------------------
@@ -149,33 +152,44 @@ def costs(lines, records=()):
 
 
 def account(lines, records=()):
-    """What these lines cost: the known subtotal, the most it could be, and what is missing. An
-    invoice that covers only lines in view replaces their figures and is never added to them. One
-    that covers others too can't be split without a rule, so it is only listed."""
-    each, lines = costs(lines, records), one_each(lines, "line")
-    known = {i: usd for i, (usd, _) in each.items() if usd is not None}
-    out = {"known": sum(known.values(), Decimal(0)), "difference": None, "kinds": [], "notSplit": [], "elsewhere": [],
-           "units": {}}
-    covered = set()
-    for r in one_each(records, "record").values():
+    """What these lines cost: the known subtotal, the most it could be, and what is missing. The
+    kinds of cost describe the same spending, so one replaces another and is never added to it:
+    an invoice comes before what the provider stated, and that before the rate card. difference
+    is the replacements less the figures they replaced, or None when there was nothing to
+    compare. An invoice that also covers lines out of view can't be split without a rule, so it
+    is only listed."""
+    each, lines, records = costs(lines, records), one_each(lines, "line"), one_each(records, "record").values()
+    out = {"notSplit": [], "units": {}}
+    now, kind, gaps = {i: usd for i, (usd, _) in each.items()}, dict.fromkeys(lines, "rate-card"), []
+    bills = Decimal(0)
+    for r in records:
         if r["kind"] != "invoice" or not set(r["lines"]) & set(lines):
             continue
         if set(r["lines"]) - set(lines):
             out["notSplit"].append(r["id"])
             continue
-        if set(r["lines"]) & covered:
+        if any(kind[i] == "invoiced" for i in r["lines"]):
             raise ContractError(f"{r['id']} bills a line another invoice already bills")
-        covered |= set(r["lines"])
-        ours = sum((known.pop(i, Decimal(0)) for i in r["lines"]), Decimal(0))
-        out["difference"] = (out["difference"] or 0) + Decimal(r["usd"]) - ours
-        out["known"] += Decimal(r["usd"]) - ours
-    out["missing"] = sorted(i for i, (usd, _) in each.items() if usd is None and i not in covered)
+        ours = [now[i] for i in r["lines"]]
+        gaps.append(None if None in ours else Decimal(r["usd"]) - sum(ours))
+        kind.update(dict.fromkeys(r["lines"], "invoiced"))
+        bills += Decimal(r["usd"])
+    for r in records:
+        if r["kind"] != "provider-stated" or kind.get(r["line"]) in (None, "invoiced"):
+            continue
+        if kind[r["line"]] == "provider-stated":
+            raise ContractError(f"{r['id']} states a cost for {r['line']}, which already has a stated one")
+        gaps.append(None if now[r["line"]] is None else Decimal(r["usd"]) - now[r["line"]])
+        now[r["line"]], kind[r["line"]] = Decimal(r["usd"]), "provider-stated"
+    known = {i: usd for i, usd in now.items() if usd is not None and kind[i] != "invoiced"}
+    out["known"] = bills + sum(known.values(), Decimal(0))
+    out["difference"] = None if not gaps or None in gaps else sum(gaps)
+    out["missing"] = sorted(i for i, usd in now.items() if usd is None and kind[i] != "invoiced")
     limits = [each[i][1] for i in out["missing"]]
     out["atMost"] = None if None in limits else out["known"] + sum(limits, Decimal(0))
-    out["kinds"] = (["invoiced"] if covered else []) + (["rate-card"] if known else [])
+    used = {kind[i] for i in lines if i not in out["missing"]}
+    out["kinds"] = [k for k in ("invoiced", "provider-stated", "rate-card") if k in used]
     for line in lines.values():
-        if "recordedIn" in line:
-            raise ContractError(f"{line['id']} is a pointer, not a cost; give it as a step")
         for unit, n in line.get("units", {}).items():  # kept in its own unit, never as tokens or dollars
             out["units"][unit] = out["units"].get(unit, 0) + n
     out["complete"] = not out["missing"]
@@ -183,9 +197,13 @@ def account(lines, records=()):
 
 
 def job(name, lines, steps=(), records=()):
-    """A job with every helper under it, each line added once. A step that called a helper says
-    where its cost is recorded and carries no figure of its own."""
-    family, parents = {name}, {line["job"]: line.get("parent") for line in lines}
+    """A job with every helper under it, each line added once. A job's parent is known once any
+    of its lines names it. A step that called a helper says where its cost is recorded and
+    carries no figure of its own."""
+    family, parents = {name}, {}
+    for line in lines:
+        if line.get("parent") and parents.setdefault(line["job"], line["parent"]) != line["parent"]:
+            raise ContractError(f"{line['job']} names two different parents")
     while True:
         more = {j for j, p in parents.items() if p in family} - family
         if not more:
@@ -213,7 +231,8 @@ def share(total, uses=None, amounts=None):
 
 
 def by(lines, field, records=()):
-    """Known cost by one attribution field. What doesn't name it is unattributed, not dropped."""
+    """Known cost by one attribution field, before any invoice. What doesn't name it is
+    unattributed, not dropped."""
     each, out = costs(lines, records), {}
     for line in one_each(lines, "line").values():
         usd = each[line["id"]][0]
@@ -244,24 +263,32 @@ def fact(line, name):
 RANGE = ("low", "likely", "high")
 
 
+def amounts(part):
+    """A part's use by unit: tokens, and the product's or a person's own unit."""
+    own = part.get("units")
+    return {**({"tokens": part["tokens"]} if "tokens" in part else {}), **({own["unit"]: own} if own else {})}
+
+
 def forecast(f):
-    """A forecast's own figures: known parts added up, unknown parts named, and a warning when
-    the high figure passes the budget. No supportable part means no estimate, never the
-    reservation in its place."""
-    parts = f.get("parts", [])
+    """A forecast's own figures: known parts added up, parts with no cost named, and a warning
+    when the high figure passes the budget. If only use can be estimated, only use is given. With
+    neither there is no estimate, never the reservation in its place."""
+    parts, use = f.get("parts", []), {}
     for p in parts:
-        for ranges in (p.get("usd"), p.get("units")):
+        for ranges in (p.get("usd"), *amounts(p).values()):
             if ranges and not ranges["low"] <= ranges["likely"] <= ranges["high"]:
                 raise ContractError(f"{p['name']}: low, likely and high are out of order")
+        for unit, ranges in amounts(p).items():
+            use[unit] = {k: use.get(unit, {}).get(k, 0) + ranges[k] for k in RANGE}
     known = [p for p in parts if p.get("usd")]
-    unknown = [p["name"] for p in parts if not p.get("usd")]
-    out = {"unknown": unknown, "stops": False, "budget": f.get("budgetUsd"), "reservation": f.get("reservedUsd")}
+    out = {"unknown": [p["name"] for p in parts if not p.get("usd")], "use": use, "stops": False,
+           "budget": f.get("budgetUsd"), "reservation": f.get("reservedUsd"), "usd": None, "mayPassBudget": None}
     if not known:
-        if not f.get("whyNone"):
+        if not use and not f.get("whyNone"):
             raise ContractError("a forecast with no estimate must say why")
-        return {**out, "label": "no estimate", "usd": None, "mayPassBudget": None}
+        return {**out, "label": "use only" if use else "no estimate"}
     usd = {k: sum((Decimal(p["usd"][k]) for p in known), Decimal(0)) for k in RANGE}
-    return {**out, "label": "known parts" if unknown else "total", "usd": usd,
+    return {**out, "label": "known parts" if out["unknown"] else "total", "usd": usd,
             "mayPassBudget": f.get("budgetUsd") is not None and usd["high"] > f["budgetUsd"]}
 
 
@@ -275,19 +302,30 @@ def revise(revisions, new, ended=False):
 
 
 def compare(f, actual):
-    """One forecast against what happened, part by part, over only what both cover."""
+    """One forecast against what happened, part by part: use first, then cost, each over only
+    what both cover, with everything else named. While a forecast part's cost is still to come,
+    the comparison is provisional."""
     ours, theirs = {p["name"]: p for p in f["parts"]}, {p["name"]: p for p in actual["parts"]}
-    both = [n for n in ours if ours[n].get("usd") and theirs.get(n, {}).get("usd") is not None]
-    spent = sum((Decimal(theirs[n]["usd"]) for n in both), Decimal(0))
+    met = [n for n in ours if n in theirs]
+    use = {}
+    for n in met:
+        used = {**({"tokens": theirs[n]["tokens"]} if "tokens" in theirs[n] else {}), **theirs[n].get("units", {})}
+        over = {unit: used[unit] - ranges["likely"] for unit, ranges in amounts(ours[n]).items() if unit in used}
+        use.update({n: over} if over else {})
+    has = {n: (bool(ours[n].get("usd")), theirs[n].get("usd") is not None) for n in met}
+    both = [n for n in met if has[n] == (True, True)]
+    late = [n for n in met if has[n] == (True, False)]
+    spent = sum((Decimal(theirs[n]["usd"]) for n in both), Decimal(0)) if both else None
     expect = {k: sum((Decimal(ours[n]["usd"][k]) for n in both), Decimal(0)) for k in RANGE}
-    use = {n: theirs[n]["tokens"] - ours[n]["tokens"]["likely"] for n in both
-           if "tokens" in ours[n] and "tokens" in theirs[n]}
-    return {"compared": both, "spent": spent, "overLikely": spent - expect["likely"], "useOverLikely": use,
-            "inside": expect["low"] <= spent <= expect["high"], "tellOwner": spent > expect["high"], "stops": False,
+    provisional = bool(actual.get("pending") or late)
+    return {"compared": both, "spent": spent, "overLikely": spent - expect["likely"] if both else None,
+            "useOverLikely": use, "inside": expect["low"] <= spent <= expect["high"] if both else None,
+            "tellOwner": bool(both) and spent > expect["high"], "stops": False, "costNotRecorded": late,
+            "costNotForecast": [n for n in met if has[n] == (False, True)],
             "notRecorded": sorted(n for n in ours if n not in theirs),
             "notForecast": sorted(n for n in theirs if n not in ours),
-            "provisional": bool(actual.get("pending")), "costKind": actual["costKind"],
-            "countsForNext": actual["outcome"] == "completed" and not actual.get("pending")}
+            "provisional": provisional, "costKind": actual["costKind"],
+            "countsForNext": actual["outcome"] == "completed" and not provisional and bool(both or use)}
 
 
 def likelihood(past, least):

@@ -8,6 +8,7 @@ Standard library only. Run from the repo root:
 import copy
 import importlib.util
 import json
+import re
 import sys
 import tempfile
 import unittest
@@ -59,7 +60,7 @@ class Tokens(Case):
             with self.subTest(case["name"]):
                 got = spend.tokens(case["api"], case["usage"], case.get("documented", True))
                 own = got["providerTotal"]
-                self.assertEqual({"disagrees": False, "atLeast": False, "unconfirmed": False, "providerTotal": own,
+                self.assertEqual({"disagrees": False, "leftOut": [], "unconfirmed": False, "providerTotal": own,
                                   **case["expect"]}, got)
                 if got["detail"]:
                     self.assertEqual(got["total"], got["detail"]["input"] + got["detail"]["output"])
@@ -75,6 +76,11 @@ class Tokens(Case):
                     d, p = counted["detail"], CASES["prices"][case["price"]]["perMillion"]
                     self.assertEqual((d["input"] * p["new"] + d["output"] * p["output"]) / spend.MILLION,
                                      case["atFullPriceUsd"])
+
+    def test_only_chat_completions_has_a_rule_for_another_publishers_counts(self):
+        for api in set(spend.APIS) - {"openai-chat-completions"}:
+            with self.assertRaises(spend.ContractError):
+                spend.tokens(api, {}, documented=False)
 
     def test_no_price_is_unknown_not_free(self):
         counted = spend.tokens(CASES["tokens"][0]["api"], CASES["tokens"][0]["usage"])
@@ -193,7 +199,7 @@ class Forecasts(Case):
         part, price = FORECAST["first"]["parts"][0], FORECAST["price"]
         for k, use in part["madeFrom"].items():
             self.assertEqual(use["input"] + use["output"], part["tokens"][k])
-            self.assertEqual(spend.rate_card({"detail": use, "missing": {}}, price)["usd"], part["usd"][k])
+            self.assertEqual(spend.rate_card({"detail": use, "missing": {}, "leftOut": []}, price)["usd"], part["usd"][k])
 
     def test_a_forecast_never_changes_the_budget_or_stops_the_job(self):
         got = spend.forecast(FORECAST["second"])
@@ -233,6 +239,28 @@ class Forecasts(Case):
         with self.assertRaisesRegex(spend.ContractError, "must say why"):
             spend.forecast({**FORECAST["none"], "whyNone": ""})
 
+    def test_when_only_use_can_be_estimated_only_use_is_shown(self):
+        self.subset(FORECAST["useOnly"]["expect"], spend.forecast(FORECAST["useOnly"]["forecast"]))
+
+    def test_a_part_whose_cost_is_still_to_come_is_named_and_keeps_its_use(self):
+        actual = copy.deepcopy(FORECAST["actual"])
+        del actual["parts"][0]["usd"]
+        got = spend.compare(FORECAST["second"], actual)
+        self.subset({"costNotRecorded": ["main model work"], "compared": ["agent review", "retries"],
+                     "spent": Decimal("0.17"), "provisional": True, "countsForNext": False,
+                     "useOverLikely": FORECAST["againstSecond"]["useOverLikely"]}, got)
+
+    def test_a_cost_nobody_forecast_is_named_and_not_compared(self):
+        actual = copy.deepcopy(FORECAST["actual"])
+        actual["parts"].append({"name": "document search tool", "usd": 4})
+        self.subset({"costNotForecast": ["document search tool"], "spent": Decimal("0.62"), "notRecorded": []},
+                    spend.compare(FORECAST["second"], actual))
+
+    def test_nothing_to_compare_is_not_inside_the_range(self):
+        got = spend.compare(FORECAST["second"], {**FORECAST["actual"], "parts": []})
+        self.subset({"compared": [], "spent": None, "overLikely": None, "inside": None, "tellOwner": False,
+                     "countsForNext": False}, got)
+
     def test_a_range_out_of_order_is_refused(self):
         with self.assertRaisesRegex(spend.ContractError, "out of order"):
             spend.forecast({"parts": [{"name": "x", "usd": {"low": 2, "likely": 1, "high": 3}}]})
@@ -243,20 +271,61 @@ class Forecasts(Case):
         self.assertEqual(spend.likelihood([done] * least, least), least)
 
 
+NUMBER = re.compile(r"\d[\d,]*(?:\.\d+)?")
+
+
+def printed(text):
+    """Every number in a piece of a document. "$0.0140" and "0.014" are the same number."""
+    return {Decimal(n.replace(",", "").rstrip(".")) for n in NUMBER.findall(text)}
+
+
+def held(value):
+    """Every number anywhere in a case, whatever its sign."""
+    if isinstance(value, dict):
+        return set().union(*map(held, value.values()))
+    if isinstance(value, list):
+        return set().union(*map(held, value))
+    return {abs(Decimal(value))} if isinstance(value, (int, Decimal)) and not isinstance(value, bool) else set()
+
+
+def worked_out(case):
+    """What a printed example adds that its case doesn't hold: each worked out from the case."""
+    if case["doc"] == "Cached input and reasoning.":  # what counting the parts again would give
+        d = case["expect"]["detail"]
+        return {Decimal(sum(d.values()))}
+    if case["doc"] == "A helper.":  # what the helper and its own helper come to
+        return {spend.job(case["steps"][0]["recordedIn"], case["lines"])["known"]}
+    if case["doc"] == "A subscription.":  # what nobody claimed, and what each request added
+        return {Decimal(case["uses"]["all"] - sum(case["uses"]["by"].values())), Decimal(0)}
+    if case["doc"] == "An invoice.":  # what adding the two would wrongly give
+        return {case["expect"]["known"] + case["then"]["known"]}
+    return set()
+
+
 class Documents(Case):
-    def test_the_cases_give_the_figures_the_contracts_print(self):
+    def test_every_figure_a_worked_example_prints_is_in_its_case(self):
         checked = 0
         for case in [*CASES["tokens"], *CASES["jobs"], *CASES["shares"], CASES["attribution"]]:
             if "doc" in case:
-                text = example(case["doc"])
-                for figure in case["shown"]:
-                    self.assertIn(figure, text, case["doc"])
-                    checked += 1
-        self.assertGreater(checked, 15)
-        text = flat((DOCS / "forecast.md").read_text(encoding="utf-8"))
-        for key in ("firstShown", "secondShown", "actualShown"):
-            for figure in FORECAST[key]:
-                self.assertIn(figure, text)
+                with self.subTest(case["doc"]):
+                    numbers = printed(example(case["doc"]))
+                    prices = held(CASES["prices"][case["price"]]["perMillion"]) if "price" in case else set()
+                    self.assertEqual(numbers - held(case) - prices - worked_out(case), set())
+                    checked += len(numbers)
+        self.assertGreater(checked, 40)
+
+    def test_the_forecast_table_is_the_first_forecast(self):
+        text = (DOCS / "forecast.md").read_text(encoding="utf-8").split("## Worked example")[1].split("\n## ")[0]
+        rows = [[flat(c) for c in line.strip("|").split("|")] for line in text.splitlines() if line.startswith("|")][2:]
+        want = [(p["name"], [f"${p['usd'][k]:.2f}" for k in spend.RANGE] if "usd" in p
+                 else [f"{p['units'][k]} min" for k in spend.RANGE] if "units" in p else ["unknown"] * 3)
+                for p in FORECAST["first"]["parts"]]
+        want.append(("known parts, dollars", [f"${FORECAST['firstExpect']['usd'][k]:.2f}" for k in spend.RANGE]))
+        self.assertEqual([(r[0].lower(), r[1:4]) for r in rows], want)
+        after = text[text.index("Budget: "):]
+        counts = {Decimal(FORECAST[k]["revision"]) for k in ("first", "second")}
+        self.assertEqual(printed(after) - held(FORECAST) - counts, set())
+        self.assertGreater(len(printed(after)), 12)
 
     def test_every_worked_example_has_a_case(self):
         section = (DOCS / "accounting.md").read_text(encoding="utf-8").split("## Worked examples")[1].split("\n## ")[0]

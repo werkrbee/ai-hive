@@ -1,5 +1,5 @@
 {
-  "about": "Made-up cases for docs/ai-spend/accounting.md. Every price, ID, count and invoice is invented. 'shown' lists figures the contract's own worked example gives, so the two can't drift apart. 'open' names a decision the owner hasn't made; the case follows the recommendation and may change.",
+  "about": "Made-up cases for docs/ai-spend/accounting.md. Every price, ID, count and invoice is invented. 'doc' names the contract's worked example a case belongs to: every figure printed there must be in the case or worked out from it. 'open' names a decision the owner hasn't made; the case follows the recommendation and may change.",
   "contract": "draft",
   "prices": {
     "a": { "version": "made-up-1", "from": "2030-03-01", "currency": "USD", "perMillion": { "new": 2, "cacheRead": 0.20, "output": 10 } },
@@ -7,7 +7,7 @@
   },
   "tokens": [
     {
-      "name": "cached input and reasoning, both inside their totals", "doc": "Cached input and reasoning.", "shown": ["12,900", "$0.0186", "$0.0330"],
+      "name": "cached input and reasoning, both inside their totals", "doc": "Cached input and reasoning.",
       "api": "openai-responses",
       "usage": { "input_tokens": 12000, "input_tokens_details": { "cached_tokens": 8000, "cache_write_tokens": 0 }, "output_tokens": 900, "output_tokens_details": { "reasoning_tokens": 600 }, "total_tokens": 12900 },
       "expect": { "detail": { "input": 12000, "output": 900, "cacheRead": 8000, "cacheWrite": 0, "reasoning": 600 }, "total": 12900, "missing": {} },
@@ -21,7 +21,7 @@
       "price": "a", "usd": 0.0186
     },
     {
-      "name": "cached text reported beside the input", "doc": "The other way of reporting.", "shown": ["13,000", "13,500", "$0.0140"],
+      "name": "cached text reported beside the input", "doc": "The other way of reporting.",
       "api": "anthropic-messages",
       "usage": { "input_tokens": 1000, "cache_read_input_tokens": 10000, "cache_creation_input_tokens": 2000, "output_tokens": 500, "output_tokens_details": { "thinking_tokens": 200 } },
       "expect": { "detail": { "input": 13000, "output": 500, "cacheRead": 10000, "cacheWrite": 2000, "reasoning": 200 }, "total": 13500, "missing": {} },
@@ -66,7 +66,7 @@
       "name": "a cached count beside the input that can't be read makes the total a least",
       "api": "anthropic-messages",
       "usage": { "input_tokens": 1000, "cache_read_input_tokens": "lots", "cache_creation_input_tokens": 0, "output_tokens": 500, "output_tokens_details": { "thinking_tokens": 200 } },
-      "expect": { "detail": { "input": 1000, "output": 500, "cacheWrite": 0, "reasoning": 200 }, "total": 1500, "atLeast": true, "missing": { "cacheRead": "not-collected" } },
+      "expect": { "detail": { "input": 1000, "output": 500, "cacheWrite": 0, "reasoning": 200 }, "total": 1500, "leftOut": ["cacheRead"], "missing": { "cacheRead": "not-collected" } },
       "price": "b", "usd": 0.0070, "unsure": ["cacheRead"]
     },
     {
@@ -75,6 +75,13 @@
       "usage": { "input_tokens": 1000, "cache_read_input_tokens": 10000, "cache_creation_input_tokens": 2000, "output_tokens": 500, "output_tokens_details": { "thinking_tokens": 200 } },
       "expect": { "detail": { "input": 13000, "output": 500, "cacheRead": 10000, "cacheWrite": 2000, "reasoning": 200 }, "total": 13500, "missing": {} },
       "price": "a", "usd": 0.0090, "unpriced": ["cacheWrite"]
+    },
+    {
+      "name": "reasoning beside the answer, and tool-use text, that can't be read",
+      "api": "google-gemini",
+      "usage": { "promptTokenCount": 5000, "cachedContentTokenCount": 0, "toolUsePromptTokenCount": "some", "candidatesTokenCount": 400, "thoughtsTokenCount": -1, "totalTokenCount": 6100 },
+      "expect": { "detail": { "input": 5000, "output": 400, "cacheRead": 0 }, "total": 5400, "disagrees": true, "providerTotal": 6100, "leftOut": ["extra", "reasoning"], "missing": { "cacheWrite": "not-exposed", "reasoning": "not-collected" } },
+      "price": "a", "usd": 0.0140, "unsure": ["cacheWrite", "extra", "reasoning"]
     },
     {
       "name": "another publisher's model answering through Chat Completions",
@@ -93,7 +100,7 @@
   ],
   "jobs": [
     {
-      "name": "a retry", "doc": "A retry.", "shown": ["$0.0186", "$0.0686"],
+      "name": "a retry", "doc": "A retry.",
       "job": "job_retry",
       "lines": [
         { "id": "ln_r1", "job": "job_retry", "request": "rq_1", "attempt": 1, "outcome": "refused", "refusedUnbilled": true },
@@ -103,7 +110,7 @@
       "expect": { "known": 0.0186, "atMost": 0.0686, "missing": ["ln_r2"], "complete": false }
     },
     {
-      "name": "cancelled part-way", "doc": "Cancelled part-way.", "shown": ["$0.05"],
+      "name": "cancelled part-way", "doc": "Cancelled part-way.",
       "job": "job_stopped", "outcome": "cancelled", "artifacts": [],
       "lines": [
         { "id": "ln_c1", "job": "job_stopped", "outcome": "completed", "usd": 0.03 },
@@ -118,7 +125,7 @@
       "expect": { "known": 0.04, "atMost": 0.04, "missing": [], "complete": true }
     },
     {
-      "name": "a helper, and a helper's helper", "doc": "A helper.", "shown": ["$0.65"],
+      "name": "a helper, and a helper's helper", "doc": "A helper.",
       "job": "job_lead",
       "steps": [ { "step": "ask-helper", "recordedIn": "job_help" } ],
       "lines": [
@@ -130,7 +137,29 @@
       "expect": { "known": 0.65, "atMost": 0.65, "missing": [], "complete": true }
     },
     {
-      "name": "a late price", "doc": "A late price, for work outside any dollar ceiling.", "shown": ["4,000", "pending"],
+      "name": "a helper whose second line doesn't name its parent",
+      "job": "job_top",
+      "lines": [
+        { "id": "ln_g1", "job": "job_top", "usd": 0.40 },
+        { "id": "ln_g2", "job": "job_sub", "parent": "job_top", "usd": 0.20 },
+        { "id": "ln_g3", "job": "job_sub", "usd": 0.05 }
+      ],
+      "expect": { "known": 0.65, "atMost": 0.65, "missing": [], "complete": true }
+    },
+    {
+      "name": "a cost the provider stated, then an invoice", "open": "accounting 3",
+      "job": "job_stated",
+      "lines": [ { "id": "ln_s1", "job": "job_stated", "usd": 2.00 }, { "id": "ln_s2", "job": "job_stated", "usd": 1.00 } ],
+      "expect": { "known": 3.00, "atMost": 3.00, "missing": [], "complete": true, "kinds": ["rate-card"], "difference": null },
+      "records": [
+        { "id": "st_1", "kind": "provider-stated", "line": "ln_s1", "usd": 1.80, "report": "made-up admin report", "basis": "after discounts, before tax" },
+        { "id": "st_2", "kind": "provider-stated", "line": "ln_s2", "usd": 0.95, "report": "made-up admin report", "basis": "after discounts, before tax" },
+        { "id": "inv_4", "kind": "invoice", "period": "2030-03", "lines": ["ln_s2"], "usd": 0.90 }
+      ],
+      "then": { "known": 2.70, "atMost": 2.70, "missing": [], "complete": true, "kinds": ["invoiced", "provider-stated"], "difference": -0.30 }
+    },
+    {
+      "name": "a late price", "doc": "A late price, for work outside any dollar ceiling.",
       "job": "job_late",
       "lines": [ { "id": "ln_l1", "job": "job_late", "tokens": 4000 } ],
       "expect": { "known": 0, "atMost": null, "missing": ["ln_l1"], "complete": false },
@@ -149,7 +178,7 @@
       "then": { "known": 1.35, "atMost": 1.35, "missing": [], "complete": true }
     },
     {
-      "name": "an invoice for a month's lines", "doc": "An invoice.", "shown": ["$41.20", "$38.90", "$2.30"], "open": "accounting 3",
+      "name": "an invoice for a month's lines", "doc": "An invoice.", "open": "accounting 3",
       "job": "job_month",
       "lines": [ { "id": "ln_i1", "job": "job_month", "usd": 30.00 }, { "id": "ln_i2", "job": "job_month", "usd": 11.20 } ],
       "expect": { "known": 41.20, "atMost": 41.20, "missing": [], "complete": true, "kinds": ["rate-card"] },
@@ -162,7 +191,7 @@
       "lines": [ { "id": "ln_p1", "job": "job_part", "tokens": 100 }, { "id": "ln_p2", "job": "job_part", "usd": 1.00 } ],
       "expect": { "known": 1.00, "atMost": null, "missing": ["ln_p1"], "complete": false },
       "records": [ { "id": "inv_2", "kind": "invoice", "period": "2030-03", "lines": ["ln_p1"], "usd": 3.00 } ],
-      "then": { "known": 4.00, "atMost": 4.00, "missing": [], "complete": true, "kinds": ["invoiced", "rate-card"] }
+      "then": { "known": 4.00, "atMost": 4.00, "missing": [], "complete": true, "kinds": ["invoiced", "rate-card"], "difference": null }
     },
     {
       "name": "an invoice that also bills other jobs isn't split without a rule",
@@ -189,18 +218,20 @@
     { "name": "a correction that skips the latest figure", "error": "latest figure", "lines": [ { "id": "ln_1", "job": "j", "usd": 1 } ], "records": [ { "id": "r1", "kind": "correction", "line": "ln_1", "corrects": "ln_1", "usd": 2, "why": "x" }, { "id": "r2", "kind": "correction", "line": "ln_1", "corrects": "ln_1", "usd": 3, "why": "x" } ] },
     { "name": "a correction with no reason", "error": "must say why", "lines": [ { "id": "ln_1", "job": "j", "usd": 1 } ], "records": [ { "id": "r1", "kind": "correction", "line": "ln_1", "corrects": "ln_1", "usd": 2 } ] },
     { "name": "two invoices for one line", "error": "already bills", "lines": [ { "id": "ln_1", "job": "j", "usd": 1 } ], "records": [ { "id": "i1", "kind": "invoice", "lines": ["ln_1"], "usd": 1 }, { "id": "i2", "kind": "invoice", "lines": ["ln_1"], "usd": 1 } ] },
+    { "name": "two stated costs for one line", "error": "already has a stated one", "lines": [ { "id": "ln_1", "job": "j", "usd": 1 } ], "records": [ { "id": "s1", "kind": "provider-stated", "line": "ln_1", "usd": 1 }, { "id": "s2", "kind": "provider-stated", "line": "ln_1", "usd": 1 } ] },
+    { "name": "a helper with two parents", "error": "two different parents", "lines": [ { "id": "ln_1", "job": "h", "parent": "j", "usd": 1 }, { "id": "ln_2", "job": "h", "parent": "k", "usd": 1 } ] },
     { "name": "a step that copies its helper's figure", "error": "with no figure", "steps": [ { "step": "s", "recordedIn": "j", "usd": 1 } ], "lines": [ { "id": "ln_1", "job": "j", "usd": 1 } ] },
     { "name": "a step that points at no record", "error": "with no figure", "steps": [ { "step": "s", "recordedIn": "nowhere" } ], "lines": [ { "id": "ln_1", "job": "j", "usd": 1 } ] }
   ],
   "shares": [
-    { "name": "a subscription by recorded use", "doc": "A subscription.", "shown": ["$60, $90 and $50 left over"], "total": 200, "uses": { "all": 1000, "by": { "team-a": 300, "team-b": 450 } }, "expect": { "team-a": 60, "team-b": 90 }, "left": 50 },
-    { "name": "a shared report by agreed amounts", "doc": "A shared report.", "shown": ["$12.00", "$7.00", "$3.00", "$2.00 is left over"], "total": 12.00, "amounts": { "team-a": 7.00, "team-b": 3.00 }, "expect": { "team-a": 7, "team-b": 3 }, "left": 2 },
+    { "name": "a subscription by recorded use", "doc": "A subscription.", "total": 200, "uses": { "all": 1000, "by": { "team-a": 300, "team-b": 450 } }, "expect": { "team-a": 60, "team-b": 90 }, "left": 50 },
+    { "name": "a shared report by agreed amounts", "doc": "A shared report.", "total": 12.00, "amounts": { "team-a": 7.00, "team-b": 3.00 }, "expect": { "team-a": 7, "team-b": 3 }, "left": 2 },
     { "name": "what doesn't divide is left over", "total": 200, "uses": { "all": 3, "by": { "team-a": 1, "team-b": 1, "team-c": 1 } }, "expect": { "team-a": 66.66, "team-b": 66.66, "team-c": 66.66 }, "left": 0.02 },
     { "name": "shares above the cost", "total": 10, "amounts": { "team-a": 7, "team-b": 4 }, "error": "more than the cost" },
     { "name": "more use claimed than recorded", "total": 10, "uses": { "all": 5, "by": { "team-a": 6 } }, "error": "more use is claimed" }
   ],
   "attribution": {
-    "doc": "Team known, business unit not.", "shown": ["$5.00 unattributed"],
+    "doc": "Team known, business unit not.",
     "lines": [ { "id": "ln_t1", "job": "j1", "team": "team-a", "usd": 5.00 }, { "id": "ln_t2", "job": "j2", "team": "team-b", "businessUnit": "unit-1", "usd": 1.00 } ],
     "byTeam": { "team-a": 5, "team-b": 1 },
     "byBusinessUnit": { "unattributed": 5, "unit-1": 1 }
