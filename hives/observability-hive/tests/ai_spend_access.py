@@ -157,7 +157,8 @@ def alone(world, area):
 def members(world, area):
     """How many people could be behind an area's cost, as far as anyone knows: those in the
     smallest areas inside it. People in none of those don't count, because any cost of theirs is
-    recorded on the wider area itself, where it may be one person's."""
+    recorded on the wider area itself, where it may be one person's. Someone in two areas is
+    counted in both, a limit the contract states: headcounts alone can't show it."""
     people = world["areas"][area]["people"] or 0
     inside = [a for a, v in world["areas"].items() if v["in"] == area]
     return min(people, sum(members(world, a) for a in inside)) if inside else people

@@ -78,7 +78,7 @@ class Access(unittest.TestCase):
         figure given, take away every figure given for the areas inside it: if an area is hidden or
         any cost is left, enough people must be in the hidden areas. People who are in none of the
         smallest areas don't count, because any cost of theirs is on a wider level itself.
-        Otherwise whoever is left must be nobody, or enough people."""
+        Otherwise whoever is left must be nobody, or enough people. Each person is in one area only."""
         rng, least = random.Random(351), WORLD["policy"]["smallestGroup"]
         some_left = some_deep = some_direct = 0
         for _ in range(1500):
