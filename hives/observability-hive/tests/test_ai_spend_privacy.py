@@ -75,13 +75,14 @@ class Access(unittest.TestCase):
 
     def test_no_small_group_can_be_worked_out_by_subtraction(self):
         """Nested made-up areas, asked about one at a time by finance for the whole House. For each
-        figure given, take away every figure given for the areas inside it: whoever is left must be
-        enough people, or nobody and no cost. Cost recorded on a level itself may be one person's,
-        so enough people must be in hidden areas beside it."""
+        figure given, take away every figure given for the areas inside it: if an area is hidden or
+        any cost is left, enough people must be in the hidden areas. People who are in none of the
+        smallest areas don't count, because any cost of theirs is on a wider level itself.
+        Otherwise whoever is left must be nobody, or enough people."""
         rng, least = random.Random(351), WORLD["policy"]["smallestGroup"]
         some_left = some_deep = some_direct = 0
         for _ in range(1500):
-            areas, people = {"house": {"in": None}}, {}
+            areas, people, placed = {"house": {"in": None}}, {}, {}
 
             def grow(area, depth):
                 inside = [f"{area}-{i}" for i in range(rng.randint(2, 4))] if depth < 3 and rng.random() < 0.8 else []
@@ -90,6 +91,7 @@ class Access(unittest.TestCase):
                     grow(child, depth + 1)
                 people[area] = sum(people[c] for c in inside) + (
                     rng.choice([0, 0, 0, rng.randint(1, 9)]) if inside else rng.randint(1, 14))
+                placed[area] = sum(placed[c] for c in inside) if inside else people[area]
                 areas[area]["people"] = people[area] if rng.random() < 0.9 else None
 
             grow("house", 0)
@@ -110,14 +112,40 @@ class Access(unittest.TestCase):
             for area in given:
                 left = people[area] - sum(people[a] for a in nearest(area))
                 cost = given[area] - sum(given[a] for a in nearest(area))
-                self.assertTrue(left >= least or left == cost == 0, (area, areas, given))
-                if nearest(area) and any(j["team"] == area for j in world["jobs"]):
-                    beside = sum(people[a] for a, v in areas.items() if v["in"] == area and a not in given)
-                    self.assertGreaterEqual(beside, least, (area, areas, given))
-                    some_direct += 1
+                self.assertGreaterEqual(placed[area], least, (area, areas))
+                self.assertTrue(area == "house" or areas[area]["in"] in given, "every level above has its figure")
+                hidden = [a for a, v in areas.items() if v["in"] == area and a not in given]
+                if nearest(area) and (hidden or cost):
+                    self.assertGreaterEqual(sum(placed[a] for a in hidden), least, (area, areas, given))
+                    some_direct += any(j["team"] == area for j in world["jobs"])
+                else:
+                    self.assertTrue(left == 0 or left >= least, (area, areas, given))
                 some_left += 0 < left < people[area]
                 some_deep += area.count("-") >= 2
         self.assertGreater(min(some_left, some_deep, some_direct), 100, "the made-up areas are too easy")
+
+    def test_people_in_no_team_dont_cover_a_small_one(self):
+        """The contract's own example, with more people in the unit who are in no team."""
+        for extra in (0, 1, 4, 5, 40):
+            areas = copy.deepcopy(WORLD["areas"])
+            for area in ("house", "tenant-1", "unit-1"):
+                areas[area]["people"] += extra
+            for view, unit in (("totals", 100), ("forecasts", 90), ("invoices", 96)):
+                ask_for = {"view": view, "areas": ["unit-1", "team-a", "team-b"]}
+                got = access.decide({**WORLD, "areas": areas}, "usr_finance", ask_for)
+                self.assertEqual((got["rows"], got["folded"]), ([{"area": "unit-1", "usd": unit}], ["team-a", "team-b"]))
+
+    def test_a_level_is_as_small_as_the_teams_inside_it(self):
+        """Seven people, two of them in the only team: the level's cost would be that team's."""
+        areas = {"house": {"in": None, "people": 27}, "u": {"in": "house", "people": 7}, "t": {"in": "u", "people": 2},
+                 "v": {"in": "house", "people": 8}, "w": {"in": "house", "people": 12}}
+        jobs = [{**WORLD["jobs"][0], "id": t, "team": t, "usd": usd} for t, usd in (("t", 11), ("v", 20), ("w", 30))]
+        world = {**WORLD, "areas": areas, "jobs": jobs, "grants": [{"who": "usr_f", "role": "finance", "scope": "house"}]}
+        got = access.decide(world, "usr_f", {"view": "totals", "areas": ["house", "u", "t", "v", "w"]})
+        self.assertEqual((got["rows"], got["folded"]), ([{"area": "house", "usd": 61}, {"area": "w", "usd": 30}], ["u", "t", "v"]))
+        areas = {"house": {"in": None, "people": 7}, "t": {"in": "house", "people": 2}}
+        got = access.decide({**world, "areas": areas, "jobs": jobs[:1]}, "usr_f", {"view": "totals", "areas": ["house", "t"]})
+        self.assertEqual((got["rows"], got["folded"]), ([], ["house", "t"]), "nor does the widest level get a figure")
 
     def test_a_hidden_level_isnt_given_away_by_the_areas_inside_it(self):
         areas = {"house": {"in": None, "people": 50}, "s": {"in": "house", "people": 3}, "m": {"in": "house", "people": 10},

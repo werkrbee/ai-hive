@@ -149,26 +149,34 @@ def alone(world, area):
     inside levels that all have figures of their own. Without the last, a hidden level could be
     added up from the areas inside it. The answer is the same whoever asks."""
     parent, least = world["areas"][area]["in"], world["policy"]["smallestGroup"]
-    if (world["areas"][area]["people"] or 0) < least:
+    if members(world, area) < least:
         return False
     return parent is None or alone(world, parent) and area in shown(world, parent, least)
 
 
+def members(world, area):
+    """How many people could be behind an area's cost, as far as anyone knows: those in the
+    smallest areas inside it. People in none of those don't count, because any cost of theirs is
+    recorded on the wider area itself, where it may be one person's."""
+    people = world["areas"][area]["people"] or 0
+    inside = [a for a, v in world["areas"].items() if v["in"] == area]
+    return min(people, sum(members(world, a) for a in inside)) if inside else people
+
+
 def shown(world, parent, least):
-    """Which areas directly inside parent may have their own figure. Whoever is left once those
-    are taken from the parent's own figure must be nobody, or enough people: so when a small
-    group is hidden, its smallest neighbours are hidden with it until there are enough. People in
-    the parent who are in none of its areas count as hidden too, unless cost is recorded on the
-    parent itself: that may be one person's, so only hidden areas can cover it. Every
-    job counts, whatever dates were asked for, so that two requests can't be compared."""
+    """Which areas directly inside parent may have their own figure. Taking those from the
+    parent's own figure must not single out a small group: a hidden area, cost recorded on the
+    parent itself (it may be one person's), or a few people in none of its areas. If there is
+    one, the smallest areas are hidden too, until the hidden areas hold enough people. Every job
+    counts, whatever dates were asked for, so that two requests can't be compared."""
     areas = world["areas"]
-    size = {a: v["people"] or 0 for a, v in areas.items() if v["in"] == parent}
+    size = {a: members(world, a) for a, v in areas.items() if v["in"] == parent}
     show = {a for a, n in size.items() if n >= least}
-    rest = max(0, (areas[parent]["people"] or 0) - sum(size.values()))
+    rest = (areas[parent]["people"] or 0) - sum(areas[a]["people"] or 0 for a in size)
     direct = any(j["team"] == parent for j in world["jobs"])
-    rest = 0 if direct else rest
-    while show and (len(show) < len(size) or rest or direct) and rest + sum(n for a, n in size.items() if a not in show) < least:
-        show.remove(min(show, key=lambda a: (size[a], a)))
+    if len(show) < len(size) or direct or 0 < rest < least:
+        while show and sum(n for a, n in size.items() if a not in show) < least:
+            show.remove(min(show, key=lambda a: (size[a], a)))
     return show
 
 

@@ -76,9 +76,12 @@ job. A role in one team says nothing about another. Someone with no role sees no
   up. If nobody knows how many people a figure covers, it is treated as fewer than five. The
   operator's job-by-job view needs the same limit before that role is used. Nor can the figure be
   worked out by subtraction. If a unit of 20 used $100 and its four-person team used $15, showing
-  "the other 16 used $85" gives the team away, so neither part is shown. The same
-  goes for cost recorded on a wider level with no team named, because nobody knows how many people
-  it covers: a team inside that level is hidden too, so the cost can't be singled out. The
+  "the other 16 used $85" gives the team away, so neither part is shown. The same goes
+  for cost recorded on a wider level with no team named, because nobody knows how many people it
+  covers: a team inside that level is hidden too, so the cost can't be singled out. When counting
+  to five, people in no team are left out, because any cost of theirs is on the wider level itself.
+  One limit remains: this counts the people in teams, not who spent. If everyone else behind a
+  figure spent nothing, it equals the small group's cost, though the figure doesn't say so. The
   exceptions are deliberate: people see their own jobs, a lead sees their own area, and an auditor
   sees their assigned scope, on the record.
 
