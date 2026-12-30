@@ -81,7 +81,8 @@ forecast isn't revised once the job has ended.
 
 ## Worked example
 
-Made up, prices included: $2 per million input tokens and $10 per million output.
+Made up, prices included: $2 per million input tokens and $10 per million output. Offline tests
+check these figures.
 
 *Review a set of documents and suggest changes.*
 

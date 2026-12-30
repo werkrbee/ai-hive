@@ -1,0 +1,6 @@
+{"at": "2030-03-01T09:00:00Z", "basis": "metered", "usd": 0.4}
+{"at": "2030-03-02T09:00:00Z", "basis": "metered", "tokens": 700}
+{"at": "2030-03-03T09:00:00Z", "basis": "metered", "usd": 0.12, "tokens": 1200, "tokenDetail": {"input": 1000, "output": 200}, "provider": "anthropic", "model": "model-old", "taskId": "task-old-1", "client": "app-a"}
+{"at": "2030-03-04T09:00:00Z", "basis": "estimated", "usd": 0.0071, "tokens": 2152, "tokenDetail": {"input": 1840, "output": 312}, "runId": "run_old1", "step": "summarize", "passport": "barry", "capability": "orchestration", "provider": "openai", "api": "chat-completions", "model": "model-a"}
+{"at": "2030-03-05T09:00:00Z", "basis": "estimated", "usd": 0.05, "runId": "run_old1", "passport": "barry", "capability": "orchestration", "provider": "openai", "api": "chat-completions", "model": "model-a"}
+{"at": "2030-04-01T00:00:00Z", "basis": "metered", "usd": 0, "tokens": 0, "evaluation": "eval-old", "passport": "patricia", "capability": "review"}

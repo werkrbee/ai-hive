@@ -125,7 +125,8 @@ Providers report this differently, so each needs its own rule:
 | OpenAI Chat Completions | Yes: its document calls cached tokens part of the prompt count | Yes |
 | Anthropic Messages | **No.** Add cache reads and cache writes to get the input | Yes |
 | Google Gemini | Yes | **No.** Add "thoughts" to the answer. Tool-use text is also separate |
-| Anything else | Unknown until its document is read. Keep the raw numbers, make no total | Same |
+| Another publisher through one of these APIs | Unknown until its document is read. Keep its two totals, marked unconfirmed, and sort no parts into them | Same |
+| Any other API | Unknown until its document is read. Keep the raw numbers, make no total | Same |
 
 If the provider's own total disagrees with ours, keep both and flag it. If a part is missing, the
 total can still be right (a provider's input total stands without its cached part), but the
@@ -216,8 +217,10 @@ them, and its planning record should point to these accounts and not repeat them
 
 ## Worked examples
 
-All made up, prices included. The server's tests check the token counts of the first two. Test
-fixtures for their costs, and for the rest, are still to be built.
+All made up, prices included. Offline tests check every one against made-up cases in
+[`knowledge-hive/tests/fixtures/ai-spend/`](../../hives/knowledge-hive/tests/fixtures/ai-spend/), and
+the server's tests check the token counts of the first two. The tests show that these rules agree
+with each other and with today's ledger. They don't show that anything keeps these accounts yet.
 
 **Cached input and reasoning.** A provider reports 12,000 input tokens, 8,000 of them cached, and
 900 output tokens, 600 of them reasoning. The total is **12,900**, not 21,500. At $2 per million

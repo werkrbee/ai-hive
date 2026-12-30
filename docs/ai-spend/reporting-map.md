@@ -259,8 +259,11 @@ A plan's name never tells us tokens, a model version or a cost.
 
 ## Before code relies on this
 
-Three made-up examples should be checked offline: a direct model call, a harness or remote agent,
-and a custom hosted agent, each with some fields missing, to prove that missing stays missing.
+Made-up examples are checked offline: a direct model call, a harness, a custom hosted agent and a
+product that sells credits, each with some fields missing, to prove that missing stays missing. The
+first and third also go through the hosted server's own code. The harness and the credit product are
+inventions, because the House has no code that reads either. Today's ledger can't hold a line with
+only credits: it needs dollars or tokens.
 Every "Says so" stays a claim until a live test, which needs separate approval. Harness names here
 are short forms of the matrix's; #290, #279 and #280 are open, so their permanent IDs come later.
 

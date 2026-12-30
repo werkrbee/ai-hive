@@ -193,6 +193,13 @@ With made-up customers, teams and people:
 9. An export over the row limit is refused and not quietly cut short.
 10. Content is requested under an exception that ended yesterday. Refused.
 
+Offline tests now cover all ten, in
+[`observability-hive/tests/test_ai_spend_privacy.py`](../../hives/observability-hive/tests/test_ai_spend_privacy.py).
+Only the parts that exist are tested as real code: stripping fields from incoming telemetry (5) and
+deleting old telemetry files (6). For the rest, the tests check a written-out copy of these rules,
+because there is no access control to test. In 5, the import drops the fields but its report doesn't
+name them yet.
+
 Passing these shows the rules work on made-up data. It doesn't show that a live sign-in system, a
 hosted database or a vendor's dashboard enforces them. Those are separate tests, each needing the
 owner's approval, and stay marked *pending*.

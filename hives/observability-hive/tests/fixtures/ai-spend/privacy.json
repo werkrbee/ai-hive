@@ -1,0 +1,116 @@
+{
+  "about": "Made-up people, teams, jobs and money for docs/ai-spend/privacy.md. No real person, customer or price is here. 'policy' is the contract's draft rules as data; it grants nothing to anyone.",
+  "policy": {
+    "version": "draft-2030-03-01",
+    "smallestGroup": 5, "exportDays": 366, "exportRows": 5, "exportsKeptDays": 7, "telemetryKeptDays": 30, "contentDays": 30,
+    "contentFields": ["prompt", "answer", "code"],
+    "jobFields": ["id", "team", "on", "usd", "by"],
+    "roles": {
+      "requester": { "reach": "own", "totals": "figures", "jobs": "jobs", "forecasts": "figures", "invoices": null, "export": "jobs", "whoAsked": true, "smallGroups": true },
+      "lead": { "reach": "area", "totals": "figures", "jobs": "jobs", "forecasts": "figures", "invoices": "figures", "export": "figures", "whoAsked": false, "smallGroups": true },
+      "finance": { "reach": "area", "totals": "figures", "jobs": null, "forecasts": "figures", "invoices": "figures", "export": "figures", "whoAsked": false, "smallGroups": false },
+      "auditor": { "reach": "area", "totals": "figures", "jobs": "jobs", "forecasts": "figures", "invoices": "figures", "export": "jobs", "whoAsked": true, "smallGroups": true }
+    }
+  },
+  "now": "2030-04-02T09:00:00Z",
+  "house": "house",
+  "areas": {
+    "house": { "in": null, "people": 60 },
+    "tenant-1": { "in": "house", "people": 50 },
+    "unit-1": { "in": "tenant-1", "people": 20 },
+    "team-a": { "in": "unit-1", "people": 16 },
+    "team-b": { "in": "unit-1", "people": 4 },
+    "unit-2": { "in": "tenant-1", "people": 30 },
+    "team-c": { "in": "unit-2", "people": 12 },
+    "team-d": { "in": "unit-2", "people": 10 },
+    "team-e": { "in": "unit-2", "people": 5 },
+    "team-f": { "in": "unit-2", "people": null },
+    "tenant-2": { "in": "house", "people": 10 },
+    "team-z": { "in": "tenant-2", "people": 10 }
+  },
+  "grants": [
+    { "who": "usr_asker", "role": "requester", "scope": "team-a" },
+    { "who": "usr_lead_a", "role": "lead", "scope": "team-a" },
+    { "who": "usr_lead_b", "role": "lead", "scope": "team-b" },
+    { "who": "usr_finance", "role": "finance", "scope": "tenant-1" },
+    { "who": "usr_finance_b", "role": "finance", "scope": "team-b" },
+    { "who": "usr_auditor", "role": "auditor", "scope": "tenant-1" },
+    { "who": "usr_chief_auditor", "role": "auditor", "scope": "house" },
+    { "who": "usr_two_hats", "role": "lead", "scope": "team-a" },
+    { "who": "usr_two_hats", "role": "lead", "scope": "team-c" }
+  ],
+  "jobs": [
+    { "id": "job_a1", "team": "team-a", "on": "2030-03-02", "usd": 60, "likelyUsd": 50, "billedUsd": 58, "by": "usr_asker", "requestId": "req_1" },
+    { "id": "job_a2", "team": "team-a", "on": "2030-03-20", "usd": 25, "likelyUsd": 30, "billedUsd": 24, "by": "usr_other", "requestId": "req_2" },
+    { "id": "job_b1", "team": "team-b", "on": "2030-03-03", "usd": 15, "likelyUsd": 10, "billedUsd": 14, "by": "usr_small", "requestId": "req_3" },
+    { "id": "job_c1", "team": "team-c", "on": "2030-03-04", "usd": 40, "likelyUsd": 40, "billedUsd": 40, "by": "usr_c", "requestId": "req_4" },
+    { "id": "job_d1", "team": "team-d", "on": "2030-03-04", "usd": 30, "likelyUsd": 30, "billedUsd": 30, "by": "usr_d", "requestId": "req_5" },
+    { "id": "job_e1", "team": "team-e", "on": "2030-03-04", "usd": 20, "likelyUsd": 20, "billedUsd": 20, "by": "usr_e", "requestId": "req_6" },
+    { "id": "job_f1", "team": "team-f", "on": "2030-03-04", "usd": 5, "likelyUsd": 5, "billedUsd": 5, "by": "usr_f", "requestId": "req_7" },
+    { "id": "job_z1", "team": "team-z", "on": "2030-03-04", "usd": 200, "likelyUsd": 200, "billedUsd": 200, "by": "usr_z", "requestId": "req_8" },
+    { "id": "job_old", "team": null, "on": "2030-03-05", "usd": 7, "likelyUsd": 7, "billedUsd": 7, "by": null, "requestId": "req_9" }
+  ],
+  "refused": [
+    { "proof": 1, "name": "a lead asks for another team's jobs", "who": "usr_lead_a", "ask": { "view": "jobs", "areas": ["team-b"] } },
+    { "proof": 1, "name": "a lead asks for another team's totals", "who": "usr_lead_a", "ask": { "view": "totals", "areas": ["team-b"] } },
+    { "proof": 1, "name": "a lead asks for another team's export", "who": "usr_lead_a", "ask": { "view": "export", "areas": ["team-b"], "purpose": "monthly review", "from": "2030-03-01", "to": "2030-03-31" } },
+    { "proof": 1, "name": "a lead asks for another team's job", "who": "usr_lead_a", "ask": { "view": "job", "job": "job_b1" } },
+    { "proof": 1, "name": "a job that doesn't exist", "who": "usr_lead_a", "ask": { "view": "job", "job": "job_nowhere" } },
+    { "proof": 1, "name": "a team that doesn't exist", "who": "usr_lead_a", "ask": { "view": "totals", "areas": ["team-nowhere"] } },
+    { "proof": 1, "name": "the level above their own", "who": "usr_lead_a", "ask": { "view": "totals", "areas": ["unit-1"] } },
+    { "proof": 2, "name": "their own team and another's together", "who": "usr_lead_a", "ask": { "view": "totals", "areas": ["team-a", "team-b"] } },
+    { "proof": 2, "name": "two roles are not pieced together for one request", "who": "usr_two_hats", "ask": { "view": "totals", "areas": ["team-a", "team-c"] } },
+    { "proof": 3, "name": "a real job ID and no role", "who": "usr_nobody", "ask": { "view": "job", "job": "job_a1" } },
+    { "proof": 3, "name": "a role claimed in the request", "who": "usr_nobody", "ask": { "view": "jobs", "areas": ["team-a"], "role": "auditor", "who": "usr_auditor" } },
+    { "proof": 3, "name": "someone else's job in the asker's own team", "who": "usr_asker", "ask": { "view": "job", "job": "job_a2" } },
+    { "proof": 4, "name": "finance asks for jobs", "who": "usr_finance", "ask": { "view": "jobs", "areas": ["unit-1"] } },
+    { "proof": 4, "name": "finance asks for one job", "who": "usr_finance", "ask": { "view": "job", "job": "job_a1" } },
+    { "name": "a requester asks for invoices", "who": "usr_asker", "ask": { "view": "invoices" } },
+    { "name": "another customer's team", "who": "usr_auditor", "ask": { "view": "jobs", "areas": ["team-z"] } },
+    { "name": "a line that names no customer", "who": "usr_auditor", "ask": { "view": "job", "job": "job_old" } },
+    { "name": "no area named", "who": "usr_finance", "ask": { "view": "totals" } },
+    { "name": "a view nobody defined", "who": "usr_auditor", "ask": { "view": "prompts", "areas": ["unit-1"] } },
+    { "name": "an export with no purpose", "who": "usr_lead_a", "ask": { "view": "export", "areas": ["team-a"], "purpose": " ", "from": "2030-03-01", "to": "2030-03-31" } },
+    { "name": "an export of more than a year", "who": "usr_lead_a", "ask": { "view": "export", "areas": ["team-a"], "purpose": "review", "from": "2029-01-01", "to": "2030-03-31" } },
+    { "name": "an export whose dates run backwards", "who": "usr_lead_a", "ask": { "view": "export", "areas": ["team-a"], "purpose": "review", "from": "2030-03-31", "to": "2030-03-01" } }
+  ],
+  "allowed": [
+    { "name": "a lead's own team, however small", "who": "usr_lead_b", "ask": { "view": "totals", "areas": ["team-b"] }, "rows": [ { "area": "team-b", "usd": 15 } ], "partial": true },
+    { "name": "a lead's jobs, without who asked", "who": "usr_lead_b", "ask": { "view": "jobs", "areas": ["team-b"] }, "rows": [ { "id": "job_b1", "team": "team-b", "on": "2030-03-03", "usd": 15 } ], "removed": ["billedUsd", "by", "likelyUsd", "requestId"], "logged": true },
+    { "name": "a requester's own total", "who": "usr_asker", "ask": { "view": "totals" }, "rows": [ { "area": "own", "usd": 60 } ] },
+    { "name": "a requester's own job", "who": "usr_asker", "ask": { "view": "job", "job": "job_a1" }, "rows": [ { "id": "job_a1", "team": "team-a", "on": "2030-03-02", "usd": 60, "by": "usr_asker" } ], "logged": true },
+    { "name": "finance sees a business unit", "who": "usr_finance", "ask": { "view": "totals", "areas": ["unit-1"] }, "rows": [ { "area": "unit-1", "usd": 100 } ] },
+    { "proof": 4, "name": "a four-person team is folded into the unit, and so is the team that would give it away", "who": "usr_finance", "ask": { "view": "totals", "areas": ["team-a", "team-b"] }, "rows": [ { "area": "unit-1", "usd": 100 } ], "folded": ["team-a", "team-b"] },
+    { "proof": 4, "name": "a team of unknown size takes its smallest neighbour with it", "who": "usr_finance", "ask": { "view": "totals", "areas": ["team-c", "team-d", "team-e", "team-f", "unit-2"] }, "rows": [ { "area": "team-c", "usd": 40 }, { "area": "team-d", "usd": 30 }, { "area": "unit-2", "usd": 95 } ], "folded": ["team-e", "team-f"] },
+    { "proof": 4, "name": "the same limit holds for forecasts", "who": "usr_finance", "ask": { "view": "forecasts", "areas": ["team-b"] }, "rows": [ { "area": "unit-1", "usd": 90 } ], "folded": ["team-b"] },
+    { "proof": 4, "name": "and for invoice splits", "who": "usr_finance", "ask": { "view": "invoices", "areas": ["team-b"] }, "rows": [ { "area": "unit-1", "usd": 96 } ], "folded": ["team-b"], "logged": true },
+    { "proof": 4, "name": "and for exports", "who": "usr_finance", "ask": { "view": "export", "areas": ["team-b"], "purpose": "review", "from": "2030-03-01", "to": "2030-03-10" }, "rows": [ { "area": "unit-1", "usd": 75 } ], "folded": ["team-b"], "logged": true },
+    { "proof": 4, "name": "a small group with no wider level in scope gets no figure", "who": "usr_finance_b", "ask": { "view": "totals", "areas": ["team-b"] }, "rows": [], "folded": ["team-b"] },
+    { "name": "an auditor sees the coded ID, on the record", "who": "usr_auditor", "ask": { "view": "job", "job": "job_b1" }, "rows": [ { "id": "job_b1", "team": "team-b", "on": "2030-03-03", "usd": 15, "by": "usr_small" } ], "logged": true },
+    { "name": "only the whole House's auditor sees lines that name no customer", "who": "usr_chief_auditor", "ask": { "view": "totals", "areas": ["tenant-1"] }, "rows": [ { "area": "tenant-1", "usd": 195 }, { "area": null, "usd": 7 } ], "partial": false },
+    { "name": "one of two roles is enough when it covers the whole request", "who": "usr_two_hats", "ask": { "view": "totals", "areas": ["team-c"] }, "rows": [ { "area": "team-c", "usd": 40 } ] }
+  ],
+  "tooMany": { "who": "usr_auditor", "ask": { "view": "export", "areas": ["tenant-1"], "purpose": "yearly audit", "from": "2030-03-01", "to": "2030-03-31" }, "rows": 7 },
+  "exception": { "why": "a made-up failure", "fields": ["prompt"], "who": ["usr_auditor"], "removedFirst": ["emails"], "days": 7, "approvedBy": ["usr_owner", "usr_outside"], "ends": "2030-04-02" },
+  "badExceptions": [
+    { "name": "ended yesterday", "proof": 10, "change": { "ends": "2030-04-01" } },
+    { "name": "private reasoning", "change": { "fields": ["prompt", "reasoning"] } },
+    { "name": "secrets", "change": { "fields": ["prompt", "credentials"] } },
+    { "name": "tool results", "change": { "fields": ["prompt", "toolResult"] } },
+    { "name": "kept too long", "change": { "days": 31 } },
+    { "name": "nobody approved it", "change": { "approvedBy": [] } },
+    { "name": "no reason", "change": { "why": "" } },
+    { "name": "no end", "change": { "ends": null } }
+  ],
+  "incoming": {
+    "keep": { "gen_ai.request.model": "model-a", "gen_ai.usage.input_tokens": 1200, "gen_ai.usage.cache_read.input_tokens": 800 },
+    "drop": {
+      "user.email": "sam@example.test",
+      "gen_ai.agent.name": "sam@example.test",
+      "gen_ai.tool.name": "Bearer abcdefghijklmnopqrstuvwxyz123456",
+      "gen_ai.input.messages": "the made-up question",
+      "gen_ai.output.messages": "the made-up answer",
+      "vendor.unknown_field": "the made-up extra"
+    }
+  }
+}
