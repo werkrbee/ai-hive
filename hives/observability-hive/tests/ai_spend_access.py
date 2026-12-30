@@ -158,14 +158,15 @@ def shown(world, parent, least):
     """Which areas directly inside parent may have their own figure. Whoever is left once those
     are taken from the parent's own figure must be nobody, or enough people: so when a small
     group is hidden, its smallest neighbours are hidden with it until there are enough. People in
-    the parent who are in none of its areas count as hidden too. So does cost recorded on the
-    parent itself, for a number of people nobody knows. Every job counts, whatever dates were
-    asked for, so that two requests can't be compared."""
+    the parent who are in none of its areas count as hidden too, unless cost is recorded on the
+    parent itself: that may be one person's, so only hidden areas can cover it. Every
+    job counts, whatever dates were asked for, so that two requests can't be compared."""
     areas = world["areas"]
     size = {a: v["people"] or 0 for a, v in areas.items() if v["in"] == parent}
     show = {a for a, n in size.items() if n >= least}
     rest = max(0, (areas[parent]["people"] or 0) - sum(size.values()))
     direct = any(j["team"] == parent for j in world["jobs"])
+    rest = 0 if direct else rest
     while show and (len(show) < len(size) or rest or direct) and rest + sum(n for a, n in size.items() if a not in show) < least:
         show.remove(min(show, key=lambda a: (size[a], a)))
     return show

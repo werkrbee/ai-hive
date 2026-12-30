@@ -312,6 +312,8 @@ def compare(f, actual):
     cost on either side. The owner is told when the like-for-like cost, or everything the job is
     known to have cost, passes the high figure."""
     ours, theirs = {p["name"]: p for p in f["parts"]}, {p["name"]: p for p in actual["parts"]}
+    if len(ours) < len(f["parts"]) or len(theirs) < len(actual["parts"]):
+        raise ContractError("a part is listed twice")
     met = [n for n in ours if n in theirs]
     use, use_late, use_extra = {}, {}, {}
     for n in met:

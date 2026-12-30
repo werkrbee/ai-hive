@@ -294,6 +294,13 @@ class Forecasts(Case):
         self.subset({"compared": [], "spent": None, "overLikely": None, "inside": None, "tellOwner": False,
                      "countsForNext": False}, got)
 
+    def test_a_part_listed_twice_is_refused_not_dropped(self):
+        f, actual = FORECAST["second"], FORECAST["actual"]
+        for pair in ((f, {**actual, "parts": actual["parts"] + actual["parts"][:1]}),
+                     ({**f, "parts": f["parts"] + f["parts"][:1]}, actual)):
+            with self.assertRaisesRegex(spend.ContractError, "listed twice"):
+                spend.compare(*pair)
+
     def test_a_range_out_of_order_is_refused(self):
         with self.assertRaisesRegex(spend.ContractError, "out of order"):
             spend.forecast({"parts": [{"name": "x", "usd": {"low": 2, "likely": 1, "high": 3}}]})

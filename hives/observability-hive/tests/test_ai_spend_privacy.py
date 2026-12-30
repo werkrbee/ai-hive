@@ -76,7 +76,8 @@ class Access(unittest.TestCase):
     def test_no_small_group_can_be_worked_out_by_subtraction(self):
         """Nested made-up areas, asked about one at a time by finance for the whole House. For each
         figure given, take away every figure given for the areas inside it: whoever is left must be
-        enough people, or nobody and no cost."""
+        enough people, or nobody and no cost. Cost recorded on a level itself may be one person's,
+        so enough people must be in hidden areas beside it."""
         rng, least = random.Random(351), WORLD["policy"]["smallestGroup"]
         some_left = some_deep = some_direct = 0
         for _ in range(1500):
@@ -110,7 +111,10 @@ class Access(unittest.TestCase):
                 left = people[area] - sum(people[a] for a in nearest(area))
                 cost = given[area] - sum(given[a] for a in nearest(area))
                 self.assertTrue(left >= least or left == cost == 0, (area, areas, given))
-                some_direct += area in wider and any(j["team"] == area for j in world["jobs"]) and bool(nearest(area))
+                if nearest(area) and any(j["team"] == area for j in world["jobs"]):
+                    beside = sum(people[a] for a, v in areas.items() if v["in"] == area and a not in given)
+                    self.assertGreaterEqual(beside, least, (area, areas, given))
+                    some_direct += 1
                 some_left += 0 < left < people[area]
                 some_deep += area.count("-") >= 2
         self.assertGreater(min(some_left, some_deep, some_direct), 100, "the made-up areas are too easy")
@@ -139,6 +143,12 @@ class Access(unittest.TestCase):
         self.assertEqual(access.decide(world, "usr_f", {**want, **dates})["folded"], ["t1"])
         got = access.decide({**world, "jobs": jobs[1:]}, "usr_f", want)
         self.assertEqual((len(got["rows"]), got["folded"]), (3, []), "with no such job, nothing needs hiding")
+        # People in no team don't cover that cost, however many they are: it may be one person's.
+        for people in (24, 25, 60):
+            wide = {**world, "areas": {**areas, "u": {"in": None, "people": people}}}
+            self.assertEqual(access.decide(wide, "usr_f", want)["folded"], ["t1"], people)
+        got = access.decide({**wide, "jobs": jobs[1:]}, "usr_f", want)
+        self.assertEqual(got["folded"], [], "with no such job, enough people in no team need no cover")
 
     def test_a_requester_is_told_when_their_own_job_is_left_out(self):
         for left_out, jobs in ((True, ("job_a1", "job_away")), (True, ("job_a1", "job_stray")), (False, ("job_a1", "job_a2"))):
