@@ -6,6 +6,7 @@ import sys
 import tempfile
 import unittest
 from pathlib import Path
+from unittest import mock
 
 SCRIPTS = Path(__file__).resolve().parent.parent / "scripts"
 sys.path.insert(0, str(SCRIPTS))
@@ -57,6 +58,16 @@ class Traces(unittest.TestCase):
         self.assertEqual(root["attributes"]["io.werkrbee.usage.tokens"], run["cost"]["tokens"])
         self.assertEqual(root["status"], "ok")
         self.assertNotIn("one two three", json.dumps(spans))
+
+    def test_a_call_whose_cost_is_unknown_has_no_cost_on_its_span(self):
+        e = self.make()
+        e.execute(e.append(e.open("loop"), {"id": "s1", "worker": "boom", "input": {}}))
+        with self.assertRaises(engine.Stopped):
+            e.turn(e.open("loop"), "t1", mock.Mock(side_effect=TimeoutError("no reply")))
+        calls = [s for s in self.spans() if s["name"] != "io.werkrbee.run"]
+        self.assertEqual([s["name"] for s in calls], ["io.werkrbee.step", "io.werkrbee.turn"])
+        for s in calls:  # a reader shows an absent figure as unknown, and a zero as free
+            self.assertFalse({"io.werkrbee.cost.usd", "io.werkrbee.usage.tokens"} & set(s["attributes"]))
 
     def test_a_resumed_run_continues_its_trace_in_another_engine(self):
         first = self.make()

@@ -80,6 +80,7 @@ import threading
 import time
 import uuid
 from datetime import datetime, timedelta, timezone
+from multiprocessing.reduction import ForkingPickler
 from pathlib import Path
 from typing import NamedTuple, Optional
 
@@ -589,6 +590,30 @@ def new_step_state(run_id, sid):
             "output": None, "cost": {"usd": 0.0, "tokens": 0}, "startedAt": None, "endedAt": None}
 
 
+def cut_off(state):
+    """Record that the process running a step or turn died part way: what that attempt spent
+    and did is unknown, whatever becomes of the next one."""
+    state.update(status="interrupted", cost=None, effect="unknown")
+
+
+def keep_cut_off(state):
+    """Move an attempt that was cut off to the step's or turn's history before the call is made
+    again under the same key, so the new attempt's outcome settles only itself. An approval
+    stays with the step."""
+    kept = {k: state.get(k) for k in ("status", "attempt", "idempotencyKey", "cost", "effect", "startedAt", "endedAt")
+            if k in state}
+    state.setdefault("history", []).append(kept)
+    state.pop("effect", None)
+    state.update(cost={"usd": 0.0, "tokens": 0}, endedAt=None)
+
+
+def may_have_started(state):
+    """Whether a step's worker may have started since the step was last rolled back: in this
+    attempt, or in one cut off before it."""
+    return bool(state["startedAt"]) or any(old.get("effect") == "unknown" and old.get("attempt") == state["attempt"]
+                                           for old in state.get("history", []))
+
+
 def lookup(ref, run):
     parts = ref.strip().split(".")
     if parts[0] == "inputs":
@@ -627,6 +652,29 @@ class OverBudget(Exception):
     pass
 
 
+class NotInvoked(Exception):
+    """Raised by a worker or a model call that refused before it did or spent anything, so its
+    step or turn fails with nothing to find out. It speaks for the whole call: one that paid
+    for anything first must not let it out."""
+
+
+class NoTimeLeft(OverBudget, NotInvoked):
+    """A step whose time was already gone, so its worker never started."""
+
+
+def charge_of(e):
+    """What a call that raised e spent: nothing when it never ran (NotInvoked), what it says
+    it measured when e carries that as its cost ({"usd", "tokens"}), and otherwise None,
+    unknown: it may have started, and nothing settled says what it used."""
+    if isinstance(e, NotInvoked):
+        return {"usd": 0.0, "tokens": 0}
+    cost = getattr(e, "cost", None)
+    if isinstance(cost, dict) and set(cost) == {"usd", "tokens"} and type(cost["tokens"]) is int \
+            and all(type(v) in (int, float) and 0 <= v <= sys.float_info.max for v in cost.values()):
+        return dict(cost)
+    return None
+
+
 class Interrupted(Exception):
     """A stop ended a worker's process part way. What it did outside the system, and what
     it spent, are unknown."""
@@ -640,6 +688,12 @@ def call_worker(worker, inp, key, cap, stopping=None):
     process and can't be interrupted (cancellation, below)."""
     if "seconds" not in cap:
         return worker(inp, key, cap)
+    if cap["seconds"] <= 0:
+        raise NoTimeLeft("had no time left to start in")
+    try:
+        ForkingPickler.dumps((worker, (inp, key, cap)))
+    except Exception as e:  # as the child process would be sent it, so it never starts
+        raise NotInvoked(f"the worker can't be sent to a process of its own ({type(e).__name__}: {e})") from None
     with multiprocessing.get_context("spawn").Pool(1) as pool:  # leaving the block stops it
         job = pool.apply_async(worker, (inp, key, cap))
         deadline = time.monotonic() + cap["seconds"]  # real time, as the process runs in it
@@ -931,6 +985,8 @@ class Engine:
         trace, root = t.trace_id(rid), t.span_id(rid)
 
         def cost(c):
+            if c is None:  # unknown, which a reader shows as such when the figures are absent, never as zero
+                return {}
             return {"io.werkrbee.cost.usd": float(c.get("usd", 0.0)), "io.werkrbee.usage.tokens": int(c.get("tokens", 0))}
 
         if kind in ("run.completed", "run.failed", "run.cancelled", "run.expired"):
@@ -945,7 +1001,7 @@ class Engine:
             t.emit("io.werkrbee.step", trace=trace, span=t.span_id(state.get("idempotencyKey", rid)), parent=root,
                    start=state.get("startedAt") or end, end=end, correlation={**corr, "step": fields["step"]},
                    attributes={**base, "io.werkrbee.step.status": state.get("status", "failed"),
-                               **cost(state.get("cost") or {})},
+                               **cost(state.get("cost", {}))},
                    error=None if kind == "step.ran" else kind)
         elif fields.get("turn") and kind in ("turn.completed", "turn.failed"):
             state = run.get("turns", {}).get(fields["turn"]) or {}
@@ -954,7 +1010,7 @@ class Engine:
             t.emit("io.werkrbee.turn", trace=trace, span=t.span_id(state.get("idempotencyKey", rid)), parent=root,
                    start=state.get("startedAt") or end, end=end,
                    correlation={**corr, "turn": int(n.group(1)) if n else None},
-                   attributes={**base, **cost(state.get("cost") or {})},
+                   attributes={**base, **cost(state.get("cost", {}))},
                    error=None if kind == "turn.completed" else kind)
 
     def append_audit(self, entry, verified=None):
@@ -1232,6 +1288,8 @@ class Engine:
         sid = step["id"]
         state = run["steps"][sid]
         run["next"] = sid
+        if state["status"] == "working" and step["worker"] != DELEGATE:  # its process died; a delegation spends nothing
+            cut_off(state)
         try:
             inp = step["input"] if step.get("literal") else resolve(step["input"], run)
         except Exception as e:  # an input that can't be resolved fails the step, as a worker would
@@ -1262,6 +1320,8 @@ class Engine:
             return run
         if self.cancel_requested(run):  # an approved step of a stopped run never starts
             return run
+        if state["status"] == "interrupted":
+            keep_cut_off(state)
         state.update(status="working", startedAt=now())
         if run.get("team"):  # what the job has taken, for the actions its team forbids together
             state["taken"] = sorted({req["action"] for req in step.get("actions", [])})
@@ -1277,6 +1337,8 @@ class Engine:
             with marked(run["runId"]):
                 if step["worker"] == DELEGATE:
                     output, cost = self.start_delegate(run, step, inp, state["idempotencyKey"])
+                elif step["worker"] not in self.workers:
+                    raise NotInvoked(f"this engine has no worker '{step['worker']}'")
                 else:
                     output, cost = call_worker(self.workers[step["worker"]], inp, state["idempotencyKey"], cap,
                                                stopping=lambda: self.cancel_path(run["runId"]).is_file())
@@ -1287,13 +1349,20 @@ class Engine:
             self.log(f"stop  {sid} ({e}; its effect and cost are unknown)")
             self.cancel_requested(run)
             return run
-        except Stopped:  # the delegation found the run stopped before it started its delegate
-            state.update(status="not_started", startedAt=None)
-            self.cancel_requested(run)
-            return run
         except Exception as e:  # a failed step fails the run, with the reason recorded
+            if isinstance(e, Stopped) and step["worker"] == DELEGATE:
+                # The delegation found the run stopped before it started its delegate. From a
+                # worker it says nothing of this run: the worker had started.
+                state.update(status="not_started", startedAt=None)
+                self.cancel_requested(run)
+                return run
             message = str(e) if isinstance(e, OverBudget) else f"{type(e).__name__}: {e}"
             state.update(status="failed", endedAt=now(), seconds=took(began))
+            if isinstance(e, NotInvoked):
+                state["startedAt"] = None  # so a rollback has nothing of this attempt to compensate
+            elif step["worker"] != DELEGATE:  # its worker may have started
+                state.update(cost=charge_of(e), effect="unknown")
+                add_cost(run["cost"], state["cost"] or {})
             if isinstance(e, OverBudget) and delegated:
                 message = (self.over_delegated_budget(run)
                            or f"ran past the {seconds(left)} seconds it had left (the budget it was delegated)")
@@ -1351,11 +1420,15 @@ class Engine:
         if not isinstance(reason, str) or not reason.strip():
             raise EngineError("a rollback needs a reason")
         by = actor_id(by or self.actor)
+        for state in [*run["steps"].values(), *(run.get("turns") or {}).values()]:
+            if state["status"] == "working":  # its process died before the run ended
+                cut_off(state)
         steps = {s["id"]: s for s in plan["steps"]}
         later = [sid for sid in ids[ids.index(to) + 1:]
-                 if run["steps"][sid]["status"] not in ("not_started", "rolledBack", "declined")]
+                 if run["steps"][sid]["status"] not in ("not_started", "rolledBack", "declined")
+                 or (run["steps"][sid]["status"] == "declined" and may_have_started(run["steps"][sid]))]
         # A step that failed before its worker started had no effect to compensate.
-        effects = [sid for sid in later if has_effect(steps[sid]) and run["steps"][sid]["startedAt"]]
+        effects = [sid for sid in later if has_effect(steps[sid]) and may_have_started(run["steps"][sid])]
         bare = [sid for sid in effects if "compensate" not in steps[sid]]
         if bare:
             raise EngineError(f"run {run['runId']} can't be rolled back past {', '.join(bare)}: "
@@ -1502,11 +1575,13 @@ class Engine:
 
         call gets the turn's idempotency key and returns (output, cost). A completed turn
         is never called again, so a resumed loop replays its turns from the record. A turn
-        whose process died before its reply was recorded is called again. If call raises,
+        whose process died before its reply was recorded is called again, and what the lost
+        call spent stays unknown, in the turn's history. If call raises,
         the run fails, unless its cancel was requested meanwhile, as when call gave up
         waiting because of it: then the run is cancelled. Raises Stopped when the run has
         failed or been cancelled, and EngineError, without calling, when its job's team has
-        changed (still_approved).
+        changed (still_approved). What a call that raised spent is unknown, unless what it
+        raised says (charge_of).
         """
         if run["status"] != "working" or self.cancel_requested(run):
             raise Stopped(run, f"run {run['runId']} is {run['status']}")
@@ -1518,6 +1593,10 @@ class Engine:
         self.still_approved(run)
         state = {"status": "working", "idempotencyKey": f"{run['runId']}:turn:{turn_id}", "output": None,
                  "cost": {"usd": 0.0, "tokens": 0}, "startedAt": now(), "endedAt": None}
+        if recorded:  # taken again: what the earlier attempt spent or left unknown is kept, as a step's is
+            if recorded["status"] == "working":  # its process died
+                cut_off(recorded)
+            state["history"] = recorded.pop("history", []) + [recorded]
         run["turns"][turn_id] = state
         self.save(run)
         self.log(f"turn  {turn_id}")
@@ -1527,10 +1606,9 @@ class Engine:
                 output, cost = call(state["idempotencyKey"])
         except Exception as e:
             message = f"{type(e).__name__}: {e}"
-            state.update(status="failed", endedAt=now(), seconds=took(began))
+            state.update(status="failed", endedAt=now(), seconds=took(began), cost=charge_of(e))
+            add_cost(run["cost"], state["cost"] or {})
             self.audit(run, "turn.failed", turn=turn_id)
-            if self.stop_request(run["runId"]):  # cut short by the stop: what the call spent is unknown
-                state["cost"] = None
             if self.cancel_requested(run):
                 raise Stopped(run, f"run {run['runId']} is cancelled") from e
             self.end(run, "failed", error={"step": None, "turn": turn_id, "message": message})
@@ -1672,26 +1750,31 @@ class Engine:
     def spent(self, run):
         """What run has spent, counting each delegate it started: what an open one holds in
         reserve, and what an ended one spent. An ended delegate with a charge it never
-        recorded (unknown_charges) keeps holding its whole reserve: unknown isn't free."""
+        recorded (unknown_charges) keeps holding its whole reserve: unknown isn't free. One
+        known to have spent more than its reserve counts as what it spent."""
         total = {"usd": run["cost"]["usd"], "tokens": run["cost"]["tokens"]}
         for child_id in run.get("delegations", []):
             child = self.load(child_id)
             settled = child["status"] in TERMINAL and not self.unknown_charges(child)
-            part = self.spent(child) if settled else child["budget"]
+            part = self.spent(child)
             for k in total:
-                total[k] += part.get(k, 0)
+                total[k] += part[k] if settled else max(part[k], child["budget"].get(k, 0))
         total["usd"] = round(total["usd"], 6)
         return total
 
     def unknown_charges(self, run):
-        """The steps and turns of run whose charge was never recorded: one a stop cut short
-        (its cost is None), or, once run has ended, one still marked working, as when its
-        process died. What each did outside the system is unknown too."""
+        """The steps and turns of run whose charge was never recorded: one cut short by a stop
+        or its time limit, or that failed without saying what it spent (its cost is None), or,
+        once run has ended, one still marked working, as when its process died. What each did
+        outside the system is unknown too. Earlier attempts count: resuming, or rolling back and
+        running a step or turn again, settles nothing."""
         out = []
         for part, label in (("steps", "step"), ("turns", "turn")):
             for name, state in (run.get(part) or {}).items():
                 if state.get("cost", {}) is None or (run["status"] in TERMINAL and state.get("status") == "working"):
                     out.append(f"{label} {name}")
+                out += [f"{label} {name} (attempt {n})" for n, old in enumerate(state.get("history", []), 1)
+                        if old.get("cost", {}) is None]
         return out
 
     def worked(self, run):

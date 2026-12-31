@@ -138,6 +138,25 @@ worker can declare, as its `stop_within` attribute, the seconds within which it 
 its own once its run is stopped. A step or turn a stop cut short, or one still marked
 working when its run ended, as when its process died, is an unknown charge: never free.
 
+So is one that failed after it may have started: a step stopped at its `seconds`, or a worker
+or model call that raised. Its record has no cost rather than a cost of zero, a step's effect
+is `unknown`, and `tree` lists it with what to do next. The engine knows better in three
+cases. A step refused before its worker started, such as one with no time left or no such
+worker, cost nothing. A worker or model call that refuses before it does or spends anything
+can say so by raising `NotInvoked`. And one that measured what it spent can put it on what it
+raises, as `cost` with its `usd` and `tokens`: that is recorded and counted, though a step's
+effect is still unknown. Both speak for everything the call did, and the engine takes its word
+for them, as it does for the cost a call returns. While a delegate has an unknown charge, its
+delegator counts its whole reserve, or what it is known to have spent if that is more.
+
+Nothing in the engine settles an unknown charge later: resuming, cancelling, or rolling back
+and running the step or turn again leaves it unknown, and settling one from a provider's or
+destination's records is #492's work. That includes a call whose process died: the call is
+made again when the run is resumed, and the lost attempt is kept in the step's or turn's
+`history` as an unknown charge, even if the new attempt succeeds or never starts. So a
+delegate that lost a call in a crash holds its whole reserve until the job ends. A rollback
+compensates a step any attempt of which may have started.
+
 `tree` shows each run in the job with its state (finished, failed, stopped, stopping,
 waiting or active), what it spent, the reserve it still holds as an open delegate, its
 unknown charges, the calls running in it and whether a stop can interrupt them, and what
@@ -531,8 +550,9 @@ a run with a stop requested starts no delegate, and one started just as the stop
 checks its delegator once it is saved and takes the stop. A stop follows only links the two
 records agree on, the delegator's `delegations` and the delegate's `parent`; any other,
 such as a record that names another delegator, is refused and shown by `tree`, never
-followed. A stopped delegate's reserve settles to what it spent, counted once, unless it
-has an unknown charge, when its delegator keeps counting the whole reserve. A delegation
+followed. An ended delegate's reserve settles to what it spent, counted once, unless it
+has an unknown charge, however it ended: then its delegator keeps counting the whole usd
+and tokens it was given, so no other delegate can be given them. A delegation
 counts as an effect for a rollback, so a run can't be rolled back past one. The grant binds only a delegate: a run started under a passport is held to that
 passport's `never` and nothing more, so an action outside its `granted` and `approval` is
 still decided by the policy alone. And `context.whole` is the caller's word: the engine

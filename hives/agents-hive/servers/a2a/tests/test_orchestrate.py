@@ -476,7 +476,23 @@ class OrchestrateTest(unittest.TestCase):
         self.assertNotIn("working time", self.text(task), "the retry count, not the time, ended the retries")
         self.assertEqual(len(model.seen), orchestrate.RATE_RETRIES + 1)
         self.assertEqual(self.ledger(), [], "a refused turn is never billed")
+        self.assertEqual(self.record(task["id"])["turns"]["t1"]["cost"], {"usd": 0, "tokens": 0})
         self.assertEqual(holds, {})
+
+    def test_a_failed_turns_cost_is_in_the_record_only_when_it_is_known(self):
+        cut_off = ProviderError("cut off", completion=final())
+        for name, error, known in (("measured", cut_off, True), ("sent and lost", ProviderError("lost"), False)):
+            with self.subTest(name):
+                before = len(self.ledger())
+                with self.client(write_config(self.root), Scripted(error)) as c:
+                    task = self.wait(c, self.start(c)["id"])
+                self.assertEqual(task["status"]["state"], "TASK_STATE_FAILED")
+                charged, = self.ledger()[before:]  # the ledger charges either way, by its estimate when it must
+                self.assertGreater(charged["usd"], 0)
+                run = self.record(task["id"])
+                cost = {"usd": charged["usd"], "tokens": charged["tokens"]} if known else None
+                self.assertEqual(run["turns"]["t1"]["cost"], cost)
+                self.assertEqual(run["cost"], cost or {"usd": 0.0, "tokens": 0})
 
     def test_another_provider_error_isnt_retried(self):
         model = Scripted(ProviderError("scripted returned HTTP 500", status=500))
@@ -535,6 +551,7 @@ class OrchestrateTest(unittest.TestCase):
                 self.assertNotIn(task_id, self.holds())
                 self.assertEqual(len(model.seen), 1, "the turn wasn't asked again")
                 self.assertEqual(self.ledger(), [], "the refused turn wasn't billed")
+                self.assertEqual(record["turns"]["t1"]["cost"], {"usd": 0, "tokens": 0}, "nor is it unknown")
                 self.assertEqual(self.wait(c, task_id)["status"]["state"], "TASK_STATE_CANCELED")
 
     # --- resume, expiry, cancel -------------------------------------------

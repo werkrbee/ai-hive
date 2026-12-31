@@ -175,6 +175,7 @@ class Shutdown(BaseException):
 
 class TurnCancelled(Exception):
     """The run's cancel was requested while its turn waited to ask the provider again."""
+    cost = {"usd": 0, "tokens": 0}  # every attempt was refused, so nothing was billed (the engine's charge_of)
 
 
 class McpError(Exception):
@@ -719,6 +720,8 @@ class Orchestrator:
                 self._await(self.ledger.charge(run_id, used, pending=key))
             else:
                 self._await(self.ledger.settle(0, key=key))
+            if err.completion or not err.sent:  # what the turn spent is known, so the run's record says it too
+                err.cost = {k: used[k] if used else 0 for k in ("usd", "tokens")}
             raise
         used = self.entry(run_id, reply)
         self._await(self.ledger.charge(run_id, used, pending=key))
