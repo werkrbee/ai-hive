@@ -349,7 +349,9 @@ enforces and the cases a check runs. Every check names the digest it tested, and
 every approval. A material change, to a participant, route, tool, permission, policy,
 handoff or link, gives a new digest, so prior evidence no longer counts and the use is
 held. That is deliberately coarse: any change holds every use of the team, rather than
-working out which uses it touched.
+working out which uses it touched. It also reaches a job already running: the engine reads
+the configuration again before each step, delegation and model turn and before a result is
+accepted, and refuses, calling nothing, once it differs from what the job started on.
 
 **Limits that are enforced.** The workflows-hive engine declares the limits it enforces,
 and tests each: delegation depth and fan-out in a team's job, usd and tokens, seconds of

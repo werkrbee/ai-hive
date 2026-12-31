@@ -279,25 +279,44 @@ def load_team(name, teams_dir=TEAMS_DIR, passports_dir=PASSPORTS_DIR):
     return json.loads(path.read_text())
 
 
-def config(t, enforced, passports_dir=PASSPORTS_DIR, registry=REGISTRY, cards_dir=CARDS_DIR, mcp_dir=MCP_SERVERS):
-    """The digest of the configuration a check tests and an approval covers: the team file,
-    each member's passport and policy file and route, each tool's server config, the limits
-    the engine enforces and the cases a check runs."""
+def parts(t, enforced, passports_dir=PASSPORTS_DIR, registry=REGISTRY, cards_dir=CARDS_DIR, mcp_dir=MCP_SERVERS):
+    """What a team's configuration is made of: the team file, each member's passport and
+    policy file and route, each tool's server config, the limits the engine enforces and the
+    cases a check runs."""
     harnesses = {h["id"]: h for h in json.loads(Path(registry).read_text())["harnesses"]}
-    parts = {"team": t, "enforced": sorted(enforced), "cases": [c for c, _ in CASES],
+    found = {"team": t, "enforced": sorted(enforced), "cases": [c for c, _ in CASES],
              "passports": {}, "policies": {}, "routes": {}, "tools": {}}
     for m in t["members"]:
         p = json.loads((Path(passports_dir) / m["passport"] / "passport.json").read_text())
-        parts["passports"][m["passport"]] = vp.digest(p)
+        found["passports"][m["passport"]] = vp.digest(p)
         rule = p["policy"]["ruleset"]
-        parts["policies"][rule] = vp.file_sha256(REPO_ROOT / rule)
+        found["policies"][rule] = vp.file_sha256(REPO_ROOT / rule)
         route = m["route"]
-        parts["routes"][m["passport"]] = (
+        found["routes"][m["passport"]] = (
             hashlib.sha256(vp.canonical(harnesses[route["harness"]])).hexdigest() if "harness" in route
             else vp.file_sha256(Path(cards_dir) / route["hosted"] / "card.json"))
     for tool in t.get("tools", []):
-        parts["tools"][tool["server"]] = vp.file_sha256(Path(mcp_dir) / tool["server"] / "mcp.json")
-    return "sha256:" + hashlib.sha256(vp.canonical(parts)).hexdigest()
+        found["tools"][tool["server"]] = vp.file_sha256(Path(mcp_dir) / tool["server"] / "mcp.json")
+    return found
+
+
+def digest(found):
+    return "sha256:" + hashlib.sha256(vp.canonical(found)).hexdigest()
+
+
+def config(t, enforced, *where, **places):
+    """The digest of the configuration a check tests and an approval covers: its parts."""
+    return digest(parts(t, enforced, *where, **places))
+
+
+def named(found):
+    """Each part's digest under the name a person knows it by, for a job to keep and compare."""
+    out = {"the team file": found["team"], "the limits the engine enforces": found["enforced"],
+           "the cases a check runs": found["cases"]}
+    for group, name in (("passports", "{}'s passport"), ("policies", "policy {}"), ("routes", "{}'s route"),
+                        ("tools", "tool server {}")):
+        out.update({name.format(k): v for k, v in found[group].items()})
+    return {k: digest(v) for k, v in out.items()}
 
 
 def limits(t, enforced):

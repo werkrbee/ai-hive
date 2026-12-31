@@ -567,9 +567,17 @@ has started anywhere in the job. The engine computes each of these facts itself,
 any a step supplies. The team's usd, tokens and seconds are carved down the tree as any
 delegate's budget is, and in a team's job each open delegate's unworked seconds are held
 in reserve as its usd and tokens are, so helpers working in parallel split what the lead
-has rather than multiply it. A stop at the lead reaches every run in the job. If the team's configuration
-changes while the job runs, its next step, turn or delegation is refused: a job keeps the
-configuration it was approved for.
+has rather than multiply it. A stop at the lead reaches every run in the job.
+
+A job keeps the configuration it was approved for. The engine reads that configuration again
+before each step, delegation and model turn, and before it completes a run, in every run of
+the job. If the team, a member's passport or policy, a route or a tool's server has changed,
+or can't be read, it refuses, names what changed, and calls nothing. The run stays open with
+what it did and spent: put the configuration back and it goes on, or cancel it, then have the
+new configuration checked and approved and start another job. A step or turn already running
+when the change lands isn't interrupted; what comes after it is refused. One turn is one
+call to the function the caller gave, so a caller that makes several model calls in a turn
+gets one check for them all.
 
 ## License
 

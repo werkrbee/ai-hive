@@ -990,17 +990,32 @@ class Engine:
     def team_of(self, run):
         """The team the run's job runs as, refused if its configuration has changed since
         the job started: the approval covered that configuration and no other."""
-        t = run["team"]
+        t, tm = run["team"], team_module()
         try:
-            team = team_module().load_team(t["team"], self.teams_dir, self.passports_dir)
-            config = team_module().config(team, ENFORCED_LIMITS, self.passports_dir)
-        except team_module().TeamError as e:
+            team = tm.load_team(t["team"], self.teams_dir, self.passports_dir)
+            parts = tm.parts(team, ENFORCED_LIMITS, self.passports_dir)
+        except tm.TeamError as e:
             raise EngineError(f"run {run['runId']}'s job runs as team {t['team']}: {e}")
+        except (OSError, ValueError, LookupError, TypeError) as e:
+            raise EngineError(f"run {run['runId']}'s job runs as team {t['team']}, whose configuration can't be read "
+                              f"({type(e).__name__}: {e})") from None
+        config = tm.digest(parts)
         if config != t["config"]:
+            was, now_ = t.get("parts") or {}, tm.named(parts)  # a job from before parts were kept has none
+            changed = sorted(k for k in {**was, **now_} if was.get(k) != now_.get(k)) if was else []
             raise EngineError(f"run {run['runId']}'s job started as team {t['team']} on configuration "
-                              f"{t['config']}, which has changed since (it is now {config}); a job keeps the "
+                              f"{t['config']}, which has changed since (it is now {config}"
+                              + (f"; what changed: {', '.join(changed)}" if changed else "") + "); a job keeps the "
                               "configuration it was approved for")
         return team
+
+    def still_approved(self, run):
+        """Refuse run's next worker, delegation or model call, or its result, once its job's
+        team is no longer the configuration that was approved (team_of). Nothing is invoked,
+        and the run stays as it was, with what it did and spent: it goes on if the
+        configuration is put back, and it can be cancelled."""
+        if run.get("team"):
+            self.team_of(run)
 
     def team_gate(self, name, use, tenant):
         """The team named name, and its configuration's digest, once its use is approved for
@@ -1030,7 +1045,8 @@ class Engine:
         if (run.get("agent") or {}).get("passport") != team["lead"]:
             raise EngineError(f"team {team['team']}'s job starts under its lead, {team['lead']}")
         run.update(team={"team": team["team"], "version": team["version"], "config": config, "use": use,
-                         "tenant": tenant, "lead": run["runId"], "depth": 0, "chain": []},
+                         "tenant": tenant, "lead": run["runId"], "depth": 0, "chain": [],
+                         "parts": team_module().named(team_module().parts(team, ENFORCED_LIMITS, self.passports_dir))},
                    budget=team_module().budget(team, load_passport(team["lead"], self.passports_dir)[0]))
 
     def job_actions(self, run):
@@ -1176,6 +1192,7 @@ class Engine:
             run["next"] = None
             self.save(run)
             return run
+        self.still_approved(run)
         try:
             result = resolve(plan["output"], run)
         except Exception as e:
@@ -1186,6 +1203,7 @@ class Engine:
         """Run one step: resolve its input, decide its actions, wait for a person or run its
         worker, and checkpoint, with after as the run's next step once it completes. Returns
         the run if it has to stop here, because it ended or is waiting, else None."""
+        self.still_approved(run)  # an earlier step, or the wait before this one, may have outlasted it
         sid = step["id"]
         state = run["steps"][sid]
         run["next"] = sid
@@ -1462,7 +1480,8 @@ class Engine:
         whose process died before its reply was recorded is called again. If call raises,
         the run fails, unless its cancel was requested meanwhile, as when call gave up
         waiting because of it: then the run is cancelled. Raises Stopped when the run has
-        failed or been cancelled.
+        failed or been cancelled, and EngineError, without calling, when its job's team has
+        changed (still_approved).
         """
         if run["status"] != "working" or self.cancel_requested(run):
             raise Stopped(run, f"run {run['runId']} is {run['status']}")
@@ -1471,6 +1490,7 @@ class Engine:
         if recorded and recorded["status"] == "completed":
             self.log(f"skip  turn {turn_id} (completed)")
             return recorded["output"]
+        self.still_approved(run)
         state = {"status": "working", "idempotencyKey": f"{run['runId']}:turn:{turn_id}", "output": None,
                  "cost": {"usd": 0.0, "tokens": 0}, "startedAt": now(), "endedAt": None}
         run["turns"][turn_id] = state
@@ -1511,6 +1531,7 @@ class Engine:
         unfinished = [sid for sid, s in run["steps"].items() if s["status"] not in ("completed", "declined")]
         if unfinished:
             raise EngineError(f"run {run['runId']} has steps that haven't completed: {', '.join(unfinished)}")
+        self.still_approved(run)
         return self.end(run, "completed", next=None, result=result)
 
     def fail(self, run, message):
