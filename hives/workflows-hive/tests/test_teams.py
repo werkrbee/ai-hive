@@ -7,7 +7,9 @@ Run from the repo root: python3 -m unittest discover -s hives/workflows-hive/tes
 """
 import contextlib
 import io
+import itertools
 import json
+import re
 import shutil
 import sys
 import tempfile
@@ -613,6 +615,272 @@ class Evidence(TeamBase):
         self.edit(limits={"fanout": 2})
         with self.assertRaisesRegex(engine.EngineError, "has changed since"):
             self.e.delegate(self.e.load(run["runId"]), "map", "explore", [item("question")])
+
+    def changed_member(self):
+        """Change a member's passport and re-pin it, as a reviewed change to the team would."""
+        path = self.passports / "explore" / "passport.json"
+        p = json.loads(path.read_text())
+        p.update(version=p["version"] + 1, budget=dict(p["budget"], usd=0.25))
+        path.write_text(json.dumps(p))
+        self.edit(members=[dict(m, version=p["version"], sha256=engine.validate_passports.digest(p))
+                           if m["passport"] == "explore" else m for m in self.team_file()["members"]])
+
+    def team_file(self):
+        return json.loads((self.teams / TEAM / "team.json").read_text())
+
+    def test_a_model_turn_is_never_called_once_the_team_has_changed(self):
+        team, passport = self.teams / TEAM / "team.json", self.passports / "explore" / "passport.json"
+        kept = team.read_text(), passport.read_text()
+        file_sha256 = tm.vp.file_sha256
+        policy = mock.patch.object(tm.vp, "file_sha256", lambda path: "0" * 64 if Path(path).name == "policy.json"
+                                   else file_sha256(path))
+        gone = mock.patch.object(tm.vp, "file_sha256", side_effect=FileNotFoundError("policy.json"))
+        cases = {
+            "the team file": (lambda: self.edit(limits={"fanout": 2}), "what changed: the team file\\)"),
+            "a member, re-pinned": (self.changed_member, "what changed: explore's passport, the team file\\)"),
+            "a member, not re-pinned": (lambda: passport.write_text(kept[1].replace("0.5", "0.4")), "explore"),
+            "a policy": (policy.start, "policy.json doesn't match its pin"),
+            "an unreadable policy": (gone.start, "FileNotFoundError: policy.json"),
+            "an invalid team": (lambda: team.write_text("{"), TEAM),
+        }
+        self.approved()
+        for name, (change, why) in cases.items():
+            with self.subTest(name):
+                run, calls = self.lead(), []
+
+                def call(key):
+                    calls.append(key)
+                    return "hi", {"usd": 0.01, "tokens": 10}
+                self.e.turn(run, "t1", call)
+                before = self.e.load(run["runId"])
+                self.assertNotEqual(kept[1], kept[1].replace("0.5", "0.4"))
+                change()
+                try:
+                    with self.assertRaisesRegex(engine.EngineError, why):
+                        self.e.turn(run, "t2", call)
+                    self.assertEqual(self.e.turn(run, "t1", call), "hi")  # a recorded reply is no new call
+                    with self.assertRaisesRegex(engine.EngineError, why):
+                        self.e.finish(run, "done")
+                finally:
+                    mock.patch.stopall()
+                    team.write_text(kept[0])
+                    passport.write_text(kept[1])
+                self.assertEqual(len(calls), 1)
+                self.assertEqual(self.e.load(run["runId"]), before)  # what it did and spent is kept, and it is open
+                self.e.turn(run, "t2", call)  # the configuration it was approved for is back
+                self.assertEqual(self.e.finish(run, "done")["status"], "completed")
+                self.assertEqual((len(calls), run["cost"]["usd"]), (2, 0.02))
+
+    def test_a_file_that_cant_be_read_is_a_refusal_that_names_it_on_every_way_in(self):
+        self.approved()
+        run = self.lead()
+        self.e.workers["worker"] = lambda *_: self.fail("a worker ran")
+        self.e.append(run, {"id": "s1", "worker": "worker", "input": {}})
+        kept = self.e.load(run["runId"])
+        contract, leads = (json.loads((self.passports / who / "passport.json").read_text())["contract"]["capability"]
+                           for who in ("explore", "barry"))
+        policy = json.loads((self.passports / "barry" / "passport.json").read_text())["policy"]["ruleset"]
+        deep = b"[" * 200000 + b"]" * 200000
+        files = {"the lead's passport": (self.passports / "barry" / "passport.json", "passport barry"),
+                 "a member's passport": (self.passports / "explore" / "passport.json", "passport explore"),
+                 "a member's contract": (tm.HIVE / "contracts" / contract / "contract.json", f"{contract}/contract.json"),
+                 "the lead's contract": (tm.HIVE / "contracts" / leads / "contract.json", f"{leads}/contract.json"),
+                 "a policy": (tm.REPO_ROOT / policy, policy),
+                 "the harness registry": (tm.REGISTRY, "harnesses.json"),
+                 "the team": (self.teams / TEAM / "team.json", f"team {TEAM}"),
+                 "the team's results": (self.teams / TEAM / "results.jsonl", f"{TEAM}/results.jsonl")}
+        read_bytes, read_text = Path.read_bytes, Path.read_text
+        ways = {
+            "turn": lambda: self.e.turn(self.e.load(run["runId"]), "t1", lambda key: self.fail("the model was called")),
+            "execute": lambda: self.e.execute(self.e.load(run["runId"])),
+            "resume": lambda: self.make().resume(run["runId"]),
+            "delegate": lambda: self.e.delegate(self.e.load(run["runId"]), "map", "explore", [item("question")])}
+        for (what, (path, named)), (how, body) in itertools.product(files.items(), {
+                "not UTF-8": b"\xff\xfe{", "not an object": b"[]", "null": b"null", "nested too deep": deep, "not allowed": None}.items()):
+            if what == "the team's results" and how in ("not an object", "null", "nested too deep"):
+                continue  # its lines are read one by one, and each is reported already
+
+            def raw(p, path=path, body=body):
+                if Path(p).resolve() != path.resolve():
+                    return read_bytes(p)
+                if body is None:
+                    raise PermissionError(13, "Permission denied", str(p))
+                return body
+            for way, go in ways.items():
+                with self.subTest(what=what, how=how, way=way), mock.patch.object(Path, "read_bytes", raw), \
+                        mock.patch.object(Path, "read_text", lambda p, *a, **k: raw(p).decode("utf-8")), \
+                        self.assertRaisesRegex(engine.EngineError, re.escape(named)):
+                    go()
+        now_ = self.e.load(run["runId"])
+        self.assertEqual({k: now_[k] for k in ("status", "cost", "turns")}, {k: kept[k] for k in ("status", "cost", "turns")})
+        self.assertEqual({s["status"] for s in now_["steps"].values()}, {"not_started"})
+
+    def test_content_that_cant_be_encoded_or_a_closed_folder_is_a_refusal_that_names_it(self):
+        """Half of a surrogate pair is valid JSON with no UTF-8, so no digest; and before Python
+        3.14 asking whether a file is there raises when its folder can't be opened."""
+        self.approved()
+        run = self.lead()
+        self.e.workers["worker"] = lambda *_: self.fail("a worker ran")
+        self.e.append(run, {"id": "s1", "worker": "worker", "input": {}})
+        ways = {
+            "turn": lambda: self.e.turn(self.e.load(run["runId"]), "t1", lambda key: self.fail("the model was called")),
+            "execute": lambda: self.e.execute(self.e.load(run["runId"])),
+            "resume": lambda: self.make().resume(run["runId"]),
+            "delegate": lambda: self.e.delegate(self.e.load(run["runId"]), "map", "explore", [item("question")]),
+            "start": self.lead}
+        read_text, is_file = Path.read_text, Path.is_file
+
+        def refused(what, named, patch):
+            for way, go in ways.items():
+                with self.subTest(what=what, way=way), patch(), \
+                        self.assertRaisesRegex(engine.EngineError, re.escape(named)):
+                    go()
+
+        def edited(path, change):
+            value = json.loads(path.read_text())
+            change(value)
+            text = json.dumps(value)
+            self.assertIn("\\ud83d", text)
+            return lambda: mock.patch.object(Path, "read_text", lambda p, *a, **k: text if Path(p) == path
+                                             else read_text(p, *a, **k))
+
+        def closed(path):
+            def there(p):
+                if Path(p) == path:
+                    raise PermissionError(13, "Permission denied", str(p))
+                return is_file(p)
+            return lambda: mock.patch.object(Path, "is_file", there)
+        half, model = "\ud83d", {"publisher": "a", "name": "\ud83d", "version": "1"}
+        contract = tm.HIVE / "contracts"
+        for who in ("barry", "explore"):
+            passport = self.passports / who / "passport.json"
+            refused(f"{who}'s passport", f"{who}/passport.json", edited(passport, lambda p: p["pins"].update(model=model)))
+            name = json.loads(passport.read_text())["contract"]["capability"]
+            refused(f"{who}'s contract folder", f"{name}/contract.json can't be read (", closed(contract / name / "contract.json"))
+        refused("the team", f"team {TEAM} is invalid", edited(self.teams / TEAM / "team.json",
+                                                   lambda t: t["forbids"][0].update(reason=half)))
+        refused("the registry", "harnesses.json", edited(tm.REGISTRY, lambda r: [h.update(note=half)
+                                                                                for h in r["harnesses"]]))
+        now_ = self.e.load(run["runId"])
+        self.assertEqual((now_["status"], now_["turns"]), ("working", {}))
+        self.assertEqual({s["status"] for s in now_["steps"].values()}, {"not_started"})
+
+    def test_whatever_goes_wrong_reading_the_configuration_is_a_refusal(self):
+        self.approved()
+        run = self.lead()
+        for target, name in ((tm, "load_team"), (tm, "parts"), (tm, "digest"), (tm, "named"),
+                             (tm.vp, "digest")):
+            with self.subTest(name), mock.patch.object(target, name, side_effect=RuntimeError("odd")):
+                with self.assertRaisesRegex(engine.EngineError, "RuntimeError: odd"):
+                    self.e.turn(run, "t1", lambda key: self.fail("the model was called"))
+                with self.assertRaisesRegex(engine.EngineError, "RuntimeError: odd"):
+                    self.lead()
+
+    def test_a_team_that_changes_while_its_job_starts_is_refused(self):
+        self.approved()
+        gate = self.e.team_gate
+
+        def then_changed(*args):
+            found = gate(*args)
+            self.edit(limits={"fanout": 2})
+            return found[0], "sha256:" + "0" * 64
+        with mock.patch.object(self.e, "team_gate", then_changed), \
+                self.assertRaisesRegex(engine.EngineError, "changed while its job was starting"):
+            self.lead()
+
+    def test_a_change_during_a_rollback_stops_its_next_compensation(self):
+        self.approved()
+        ran = []
+
+        def undo(inp, _key, _cap):
+            ran.append(inp["n"])
+            if inp["n"] == 2 and change:
+                self.edit(limits={"fanout": 2})
+            return {}, {}
+        self.e.workers["undo"] = undo
+        commit = [{"action": "vcs.commit"}]
+        plan = {"name": "undoes", "version": 1, "inputs": {}, "output": "done", "steps":
+                [{"id": "s0", "worker": "echo", "input": {}}] + [
+                 {"id": f"s{n}", "worker": "echo", "input": {}, "actions": commit,
+                  "compensate": {"worker": "undo", "input": {"n": n}, "actions": commit}} for n in (1, 2)]}
+        team = self.teams / TEAM / "team.json"
+        kept, change = team.read_text(), True
+
+        def approve_all(run):  # the lead's passport puts a commit, and undoing one, under approval
+            while run["status"] == "input_required":
+                run = self.e.approve(run["runId"], by="ci")
+            return run
+        with mock.patch.object(engine, "load_plan", return_value=plan):
+            run = approve_all(self.e.start("undoes", team=TEAM, use=USE, tenant="tenant-a"))
+            self.assertEqual(run["status"], "completed", run.get("error"))
+            with self.assertRaisesRegex(engine.EngineError, "what changed: the team file"):
+                approve_all(self.e.rollback(run["runId"], "s0", by="ci", reason="undo it"))
+            self.assertEqual(ran, [2])
+            team.write_text(kept)
+            change = False
+            approve_all(self.e.resume(run["runId"]))
+        self.assertEqual(ran, [2, 1])
+
+    def test_a_change_during_one_worker_stops_the_next_in_the_same_execution(self):
+        self.approved()
+        ran = []
+
+        def worker(inp, _key, _cap):
+            ran.append(inp["n"])
+            if inp["change"]:
+                self.edit(limits={"fanout": 2})
+            return inp, {"usd": 0.01, "tokens": 10}
+        self.e.workers["worker"] = worker
+        for change, expected in ((False, [0, 1]), (True, [0])):
+            with self.subTest(change=change):
+                ran.clear()
+                run = self.lead()
+                for n in (0, 1):
+                    self.e.append(run, {"id": f"s{n}", "worker": "worker", "input": {"n": n, "change": change}})
+                if not change:
+                    self.assertEqual(self.e.execute(run)["steps"]["s1"]["status"], "completed")
+                else:
+                    with self.assertRaisesRegex(engine.EngineError, "what changed: the team file"):
+                        self.e.execute(run)
+                    with self.assertRaisesRegex(engine.EngineError, "has changed since"):  # nor on a resume
+                        self.make().resume(run["runId"])
+                self.assertEqual(ran, expected)
+        kept = self.e.load(run["runId"])
+        self.assertEqual({sid: s["status"] for sid, s in kept["steps"].items()},
+                         {"s0": "completed", "s1": "not_started"})
+        self.assertEqual((kept["status"], kept["cost"]["usd"]), ("working", 0.01))
+        self.e.cancel(run["runId"], by="ci")  # a person can still end it
+        self.assertEqual(self.make().resume(run["runId"])["status"], "cancelled")
+
+    def test_a_planned_job_whose_team_changed_in_its_last_step_has_no_result(self):
+        self.approved()
+        self.e.workers["worker"] = lambda inp, _key, _cap: (self.edit(limits={"fanout": 2}), ({}, {}))[1]
+        plan = {"name": "one", "version": 1, "inputs": {}, "output": "done",
+                "steps": [{"id": "only", "worker": "worker", "input": {}}]}
+        with mock.patch.object(engine, "load_plan", return_value=plan), \
+                self.assertRaisesRegex(engine.EngineError, "what changed: the team file"):
+            self.e.start("one", team=TEAM, use=USE, tenant="tenant-a")
+        run, = (json.loads(p.read_text()) for p in (self.tmp / "runs").glob("*.json"))
+        self.assertEqual((run["status"], run["result"], run["steps"]["only"]["status"]), ("working", None, "completed"))
+
+    def test_a_delegate_stops_too_when_its_jobs_team_changes(self):
+        self.approved()
+        child = self.e.delegate(self.lead(), "map", "explore", [item("question")])
+        self.edit(limits={"fanout": 2})
+        with self.assertRaisesRegex(engine.EngineError, "what changed: the team file"):
+            self.e.turn(child, "t1", lambda key: self.fail("a changed team's delegate called its model"))
+        with self.assertRaisesRegex(engine.EngineError, "what changed: the team file"):
+            self.e.finish(child, "done")
+
+    def test_a_job_from_before_parts_were_kept_is_still_refused(self):
+        self.approved()
+        run = self.lead()
+        del run["team"]["parts"]
+        self.e.save(run)
+        self.assertEqual(self.e.turn(run, "t1", lambda key: ("hi", {})), "hi")
+        self.edit(limits={"fanout": 2})
+        with self.assertRaisesRegex(engine.EngineError, "has changed since \\(it is now sha256:[0-9a-f]+\\); a job"):
+            self.e.turn(run, "t2", lambda key: self.fail("called"))
 
     def test_an_unsupported_required_limit_holds_approval(self):
         self.approved(limits={"rate": 60, "required": ["depth", "fanout", "usd", "seconds", "stop", "rate"]})
