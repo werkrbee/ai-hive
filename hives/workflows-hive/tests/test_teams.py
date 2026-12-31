@@ -677,12 +677,14 @@ class Evidence(TeamBase):
         self.e.workers["worker"] = lambda *_: self.fail("a worker ran")
         self.e.append(run, {"id": "s1", "worker": "worker", "input": {}})
         kept = self.e.load(run["runId"])
-        contract = json.loads((self.passports / "explore" / "passport.json").read_text())["contract"]["capability"]
+        contract, leads = (json.loads((self.passports / who / "passport.json").read_text())["contract"]["capability"]
+                           for who in ("explore", "barry"))
         policy = json.loads((self.passports / "barry" / "passport.json").read_text())["policy"]["ruleset"]
         deep = b"[" * 200000 + b"]" * 200000
         files = {"the lead's passport": (self.passports / "barry" / "passport.json", "passport barry"),
                  "a member's passport": (self.passports / "explore" / "passport.json", "passport explore"),
                  "a member's contract": (tm.HIVE / "contracts" / contract / "contract.json", f"{contract}/contract.json"),
+                 "the lead's contract": (tm.HIVE / "contracts" / leads / "contract.json", f"{leads}/contract.json"),
                  "a policy": (tm.REPO_ROOT / policy, policy),
                  "the harness registry": (tm.REGISTRY, "harnesses.json"),
                  "the team": (self.teams / TEAM / "team.json", f"team {TEAM}"),
@@ -694,8 +696,8 @@ class Evidence(TeamBase):
             "resume": lambda: self.make().resume(run["runId"]),
             "delegate": lambda: self.e.delegate(self.e.load(run["runId"]), "map", "explore", [item("question")])}
         for (what, (path, named)), (how, body) in itertools.product(files.items(), {
-                "not UTF-8": b"\xff\xfe{", "not an object": b"[]", "nested too deep": deep, "not allowed": None}.items()):
-            if what == "the team's results" and how in ("not an object", "nested too deep"):
+                "not UTF-8": b"\xff\xfe{", "not an object": b"[]", "null": b"null", "nested too deep": deep, "not allowed": None}.items()):
+            if what == "the team's results" and how in ("not an object", "null", "nested too deep"):
                 continue  # its lines are read one by one, and each is reported already
 
             def raw(p, path=path, body=body):

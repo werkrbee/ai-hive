@@ -288,6 +288,9 @@ def examine(path):
         else:
             try:
                 contract = json.loads(cpath.read_text())
+                if not isinstance(contract, dict):  # null among them, which would pass for a contract not found
+                    err(f"contracts/{c['capability']}/contract.json isn't a JSON object")
+                    contract = None
             except json.JSONDecodeError:
                 err(f"contract {c['capability']} is not valid JSON; run validate_contracts.py")
             if contract is not None and contract.get("version") != c.get("version"):
