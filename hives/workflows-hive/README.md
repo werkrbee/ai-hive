@@ -141,13 +141,19 @@ working when its run ended, as when its process died, is an unknown charge: neve
 So is one that failed after it may have started: a step stopped at its `seconds`, or a worker
 or model call that raised. Its record has no cost rather than a cost of zero, a step's effect
 is `unknown`, and `tree` lists it with what to do next. The engine knows better in three
-cases. A step refused before its worker started, such as one with no time left, cost
-nothing. A worker or model call that refuses before it does or spends anything can say so by
-raising `NotInvoked`. And one that measured what it spent can put it on what it raises, as
-`cost` with its `usd` and `tokens`: that is recorded and counted, though a step's effect is
-still unknown. Nothing in the engine settles an unknown charge later: resuming, cancelling, or
-rolling back and running the step again leaves it unknown, and settling one from a
-provider's or destination's records is #492's work.
+cases. A step refused before its worker started, such as one with no time left or no such
+worker, cost nothing. A worker or model call that refuses before it does or spends anything
+can say so by raising `NotInvoked`. And one that measured what it spent can put it on what it
+raises, as `cost` with its `usd` and `tokens`: that is recorded and counted, though a step's
+effect is still unknown. Both speak for everything the call did, and the engine takes its word
+for them, as it does for the cost a call returns. While a delegate has an unknown charge, its
+delegator counts its whole reserve, or what it is known to have spent if that is more.
+
+Nothing in the engine settles an unknown charge later: resuming, cancelling, or rolling back
+and running the step or turn again leaves it unknown, and settling one from a provider's or
+destination's records is #492's work. One gap remains: when a process dies during a call and
+the run is resumed, the call is made again and only the new attempt's cost is kept, so what
+the first one spent shows nowhere.
 
 `tree` shows each run in the job with its state (finished, failed, stopped, stopping,
 waiting or active), what it spent, the reserve it still holds as an open delegate, its

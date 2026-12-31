@@ -551,6 +551,7 @@ class OrchestrateTest(unittest.TestCase):
                 self.assertNotIn(task_id, self.holds())
                 self.assertEqual(len(model.seen), 1, "the turn wasn't asked again")
                 self.assertEqual(self.ledger(), [], "the refused turn wasn't billed")
+                self.assertEqual(record["turns"]["t1"]["cost"], {"usd": 0, "tokens": 0}, "nor is it unknown")
                 self.assertEqual(self.wait(c, task_id)["status"]["state"], "TASK_STATE_CANCELED")
 
     # --- resume, expiry, cancel -------------------------------------------

@@ -1167,6 +1167,8 @@ class StopTree(Base):
             "nothing known": (TimeoutError("no reply"), None, ["turn t1"]),
             "a malformed figure": (measured("odd", usd=float("nan")), None, ["turn t1"]),
             "a negative figure": (measured("odd", usd=-1), None, ["turn t1"]),
+            "a figure too large to add": (measured("odd", usd=10 ** 400), None, ["turn t1"]),
+            "part of a token": (measured("odd", tokens=1.5), None, ["turn t1"]),
             "measured": (measured("cut off"), {"usd": 0.02, "tokens": 200}, []),
             "refused before the call": (engine.NotInvoked("no key"), {"usd": 0.0, "tokens": 0}, []),
         }
@@ -1195,6 +1197,7 @@ class StopTree(Base):
         e = self.engine
         for name, err, cost, effect in (("raised", ValueError("bad"), None, "unknown"),
                                         ("measured", measured("late"), {"usd": 0.02, "tokens": 200}, "unknown"),
+                                        ("another run's stop", engine.Stopped({}, "stopped"), None, "unknown"),
                                         ("refused", engine.NotInvoked("no key"), {"usd": 0.0, "tokens": 0}, None)):
             with self.subTest(name):
                 e.workers["fails"] = fails(err)
@@ -1203,6 +1206,64 @@ class StopTree(Base):
                 self.assertEqual((run["status"], state["cost"], state.get("effect")), ("failed", cost, effect))
                 self.assertEqual(run["cost"], cost or {"usd": 0.0, "tokens": 0})
                 self.assertEqual(e.unknown_charges(run), ["step s1"] if cost is None else [])
+                self.assertEqual(bool(state["startedAt"]), name != "refused")  # what a rollback compensates by
+
+    def test_a_worker_that_isnt_there_or_cant_be_sent_never_started(self):
+        e = self.engine
+        e.workers["here"] = lambda _inp, _key, _cap: self.fail("it ran")  # which no process can be sent
+        for name, step, why in (("missing", {"worker": "gone"}, "no worker 'gone'"),
+                                ("unsendable", {"worker": "here", "budget": {"seconds": 5}}, "can't be sent")):
+            with self.subTest(name):
+                e.workers["gone"] = self.workers["echo"]
+                root = e.open("loop", passport="barry")
+                whole = self.left_for_the_next(root)
+                child = e.append(e.delegate(root, "map", "explore", []), {"id": "s1", "input": {}, **step})
+                del e.workers["gone"]  # as in an engine started without it
+                child = e.execute(child)
+                self.assertEqual(child["status"], "failed")
+                self.assertIn(why, child["error"]["message"])
+                self.assertEqual(e.unknown_charges(child), [])
+                self.assertEqual(self.left_for_the_next(root), whole)
+
+    def test_taking_a_failed_turn_again_doesnt_settle_what_it_left_unknown(self):
+        e = self.engine
+        for name, err, unknown in (("unknown", TimeoutError("no reply"), ["turn t1 (attempt 1)"]),
+                                   ("measured", measured("cut off"), [])):
+            with self.subTest(name):
+                root = e.open("loop", passport="barry")
+                whole = self.left_for_the_next(root)
+                child = e.append(e.delegate(root, "map", "explore", []), {"id": "s1", "worker": "echo", "input": {}})
+                child = e.execute(child)
+                with self.assertRaises(engine.Stopped):
+                    e.turn(child, "t1", mock.Mock(side_effect=err))
+                child = e.rollback(child["runId"], "s1", by="ci", reason="try again")
+
+                def dies(_key):
+                    raise KeyboardInterrupt  # as a process killed mid-call leaves it, still working
+                with self.assertRaises(KeyboardInterrupt):
+                    e.turn(child, "t1", dies)
+                child = e.load(child["runId"])
+                e.turn(child, "t1", self.model("done", usd=0.01, tokens=100))
+                child = e.finish(child, "done")
+                self.assertEqual(e.unknown_charges(child), unknown)
+                self.assertEqual([old["status"] for old in child["turns"]["t1"]["history"]], ["failed"])
+                taken = child["budget"] if unknown else child["cost"]
+                self.assertEqual(self.left_for_the_next(root), {k: round(whole[k] - taken[k], 6) for k in whole})
+
+    def test_a_delegate_known_to_have_spent_more_than_its_reserve_counts_as_what_it_spent(self):
+        e = self.engine
+        root = e.open("loop", passport="barry")
+        whole = self.left_for_the_next(root)
+        child = e.delegate(root, "map", "explore", [])
+        over = {"usd": round(child["budget"]["usd"] * 2, 6), "tokens": 10}
+        with self.assertRaises(engine.Stopped):  # over its budget, and its cost is known
+            e.turn(child, "t1", self.model("dear", **over))
+        child = e.load(child["runId"])
+        child["turns"]["t0"] = {"status": "failed", "cost": None}
+        e.save(child)
+        self.assertEqual(e.unknown_charges(child), ["turn t0"])
+        self.assertEqual(self.left_for_the_next(root), {"usd": round(whole["usd"] - over["usd"], 6),
+                                                        "tokens": whole["tokens"] - child["budget"]["tokens"]})
 
     def test_a_step_with_no_time_left_never_starts_and_costs_nothing(self):
         receipt = self.tmp / "receipt"
