@@ -151,9 +151,11 @@ delegator counts its whole reserve, or what it is known to have spent if that is
 
 Nothing in the engine settles an unknown charge later: resuming, cancelling, or rolling back
 and running the step or turn again leaves it unknown, and settling one from a provider's or
-destination's records is #492's work. One gap remains: when a process dies during a call and
-the run is resumed, the call is made again and only the new attempt's cost is kept, so what
-the first one spent shows nowhere.
+destination's records is #492's work. That includes a call whose process died: the call is
+made again when the run is resumed, and the lost attempt is kept in the step's or turn's
+`history` as an unknown charge, even if the new attempt succeeds or never starts. So a
+delegate that lost a call in a crash holds its whole reserve until the job ends. A rollback
+compensates a step any attempt of which may have started.
 
 `tree` shows each run in the job with its state (finished, failed, stopped, stopping,
 waiting or active), what it spent, the reserve it still holds as an open delegate, its

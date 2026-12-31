@@ -336,8 +336,9 @@ delegator has left. Each is still held to its own `seconds`, and the delegator, 
 delegate itself, is held to its own at its next step or turn. In a team's job each open
 delegate's unworked `seconds` is held in reserve, so helpers in parallel split the job's
 time rather than multiply it (agents-hive's teams). And the engine counts only time it recorded: a step or
-turn whose process died part way counts nothing and is run again, and an attempt a
-rollback replaced drops out. Both count less work than was done, never more.
+turn whose process died part way counts no time and is run again, and an attempt a
+rollback replaced drops out. Both count less time than was worked, never more. What such a
+lost attempt spent is kept as an unknown charge.
 
 A person answering an open run's approval can steer it. The answer carries `direction`,
 text of up to 4,000 characters saying what to do next or instead, kept on the step's
@@ -346,7 +347,7 @@ text. The run's loop gives the direction to its model with the call's result on 
 turn. A denial with direction declines the step: it never runs, its status is
 `declined`, and the run goes back to `working` rather than failing, so the loop carries
 on. An open run finishes with declined steps, and a rollback passes over them, since
-they did nothing. Direction only narrows. It approves nothing: every step the model asks
+they did nothing, unless an attempt cut off before the answer may have. Direction only narrows. It approves nothing: every step the model asks
 for next is decided by the policy, and a gated one pauses again. It is untrusted text to
 the model, like the run's other input. A planned run takes no model turn, so it refuses
 an answer with direction rather than drop it, as do an escalation, whose answer is its

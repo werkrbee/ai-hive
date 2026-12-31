@@ -43,6 +43,13 @@ def measured(message, usd=0.02, tokens=200):
     return err
 
 
+def fails(err):
+    """A worker that raises err."""
+    def worker(_inp, _key, _cap):
+        raise err
+    return worker
+
+
 def logged(path, name):
     """A worker that appends its idempotency key to path, then echoes its input."""
     def worker(inp, key, _cap):
@@ -1190,10 +1197,6 @@ class StopTree(Base):
                 self.assertEqual(self.left_for_the_next(root), {k: round(whole[k] - taken[k], 6) for k in whole})
 
     def test_a_failed_workers_cost_and_effect_are_unknown_unless_it_never_started(self):
-        def fails(err):
-            def worker(_inp, _key, _cap):
-                raise err
-            return worker
         e = self.engine
         for name, err, cost, effect in (("raised", ValueError("bad"), None, "unknown"),
                                         ("measured", measured("late"), {"usd": 0.02, "tokens": 200}, "unknown"),
@@ -1227,8 +1230,8 @@ class StopTree(Base):
 
     def test_taking_a_failed_turn_again_doesnt_settle_what_it_left_unknown(self):
         e = self.engine
-        for name, err, unknown in (("unknown", TimeoutError("no reply"), ["turn t1 (attempt 1)"]),
-                                   ("measured", measured("cut off"), [])):
+        for name, err, unknown in (("unknown", TimeoutError("no reply"), ["turn t1 (attempt 1)", "turn t1 (attempt 2)"]),
+                                   ("measured", measured("cut off"), ["turn t1 (attempt 2)"])):
             with self.subTest(name):
                 root = e.open("loop", passport="barry")
                 whole = self.left_for_the_next(root)
@@ -1246,9 +1249,139 @@ class StopTree(Base):
                 e.turn(child, "t1", self.model("done", usd=0.01, tokens=100))
                 child = e.finish(child, "done")
                 self.assertEqual(e.unknown_charges(child), unknown)
-                self.assertEqual([old["status"] for old in child["turns"]["t1"]["history"]], ["failed"])
-                taken = child["budget"] if unknown else child["cost"]
-                self.assertEqual(self.left_for_the_next(root), {k: round(whole[k] - taken[k], 6) for k in whole})
+                self.assertEqual([old["status"] for old in child["turns"]["t1"]["history"]], ["failed", "interrupted"])
+                self.assertEqual(self.left_for_the_next(root),
+                                 {k: round(whole[k] - child["budget"][k], 6) for k in whole})
+
+    def cut_off_in_s2(self, step=None):
+        """A delegate whose process died in step s2, after s1: (root, what root had, delegate)."""
+        e = self.engine
+        e.workers["dies"] = fails(KeyboardInterrupt())
+        root = e.open("loop", passport="barry")
+        whole = self.left_for_the_next(root)
+        child = e.append(e.delegate(root, "map", "explore", []), {"id": "s1", "worker": "echo", "input": {}})
+        child = e.append(e.execute(child), {"id": "s2", "worker": "dies", "input": {}, **(step or {})})
+        with self.assertRaises(KeyboardInterrupt):
+            e.execute(child)
+        return root, whole, e.load(child["runId"])
+
+    def test_a_step_whose_process_died_stays_unknown_whatever_the_next_attempt_does(self):
+        e = self.engine
+        for name, worker in (("succeeds", self.workers["echo"]), ("refuses", fails(engine.NotInvoked("no key"))),
+                             ("missing", None)):
+            with self.subTest(name):
+                root, whole, child = self.cut_off_in_s2()
+                key = child["steps"]["s2"]["idempotencyKey"]
+                if worker:
+                    e.workers["dies"] = worker
+                else:
+                    del e.workers["dies"]
+                child = e.resume(child["runId"])
+                child = e.finish(child, "done") if name == "succeeds" else child
+                state = child["steps"]["s2"]
+                own = {"usd": 0.001, "tokens": 10} if name == "succeeds" else {"usd": 0.0, "tokens": 0}
+                self.assertEqual((state["status"], state["cost"], state.get("effect")),
+                                 ("completed" if name == "succeeds" else "failed", own, None))
+                self.assertEqual([(old["cost"], old["effect"], old["idempotencyKey"]) for old in state["history"]],
+                                 [(None, "unknown", key)])
+                self.assertEqual(state["idempotencyKey"], key)
+                self.assertEqual(e.unknown_charges(child), ["step s2 (attempt 1)"])
+                self.assertEqual(self.left_for_the_next(root),
+                                 {k: round(whole[k] - child["budget"][k], 6) for k in whole})
+
+    def test_a_cut_off_step_whose_input_no_longer_resolves_stays_unknown(self):
+        e = self.engine
+        _, _, child = self.cut_off_in_s2()
+        child["plan"]["steps"][1]["input"] = {"x": "${steps.gone.output}"}
+        child = e.execute(child)
+        self.assertEqual((child["status"], e.unknown_charges(child)), ("failed", ["step s2"]))
+
+    def test_rolling_back_doesnt_settle_a_call_still_marked_working_when_its_run_ended(self):
+        e = self.engine
+        for part in ("step", "turn"):
+            with self.subTest(part):
+                root, whole, child = self.cut_off_in_s2()
+                if part == "turn":
+                    child["steps"]["s2"].update(status="not_started", startedAt=None)
+                    with self.assertRaises(KeyboardInterrupt):
+                        e.turn(child, "t1", mock.Mock(side_effect=KeyboardInterrupt()))
+                call = "step s2" if part == "step" else "turn t1"
+                child = e.fail(child, "gave up")
+                self.assertEqual(e.unknown_charges(child), [call])
+                child = e.rollback(child["runId"], "s1", by="ci", reason="try again")
+                self.assertEqual(e.unknown_charges(child), [call])
+                e.workers["dies"] = self.workers["echo"]
+                child = e.resume(child["runId"])
+                if part == "turn":
+                    e.turn(child, "t1", self.model("done", usd=0.01, tokens=100))
+                child = e.finish(child, "done")
+                self.assertEqual(e.unknown_charges(child), [f"{call} (attempt 1)"])
+                self.assertEqual(self.left_for_the_next(root),
+                                 {k: round(whole[k] - child["budget"][k], 6) for k in whole})
+
+    def test_a_delegation_whose_process_died_spent_nothing_itself(self):
+        e = self.engine
+        root = e.open("loop", passport="barry")
+        with mock.patch.object(e, "start_delegate", side_effect=KeyboardInterrupt()), \
+                self.assertRaises(KeyboardInterrupt):
+            e.delegate(root, "map", "explore", [])
+        root = e.load(root["runId"])
+        self.assertEqual(e.delegate(root, "map", "explore", [])["status"], "working")
+        self.assertEqual(e.unknown_charges(e.load(root["runId"])), [])
+
+    def test_a_rollback_compensates_a_step_an_earlier_attempt_may_have_started(self):
+        """The attempt that ended the run never started, but the one its process died in may have."""
+        e, writes = self.engine, [{"action": "fs.write"}]
+        undo = {"worker": "undo", "input": {}, "actions": writes}
+        for name, then in (("refused", engine.NotInvoked("no key")), ("no compensate step", engine.NotInvoked("no key")),
+                           ("first attempt refused", None)):
+            with self.subTest(name):
+                e.workers["undo"] = undone = mock.Mock(return_value=({}, {"usd": 0.0, "tokens": 0}))
+                e.workers["dies"] = fails(KeyboardInterrupt() if then else engine.NotInvoked("no key"))
+                step = {"id": "s2", "worker": "dies", "input": {}, "actions": writes}
+                run = e.execute(e.append(e.open("loop"), {"id": "s1", "worker": "echo", "input": {}}))
+                run = e.append(run, step)
+                if name != "no compensate step":
+                    run["plan"]["steps"][1]["compensate"] = undo
+                if then:
+                    with self.assertRaises(KeyboardInterrupt):
+                        e.execute(run)
+                    e.workers["dies"] = fails(then)
+                    run = e.load(run["runId"])
+                run = e.execute(run)
+                self.assertEqual((run["status"], run["steps"]["s2"]["startedAt"]), ("failed", None))
+                if name == "no compensate step":
+                    with self.assertRaisesRegex(engine.EngineError, "can't be rolled back past s2"):
+                        e.rollback(run["runId"], "s1", by="ci", reason="undo it")
+                else:
+                    run = e.rollback(run["runId"], "s1", by="ci", reason="undo it")
+                    self.assertEqual(run["steps"]["s2"]["status"], "rolledBack")
+                self.assertEqual(undone.call_count, 1 if name == "refused" else 0)
+
+    def test_a_rollback_compensates_a_declined_step_only_if_it_may_have_started(self):
+        e = self.engine
+        for cut, calls in ((True, 1), (False, 0)):
+            with self.subTest(cut=cut):
+                e.workers["undo"] = undone = mock.Mock(return_value=({}, {"usd": 0.0, "tokens": 0}))
+                e.workers["dies"] = fails(KeyboardInterrupt())
+                run = e.execute(e.append(e.open("loop"), {"id": "s1", "worker": "echo", "input": {}}))
+                run = e.append(run, {"id": "s2", "worker": "dies", "input": {}, "actions": [{"action": "fs.write"}]})
+                run["plan"]["steps"][1]["compensate"] = {"worker": "undo", "input": {},
+                                                         "actions": [{"action": "fs.write"}]}
+                if cut:
+                    with self.assertRaises(KeyboardInterrupt):
+                        e.execute(run)
+                    run = e.load(run["runId"])
+                run["plan"]["steps"][1]["approval"] = True  # it now waits for a person
+                run = e.execute(run)
+                self.assertEqual(run["status"], "input_required")
+                run = e.deny(run["runId"], "no", by="ci", direction="do something else")
+                self.assertEqual(run["steps"]["s2"]["status"], "declined")
+                run = e.finish(run, "done")
+                self.assertEqual(e.unknown_charges(run), ["step s2"] if cut else [])
+                run = e.rollback(run["runId"], "s1", by="ci", reason="undo it")
+                self.assertEqual((undone.call_count, run["steps"]["s2"]["status"]),
+                                 (calls, "rolledBack" if cut else "declined"))
 
     def test_a_delegate_known_to_have_spent_more_than_its_reserve_counts_as_what_it_spent(self):
         e = self.engine

@@ -574,6 +574,30 @@ def new_step_state(run_id, sid):
             "output": None, "cost": {"usd": 0.0, "tokens": 0}, "startedAt": None, "endedAt": None}
 
 
+def cut_off(state):
+    """Record that the process running a step or turn died part way: what that attempt spent
+    and did is unknown, whatever becomes of the next one."""
+    state.update(status="interrupted", cost=None, effect="unknown")
+
+
+def keep_cut_off(state):
+    """Move an attempt that was cut off to the step's or turn's history before the call is made
+    again under the same key, so the new attempt's outcome settles only itself. An approval
+    stays with the step."""
+    kept = {k: state.get(k) for k in ("status", "attempt", "idempotencyKey", "cost", "effect", "startedAt", "endedAt")
+            if k in state}
+    state.setdefault("history", []).append(kept)
+    state.pop("effect", None)
+    state.update(cost={"usd": 0.0, "tokens": 0}, endedAt=None)
+
+
+def may_have_started(state):
+    """Whether a step's worker may have started since the step was last rolled back: in this
+    attempt, or in one cut off before it."""
+    return bool(state["startedAt"]) or any(old.get("effect") == "unknown" and old.get("attempt") == state["attempt"]
+                                           for old in state.get("history", []))
+
+
 def lookup(ref, run):
     parts = ref.strip().split(".")
     if parts[0] == "inputs":
@@ -1221,6 +1245,8 @@ class Engine:
         sid = step["id"]
         state = run["steps"][sid]
         run["next"] = sid
+        if state["status"] == "working" and step["worker"] != DELEGATE:  # its process died; a delegation spends nothing
+            cut_off(state)
         try:
             inp = step["input"] if step.get("literal") else resolve(step["input"], run)
         except Exception as e:  # an input that can't be resolved fails the step, as a worker would
@@ -1251,6 +1277,8 @@ class Engine:
             return run
         if self.cancel_requested(run):  # an approved step of a stopped run never starts
             return run
+        if state["status"] == "interrupted":
+            keep_cut_off(state)
         state.update(status="working", startedAt=now())
         if run.get("team"):  # what the job has taken, for the actions its team forbids together
             state["taken"] = sorted({req["action"] for req in step.get("actions", [])})
@@ -1288,7 +1316,7 @@ class Engine:
             message = str(e) if isinstance(e, OverBudget) else f"{type(e).__name__}: {e}"
             state.update(status="failed", endedAt=now(), seconds=took(began))
             if isinstance(e, NotInvoked):
-                state["startedAt"] = None  # so a rollback has nothing of it to compensate
+                state["startedAt"] = None  # so a rollback has nothing of this attempt to compensate
             elif step["worker"] != DELEGATE:  # its worker may have started
                 state.update(cost=charge_of(e), effect="unknown")
                 add_cost(run["cost"], state["cost"] or {})
@@ -1349,11 +1377,15 @@ class Engine:
         if not isinstance(reason, str) or not reason.strip():
             raise EngineError("a rollback needs a reason")
         by = actor_id(by or self.actor)
+        for state in [*run["steps"].values(), *(run.get("turns") or {}).values()]:
+            if state["status"] == "working":  # its process died before the run ended
+                cut_off(state)
         steps = {s["id"]: s for s in plan["steps"]}
         later = [sid for sid in ids[ids.index(to) + 1:]
-                 if run["steps"][sid]["status"] not in ("not_started", "rolledBack", "declined")]
+                 if run["steps"][sid]["status"] not in ("not_started", "rolledBack", "declined")
+                 or (run["steps"][sid]["status"] == "declined" and may_have_started(run["steps"][sid]))]
         # A step that failed before its worker started had no effect to compensate.
-        effects = [sid for sid in later if has_effect(steps[sid]) and run["steps"][sid]["startedAt"]]
+        effects = [sid for sid in later if has_effect(steps[sid]) and may_have_started(run["steps"][sid])]
         bare = [sid for sid in effects if "compensate" not in steps[sid]]
         if bare:
             raise EngineError(f"run {run['runId']} can't be rolled back past {', '.join(bare)}: "
@@ -1500,7 +1532,8 @@ class Engine:
 
         call gets the turn's idempotency key and returns (output, cost). A completed turn
         is never called again, so a resumed loop replays its turns from the record. A turn
-        whose process died before its reply was recorded is called again. If call raises,
+        whose process died before its reply was recorded is called again, and what the lost
+        call spent stays unknown, in the turn's history. If call raises,
         the run fails, unless its cancel was requested meanwhile, as when call gave up
         waiting because of it: then the run is cancelled. Raises Stopped when the run has
         failed or been cancelled. What a call that raised spent is unknown, unless what it
@@ -1515,9 +1548,10 @@ class Engine:
             return recorded["output"]
         state = {"status": "working", "idempotencyKey": f"{run['runId']}:turn:{turn_id}", "output": None,
                  "cost": {"usd": 0.0, "tokens": 0}, "startedAt": now(), "endedAt": None}
-        if recorded:  # taken again: what an attempt that failed spent or left unknown is kept, as a step's is
-            history = recorded.pop("history", []) + ([recorded] if recorded["status"] == "failed" else [])
-            state.update({"history": history} if history else {})
+        if recorded:  # taken again: what the earlier attempt spent or left unknown is kept, as a step's is
+            if recorded["status"] == "working":  # its process died
+                cut_off(recorded)
+            state["history"] = recorded.pop("history", []) + [recorded]
         run["turns"][turn_id] = state
         self.save(run)
         self.log(f"turn  {turn_id}")
@@ -1686,8 +1720,8 @@ class Engine:
         """The steps and turns of run whose charge was never recorded: one cut short by a stop
         or its time limit, or that failed without saying what it spent (its cost is None), or,
         once run has ended, one still marked working, as when its process died. What each did
-        outside the system is unknown too. Earlier attempts that failed count: rolling back and
-        running a step or turn again settles nothing."""
+        outside the system is unknown too. Earlier attempts count: resuming, or rolling back and
+        running a step or turn again, settles nothing."""
         out = []
         for part, label in (("steps", "step"), ("turns", "turn")):
             for name, state in (run.get(part) or {}).items():
