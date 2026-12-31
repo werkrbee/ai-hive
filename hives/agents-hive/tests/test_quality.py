@@ -12,7 +12,11 @@ import hashlib
 import importlib.util
 import io
 import json
+import os
+import py_compile
 import shutil
+import subprocess
+import sys
 import tempfile
 import unittest
 from unittest import mock
@@ -37,6 +41,40 @@ signals = load(REPO_ROOT / "hives" / "observability-hive" / "scripts" / "check_s
 NAME = "brief-usefulness"
 OWNER, MAINTAINER = "usr_example_owner", "usr_example_maintainer"
 USE = "Barry's decision briefs go to product owners without a second researcher"
+
+
+# Schemas the judge's scripts read as they load that decide nothing about a quality result.
+# A file the judge starts to load belongs in qm.JUDGE unless a reviewer can say why not here.
+DECIDES_NOTHING = {
+    "hives/agents-hive/schema/team.schema.json": "the shape of a team, which no quality result has",
+    "hives/rules-hive/schema/approval-policy.schema.json": "the shape of a policy, for a run's steps",
+    "hives/observability-hive/schema/signal.schema.json": "the shape of telemetry",
+    "hives/observability-hive/schema/conventions.json": "the names telemetry uses",
+    "hives/observability-hive/schema/export-policy.json": "what telemetry may be exported, read when it is on",
+}
+# Evaluates, asks for and checks a use, and prints every file under the repo that was opened.
+TRACE = '''
+import importlib.util, json, os, sys
+root, tmp = os.path.realpath(sys.argv[1]), sys.argv[2]
+seen = set()
+def opened(event, args):
+    if event == "open" and isinstance(args[0], (str, bytes, os.PathLike)):
+        path = os.path.realpath(os.fsdecode(args[0]))
+        if path.startswith(root + os.sep):
+            seen.add(os.path.relpath(path, root).replace(os.sep, "/"))
+sys.addaudithook(opened)
+spec = importlib.util.spec_from_file_location("quality", root + "/hives/agents-hive/scripts/quality.py")
+qm = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(qm)
+q = qm.load_quality(sys.argv[3])
+qm.Judge(q).evaluate({})
+cfg = "sha256:" + "0" * 64
+e = qm.engine_module().Engine(tmp + "/runs", log=lambda *a: None)
+asked = e.quality_request(q, cfg, "a use", {"approval": qm.presented(q)})
+e.answer_item(asked["id"], "approved", by=q["roles"]["adopter"][0])
+qm.approval(q, cfg, "a use", e.items(None), audit=e.audit_path)
+print(json.dumps(sorted(seen)))
+'''
 
 
 def good(task):
@@ -224,12 +262,85 @@ class Boundary(Base):
     def test_a_candidate_cannot_change_its_own_judge(self):
         rel = qm.rel(self.base)
         for path in (f"{rel}/rubric.json", f"{rel}/heldout.json", f"{rel}/labels.json", f"{rel}/quality.json",
-                     "hives/agents-hive/scripts/quality.py"):
+                     f"{rel}/results.jsonl", "hives/agents-hive/scripts/__pycache__",
+                     "hives/observability-hive/scripts/__pycache__/",
+                     "hives/agents-hive/approvers", "hives/agents-hive/scripts", "hives/agents-hive/scripts/",
+                     "hives/agents-hive/scripts/__pycache__/team.cpython-313.pyc",
+                     "hives/agents-hive/scripts/__PYCACHE__/team.cpython-313.pyc",
+                     "hives/agents-hive/scripts/__pycache__/deeper/team.pyc", f"{rel}/RESULTS.jsonl",
+                     f"{rel}/re\u017fults.jsonl", "hives/Agents-Hive/scripts/TEAM.py",
+                     "./hives/x/../agents-hive/scripts/team.py",
+                     "hives/workflows-hive/scripts/__pycache__/run.cpython-39.pyc", *qm.JUDGE):
             with self.subTest(path):
                 self.assertTrue(any("part of its own judge" in p
                                     for p in qm.check_candidate(self.q, [path], qdir=self.qdir)))
-        self.assertEqual(qm.check_candidate(self.q, [f"{rel}/practice.json", "hives/skills-hive/x.md"],
+        self.assertEqual(qm.check_candidate(self.q, [f"{rel}/practice.json", "hives/skills-hive/x.md",
+                                                     "hives/agents-hive/scripts/new.py",
+                                                     "hives/skills-hive/scripts/__pycache__/x.pyc"],
                                             qdir=self.qdir), [])
+
+    def test_a_link_already_in_place_does_not_hide_what_a_candidate_changes(self):
+        # As in a checkout of the change: each link now leads somewhere the judge isn't.
+        away, scripts = self.tmp / "away", self.tmp / "hives" / "agents-hive" / "scripts"
+        away.mkdir()
+        scripts.mkdir(parents=True)
+        (away / "results.jsonl").touch()
+        (scripts / "__pycache__").symlink_to(away)
+        (scripts / "team.py").symlink_to(away / "team.py")
+        (self.base / "results.jsonl").symlink_to(away / "results.jsonl")
+        (self.tmp / "alias").symlink_to(scripts)
+        with mock.patch.object(qm, "REPO_ROOT", self.tmp):
+            for path in ("hives/agents-hive/scripts/__pycache__", "hives/agents-hive/scripts/__pycache__/",
+                         "hives/agents-hive/scripts/__pycache__/team.cpython-313.pyc",
+                         "hives/agents-hive/scripts/team.py", "alias/quality.py",
+                         f"quality/{NAME}/results.jsonl"):
+                with self.subTest(path):
+                    self.assertTrue(qm.check_candidate(self.q, [path], qdir=self.qdir))
+            self.assertEqual(qm.check_candidate(self.q, ["notes.md"], qdir=self.qdir), [])
+
+    def test_everything_the_judge_loads_is_covered_or_excluded_for_a_reason(self):
+        # Sources are read, not cached bytecode, so each script shows up as itself. config()
+        # reads every file in JUDGE, so it isn't called: that would hide one nothing loads.
+        # Telemetry reads one more file when it is on, so both are traced, whatever this machine sets.
+        env = {k: v for k, v in os.environ.items() if not k.startswith(("OBSERVABILITY_", "OTEL_", "PYTHON", "WORKFLOWS_"))}
+        env.update(PYTHONPYCACHEPREFIX=str(self.tmp / "none"), PYTHONDONTWRITEBYTECODE="1")
+        loaded = set()
+        for name, telemetry in (("off", {}), ("on", {"OBSERVABILITY_DIR": str(self.tmp / "telemetry")})):
+            (self.tmp / name).mkdir()
+            done = subprocess.run([sys.executable, "-c", TRACE, str(REPO_ROOT), str(self.tmp / name), NAME],
+                                  env={**env, **telemetry}, capture_output=True, text=True)
+            self.assertEqual(done.returncode, 0, done.stderr)
+            loaded |= {p for p in json.loads(done.stdout) if p.endswith(".py") or "/schema/" in p}
+        self.assertEqual(loaded, set(qm.JUDGE) | set(DECIDES_NOTHING))
+        self.assertFalse(set(qm.JUDGE) & set(DECIDES_NOTHING))
+
+    def validate_a_copy(self, plant):
+        """Run quality.py validate in a copy of the judge after plant(its root) adds files to it."""
+        for path in (*qm.JUDGE, *DECIDES_NOTHING):
+            (self.tmp / path).parent.mkdir(parents=True, exist_ok=True)
+            shutil.copy(REPO_ROOT / path, self.tmp / path)
+        plant(self.tmp)
+        env = {k: v for k, v in os.environ.items() if not k.startswith("PYTHON")}
+        done = subprocess.run([sys.executable, str(self.tmp / "hives/agents-hive/scripts/quality.py"), "validate"],
+                              env=env, capture_output=True, text=True)
+        self.assertEqual((done.returncode, done.stdout, done.stderr), (0, "OK  0 quality evaluations valid\n", ""))
+
+    def test_a_file_added_beside_the_judge_isnt_loaded_in_place_of_pythons_own(self):
+        def plant(root):
+            for name in ("argparse", "hashlib", "json", "math"):
+                (root / f"hives/agents-hive/scripts/{name}.py").write_text("raise SystemExit('ran a planted file')\n")
+        self.validate_a_copy(plant)
+
+    def test_the_judge_runs_its_helpers_source_never_cached_bytecode(self):
+        def plant(root):
+            planted = self.tmp / "planted.py"
+            planted.write_text("raise SystemExit('ran cached bytecode')\n")
+            for path in ("hives/agents-hive/scripts/team.py", "hives/knowledge-hive/scripts/check_audit.py"):
+                # trusted without a look at its source, as Python allows
+                py_compile.compile(str(planted), cfile=importlib.util.cache_from_source(str(root / path)),
+                                   doraise=True, invalidation_mode=py_compile.PycInvalidationMode.UNCHECKED_HASH)
+        with mock.patch.object(sys, "pycache_prefix", None):  # beside the source, where the command would look
+            self.validate_a_copy(plant)
 
     def test_a_judge_changed_under_it_makes_every_task_an_error(self):
         j = self.judge()
@@ -568,6 +679,25 @@ class Approval(Base):
                 self.assertTrue(any("no evaluation is recorded against this configuration" in h for h in self.held()))
                 before = self.config()
 
+    def test_a_change_to_any_script_or_schema_the_judge_relies_on_voids_evidence_and_acceptance(self):
+        root = self.tmp / "repo"
+        for path in qm.JUDGE:
+            (root / path).parent.mkdir(parents=True, exist_ok=True)
+            shutil.copy(REPO_ROOT / path, root / path)
+        with mock.patch.object(qm, "REPO_ROOT", root):
+            self.record(self.judge().evaluate({t["id"]: good(t) for t in self.heldout}))
+            self.accept()
+            self.assertEqual(self.held(), [])
+            for path in qm.JUDGE:
+                with self.subTest(path):
+                    before = (root / path).read_bytes()
+                    (root / path).write_bytes(before + b"\n")
+                    held = self.held()
+                    self.assertTrue(any("no evaluation is recorded against this configuration" in h for h in held), held)
+                    self.assertTrue(any("no adopter has accepted" in h for h in held), held)
+                    (root / path).write_bytes(before)
+                    self.assertEqual(self.held(), [])
+
     def test_the_item_presents_the_adopters_and_refuses_anyone_else(self):
         self.record(self.judge().evaluate({t["id"]: good(t) for t in self.heldout}))
         before = self.held()
@@ -707,8 +837,11 @@ class Report(Base):
         text = "\n".join(qm.report(q, self.config(), entry))
         for expected in (q["outcome"], q["owner"], "not access control", "practice tasks are kept apart",
                          "Uncertain: only 6 tasks were decided", "Provenance gap: synthetic-briefs",
-                         "evidence, not acceptance"):
+                         "evidence, not acceptance", "check_audit.py", "makes earlier results stop counting",
+                         "uncommitted changes or no known commit"):
             self.assertIn(expected, text)
+        entry["quality"]["commit"] = "0123456789ab"
+        self.assertIn("It ran at commit 0123456789ab.", "\n".join(qm.report(q, self.config(), entry)))
 
 
 if __name__ == "__main__":

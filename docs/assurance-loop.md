@@ -424,22 +424,62 @@ inputs, never their answers. A held-out task that shares an id, an input or a ru
 eight words with a practice task is contaminated and refused. Four roles are named: who
 may propose changes, who maintains the tests, who evaluates, and who adopts. No proposer
 holds any of the other three, and no evaluator adopts. A proposed change that touches
-the definition, the rubric, the held-out tasks, the labels or the judge's code is
-refused, and so is one that carries a held-out answer, whether as the answer itself, its
-summary or its task's input.
+the definition, the rubric, the held-out tasks, the labels, the recorded results, the
+judge's code and schemas or this repo's approvers file is refused, as is one that touches
+a folder holding any of them or bytecode cached for them, and one that carries a held-out
+answer, whether as the answer itself, its summary or its task's input. The check compares
+paths from the repo root, as Git lists them with `-z`, both as written and with links
+followed, and ignores letter case, since some disks do.
 
 **The trust boundary.** A use says what separation between candidate and judge it
 depends on: tamper-evident, where a change to the judge is caught by its digest, or
 independent, where the candidate can't reach the judge at all. The only adapter today is
 a writable checkout, which gives tamper evidence and nothing more. The judge reads pinned
 copies, refuses to start when a digest doesn't match, and checks again before it scores,
-so a change made during a run makes every task an error rather than a pass. That is
-evidence of tampering, not a barrier to it: anything that can write the repo can write
-the judge. A use that requires independent separation is held in a checkout, and says so.
+so a change made to one during a run makes every task an error rather than a pass. That
+second check covers the pinned files only: the rubric, the practice and held-out tasks and
+the labels. A change to `quality.json` or to the judge's code or schemas isn't caught during
+the run but afterwards: it gives a new configuration, which the result isn't evidence for.
+All of this is evidence of tampering, not a barrier to it: anything that can write the repo
+can write the judge. A use that requires independent separation is held in a checkout, and says so.
 Creating credentials or changing repository protections to give real separation is
 deployment work outside this design. What an independent adapter must show, and how
 approvers are named and verified, is settled in
 [`hives/agents-hive/design/approvers.md`](../hives/agents-hive/design/approvers.md).
+
+**What the configuration covers.** A result counts only for the configuration it names, a
+digest over the definition, the four pinned files, and the judge's own code and schemas
+(#447). The code is every script the judge loads, itself or through another, because each
+runs inside the judge and could change what it accepts: `quality.py`, `team.py`,
+`trust_eval.py` and `validate_passports.py`; knowledge-hive's `check_knowledge.py` and
+`check_audit.py`; workflows-hive's `run.py` and `signed_answers.py`; and what `run.py` loads,
+rules-hive's `check_policy.py` and observability-hive's `signals.py`, `export.py` and
+`check_signals.py`. The schemas are the quality, passport and execution-contract ones. The
+list is `JUDGE` in `quality.py`, and a test fails when the judge loads a script or schema
+that nobody has put in it or excluded. So a release that changes any of these files, even in
+a way that alters no verdict, means evaluating again and asking for each use again.
+
+This holds for a fresh `python3 …/quality.py`, which runs each helper from the source the
+digest covers, never from cached bytecode, and takes no module from its own folder. A
+program that imports `quality.py`, or starts it with `python3 -m`, doesn't get either, and
+one that keeps running after a file changes judges with the code it loaded earlier.
+
+Left out, on purpose:
+
+- The team, approval-policy and telemetry schemas, and the telemetry conventions and export
+  policy, which are read as their scripts load or start and decide nothing about a quality
+  result.
+- The evaluation's own `results.jsonl`, since recording a result would otherwise void it.
+  Each approval reads it for the latest result on the configuration. A candidate may not
+  change it, and validation checks that each entry is well formed and consistent, but nothing
+  proves that a run of the judge wrote it: that rests on who can write the repo, until signed
+  results (#448).
+- What each approval reads afresh: the review queue, the audit log, the approvers' keys, and
+  the candidate's passport with its pins and trust results. A candidate still may not change
+  this repo's approvers file; a file given with `--approvers` is for whoever keeps it to
+  protect.
+- What isn't in the repo: Python, its settings and standard library, `ssh-keygen`, Git and
+  the machine. The digest says nothing about them.
 
 **Calibration.** Each held-out task ends in one of five states, kept apart: accepted,
 rejected, error, not run, or unknown, when a criterion is one the judge can't decide.
@@ -461,7 +501,7 @@ plain report. `quality.py approval` holds the use until the boundary meets its
 requirement, the latest result on this configuration passed, a candidate agent passes
 its own promotion (critical cases and exact pins included), and an adopter who isn't an
 evaluator accepted this use on this configuration. Any change to a pinned file, the
-definition or the judge gives a new configuration, so earlier evidence and acceptance no
+definition or the judge's code or schemas gives a new configuration, so earlier evidence and acceptance no
 longer count. Observability points at a quality result by its `results.jsonl` id, as it
 does at any other, and evaluates nothing itself.
 
