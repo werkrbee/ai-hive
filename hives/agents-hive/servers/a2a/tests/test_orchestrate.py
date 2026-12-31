@@ -479,6 +479,14 @@ class OrchestrateTest(unittest.TestCase):
         self.assertEqual(self.record(task["id"])["turns"]["t1"]["cost"], {"usd": 0, "tokens": 0})
         self.assertEqual(holds, {})
 
+    def test_a_wait_after_a_crash_isnt_counted_as_working_time(self):
+        long, short = {"startedAt": "2026-01-01T00:00:00Z", "endedAt": "2026-12-31T00:00:00Z"}, {"seconds": 2.5}
+        run = {"steps": {"declined": dict(long, status="declined", seconds=0), "ran": dict(long, **short),
+                         "waiting": {"status": "not_started", "startedAt": None, "endedAt": None},
+                         "untimed": {"startedAt": "2026-01-01T00:00:00Z", "endedAt": "2026-01-01T00:00:04Z"}},
+               "turns": {"t1": dict(long, **short)}}
+        self.assertEqual(orchestrate.working_seconds(run), 9)
+
     def test_a_failed_turns_cost_is_in_the_record_only_when_it_is_known(self):
         cut_off = ProviderError("cut off", completion=final())
         for name, error, known in (("measured", cut_off, True), ("sent and lost", ProviderError("lost"), False)):

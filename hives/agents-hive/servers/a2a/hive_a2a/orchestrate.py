@@ -459,11 +459,7 @@ def _chars(history):
 
 def working_seconds(run):
     """How long the run's turns and steps have run, not counting time spent waiting."""
-    total = 0.0
-    for state in [*run.get("turns", {}).values(), *run["steps"].values()]:
-        if state.get("startedAt") and state.get("endedAt"):
-            total += (engine.parse_time(state["endedAt"]) - engine.parse_time(state["startedAt"])).total_seconds()
-    return total
+    return sum(engine.took_seconds(state) for state in [*run.get("turns", {}).values(), *run["steps"].values()])
 
 
 class Orchestrator:

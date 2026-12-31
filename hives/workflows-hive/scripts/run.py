@@ -735,6 +735,13 @@ def seconds(figure):
     return f"{figure:.0f}" if figure == int(figure) else f"{figure:.3f}".rstrip("0").rstrip(".")
 
 
+def end_unrun(state, status):
+    """End a step without running its worker. An attempt its process died in keeps its start,
+    but nobody measured it, and what came next, such as the wait for a person who then
+    declines the step, isn't work: so the step took no time."""
+    state.update(status=status, endedAt=now(), seconds=0)
+
+
 def took_seconds(state):
     """The seconds a step or turn took: as measured, else from its timestamps, as a record
     written before steps and turns were timed has them, else none."""
@@ -1294,7 +1301,7 @@ class Engine:
             inp = step["input"] if step.get("literal") else resolve(step["input"], run)
         except Exception as e:  # an input that can't be resolved fails the step, as a worker would
             message = f"{type(e).__name__}: {e}"
-            state.update(status="failed", endedAt=now())
+            end_unrun(state, "failed")
             self.audit(run, "step.failed", step=sid)
             self.log(f"fail  {sid} ({message})")
             return self.end(run, "failed", error={"step": sid, "message": message})
@@ -1363,10 +1370,13 @@ class Engine:
             elif step["worker"] != DELEGATE:  # its worker may have started
                 state.update(cost=charge_of(e), effect="unknown")
                 add_cost(run["cost"], state["cost"] or {})
+            over = None if isinstance(e, OverBudget) else self.overran(run, state["cost"], cap)
+            if over:  # it failed, and it is over a budget too
+                message += f"; {over}"
             if isinstance(e, OverBudget) and delegated:
                 message = (self.over_delegated_budget(run)
                            or f"ran past the {seconds(left)} seconds it had left (the budget it was delegated)")
-            self.audit(run, "budget.refused" if isinstance(e, OverBudget) else "step.failed", step=sid)
+            self.audit(run, "budget.refused" if over or isinstance(e, OverBudget) else "step.failed", step=sid)
             self.log(f"fail  {sid} ({message})")
             return self.end(run, "failed", error={"step": sid, "message": message})
         state["seconds"] = took(began)
@@ -1609,6 +1619,10 @@ class Engine:
             state.update(status="failed", endedAt=now(), seconds=took(began), cost=charge_of(e))
             add_cost(run["cost"], state["cost"] or {})
             self.audit(run, "turn.failed", turn=turn_id)
+            over = self.overran(run, state["cost"])
+            if over:  # it failed, and it is over a budget too
+                message += f"; {over}"
+                self.audit(run, "budget.refused", turn=turn_id)
             if self.cancel_requested(run):
                 raise Stopped(run, f"run {run['runId']} is cancelled") from e
             self.end(run, "failed", error={"step": None, "turn": turn_id, "message": message})
@@ -1826,11 +1840,23 @@ class Engine:
         if not run.get("budget"):
             return None
         over = over_cost(self.spent(run), run["budget"])
+        if over and run.get("delegations"):  # what a delegate holds counts too, though it may not be spent
+            over = over.replace("spent", "spent or reserved for its delegates", 1)
         limit = run["budget"].get("seconds")
         if not over and limit is not None and self.worked(run) > limit:
             over = f"worked {seconds(self.worked(run))} seconds, over its budget of {seconds(limit)}"
         given = "the budget it was delegated" if run.get("parent") else "its team's budget"
         return f"{over} ({given})" if over else None
+
+    def overran(self, run, cost, cap=None):
+        """Why a call that failed is over its step's cap, by the cost it reported, or took its
+        run over the budget or time it was delegated, or None. A cost that is unknown (None)
+        counts for nothing here."""
+        over = over_cost(cost or {}, cap or {})
+        if over:
+            return f"it {over}"
+        over = self.over_delegated_budget(run)
+        return f"its run {over}" if over else None
 
     # The review queue
 
@@ -2649,7 +2675,7 @@ class Engine:
         self.audit(run, "approval.answered", step=sid, decision=decision, by=by, item=pending.get("id"), via=via,
                    direction=check_audit.digest(direction) if direction is not None else None)
         if decision == "denied" and direction is not None:  # declined: the run carries on without the step
-            run["steps"][sid].update(status="declined", endedAt=now())
+            end_unrun(run["steps"][sid], "declined")
             run["status"] = "working"
             self.save(run)
             if pending.get("id"):

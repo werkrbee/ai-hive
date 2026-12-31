@@ -147,7 +147,9 @@ can say so by raising `NotInvoked`. And one that measured what it spent can put 
 raises, as `cost` with its `usd` and `tokens`: that is recorded and counted, though a step's
 effect is still unknown. Both speak for everything the call did, and the engine takes its word
 for them, as it does for the cost a call returns. While a delegate has an unknown charge, its
-delegator counts its whole reserve, or what it is known to have spent if that is more.
+delegator counts its whole reserve, or what it is known to have spent if that is more. A
+delegate that handed all it had to its own delegate can then take no further turn that costs
+anything: it fails as over its budget, on money "spent or reserved for its delegates".
 
 Nothing in the engine settles an unknown charge later: resuming, cancelling, or rolling back
 and running the step or turn again leaves it unknown, and settling one from a provider's or
