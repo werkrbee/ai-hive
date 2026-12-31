@@ -204,7 +204,51 @@ def check_pin(rel, pinned, where, err):
         err(f"{where} {rel} doesn't match its pin; its sha256 is now {file_sha256(path)}")
 
 
+def unreadable(path):
+    """The first of the passport at path and the files it names that can't be read, or isn't
+    the JSON it should be, and why; None when each can."""
+    def bad(file, objects=True):
+        try:
+            text = file.read_text(encoding="utf-8")
+            if file.suffix == ".json" and not isinstance(json.loads(text), dict) and objects:
+                return f"{shown(file)} isn't a JSON object"
+        except Exception as e:  # whatever is wrong with the file, it is named
+            return f"{shown(file)} can't be read ({type(e).__name__}: {e})"
+        return None
+
+    def shown(file):
+        return file.relative_to(REPO_ROOT) if REPO_ROOT in file.parents else f"passports/{file.parent.name}/{file.name}"
+
+    found = bad(path)
+    if found:
+        return found
+    p = json.loads(path.read_text(encoding="utf-8"))
+    part = {k: p[k] if isinstance(p.get(k), dict) else {} for k in ("contract", "policy", "pins", "eval")}
+    base = part["eval"].get("baseline")
+    named = [f"hives/agents-hive/contracts/{part['contract'].get('capability')}/contract.json",
+             part["policy"].get("ruleset"), part["eval"].get("suite"),
+             str(base.get("result")).split("#")[0] if isinstance(base, dict) else None]
+    for key in ("prompt", "lessons"):
+        pins = part["pins"].get(key)
+        named += [f.get("path") for f in pins if isinstance(f, dict)] if isinstance(pins, list) else []
+    for rel in named:
+        file = repo_file(rel)
+        found = file and file.is_file() and bad(file, objects=rel != part["eval"].get("suite"))
+        if found:
+            return found
+    return None
+
+
 def check(path):
+    """What is wrong with the passport at path, or []. A file that can't be read, its own or
+    one it names, is a problem like any other, so a caller that refuses on one can say which."""
+    try:
+        return examine(path)
+    except Exception as e:
+        return [unreadable(path) or f"it, or a file it names, can't be checked ({type(e).__name__}: {e})"]
+
+
+def examine(path):
     errors = []
     err = errors.append
     try:

@@ -572,12 +572,13 @@ has rather than multiply it. A stop at the lead reaches every run in the job.
 A job keeps the configuration it was approved for. The engine reads that configuration again
 before each step, delegation and model turn, and before it completes a run, in every run of
 the job. If the team, a member's passport or policy, a route or a tool's server has changed,
-or can't be read, it refuses, names what changed, and calls nothing. The run stays open with
-what it did and spent: put the configuration back and it goes on, or cancel it, then have the
-new configuration checked and approved and start another job. A step or turn already running
-when the change lands isn't interrupted; what comes after it is refused. One turn is one
-call to the function the caller gave, so a caller that makes several model calls in a turn
-gets one check for them all.
+or can't be read, it refuses, names what changed or the file at fault, and calls nothing. An
+upgrade that changes the limits the engine enforces, or the cases a team's check runs, stops
+a job the same way. The run stays open with what it did and spent: put the configuration back
+and it goes on, or cancel it, then have the new configuration checked and approved and start
+another job. A step or turn already running when the change lands isn't interrupted; what
+comes after it is refused. One turn is one call to the function the caller gave, so a caller
+that makes several model calls in a turn gets one check for them all.
 
 ## License
 

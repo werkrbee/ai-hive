@@ -394,7 +394,7 @@ def check_budget(step, contracts_dir):
 def load_policy(rel):
     """The approval policy at rel (a path from the repo root), merged with what it extends."""
     path = (check_policy.REPO_ROOT / rel).resolve()
-    if check_policy.REPO_ROOT not in path.parents or not path.is_file():
+    if check_policy.REPO_ROOT not in path.parents or not os.path.isfile(path):
         raise EngineError(f"policy not found in the repo: {rel}")
     try:
         problems = check_policy.check(path)
@@ -402,6 +402,8 @@ def load_policy(rel):
         problems = problems or check_policy.check_merged(merged)
     except check_policy.PolicyError as e:
         problems = [str(e)]
+    except Exception as e:  # a file that can't be read as a policy at all
+        problems = [f"it, or a policy it extends, can't be read ({type(e).__name__}: {e})"]
     if problems:
         raise EngineError(f"policy {rel} is invalid: {problems[0]}")
     merged["name"] = rel
@@ -414,7 +416,7 @@ def load_passport(name, passports_dir=PASSPORTS_DIR):
     if not isinstance(name, str) or not validate_passports.KEBAB.match(name):
         raise EngineError(f"a passport is named in kebab-case, not {name!r}")
     path = Path(passports_dir) / name / "passport.json"
-    if not path.is_file():
+    if not os.path.isfile(path):  # which is False for one it may not look at, on every Python
         raise EngineError(f"no passport for '{name}' at {path}")
     problems = validate_passports.check(path)
     if problems:
@@ -996,7 +998,7 @@ class Engine:
             parts = tm.parts(team, ENFORCED_LIMITS, self.passports_dir)
         except tm.TeamError as e:
             raise EngineError(f"run {run['runId']}'s job runs as team {t['team']}: {e}")
-        except (OSError, ValueError, LookupError, TypeError) as e:
+        except Exception as e:  # changed under the checks above: still a refusal, never a raw error
             raise EngineError(f"run {run['runId']}'s job runs as team {t['team']}, whose configuration can't be read "
                               f"({type(e).__name__}: {e})") from None
         config = tm.digest(parts)
@@ -1012,8 +1014,9 @@ class Engine:
     def still_approved(self, run):
         """Refuse run's next worker, delegation or model call, or its result, once its job's
         team is no longer the configuration that was approved (team_of). Nothing is invoked,
-        and the run stays as it was, with what it did and spent: it goes on if the
-        configuration is put back, and it can be cancelled."""
+        and the run stays open with what it did and spent; a delegation asked for stays in it
+        as a step not started. It goes on if the configuration is put back, and it can be
+        cancelled."""
         if run.get("team"):
             self.team_of(run)
 
@@ -1028,9 +1031,9 @@ class Engine:
         tm = team_module()
         try:
             team = tm.load_team(name, self.teams_dir, self.passports_dir)
+            config = tm.config(team, ENFORCED_LIMITS, self.passports_dir)
         except tm.TeamError as e:
             raise EngineError(str(e))
-        config = tm.config(team, ENFORCED_LIMITS, self.passports_dir)
         held = tm.approval(team, config, use, tenant, self.items(None), ENFORCED_LIMITS, self.teams_dir,
                            audit=self.audit_path, passports_dir=self.passports_dir, keys=self.approvers)
         if held:
