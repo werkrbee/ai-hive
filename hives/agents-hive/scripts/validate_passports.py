@@ -204,7 +204,60 @@ def check_pin(rel, pinned, where, err):
         err(f"{where} {rel} doesn't match its pin; its sha256 is now {file_sha256(path)}")
 
 
+def unreadable(path):
+    """The first of the passport at path and the files it names that can't be read, or isn't
+    the JSON it should be, and why; None when each can. Never raises: it is what explains a
+    failure."""
+    def bad(file, objects=True, named=False):
+        try:
+            if named and not file.is_file():  # which can raise, as in a folder that can't be opened
+                return None
+            text = file.read_text(encoding="utf-8")
+            if file.suffix == ".json":
+                value = json.loads(text)
+                canonical(value)  # which text that isn't Unicode, such as half of a surrogate pair, can't be
+                if objects and not isinstance(value, dict):
+                    return f"{shown(file)} isn't a JSON object"
+        except Exception as e:  # whatever is wrong with the file, it is named
+            return f"{shown(file)} can't be read ({type(e).__name__}: {e})"
+        return None
+
+    def shown(file):
+        return file.relative_to(REPO_ROOT) if REPO_ROOT in file.parents else f"passports/{file.parent.name}/{file.name}"
+
+    found = bad(path)
+    if found:
+        return found
+    p = json.loads(path.read_text(encoding="utf-8"))
+    part = {k: p[k] if isinstance(p.get(k), dict) else {} for k in ("contract", "policy", "pins", "eval")}
+    base = part["eval"].get("baseline")
+    named = [f"hives/agents-hive/contracts/{part['contract'].get('capability')}/contract.json",
+             part["policy"].get("ruleset"), part["eval"].get("suite"),
+             str(base.get("result")).split("#")[0] if isinstance(base, dict) else None]
+    for key in ("prompt", "lessons"):
+        pins = part["pins"].get(key)
+        named += [f.get("path") for f in pins if isinstance(f, dict)] if isinstance(pins, list) else []
+    for rel in named:
+        file = repo_file(rel)
+        found = file and bad(file, objects=rel != part["eval"].get("suite"), named=True)
+        if found:
+            return found
+    return None
+
+
 def check(path):
+    """What is wrong with the passport at path, or []. A file that can't be read, its own or
+    one it names, is a problem like any other, so a caller that refuses on one can say which."""
+    try:
+        errors = examine(path)
+        if not errors:
+            digest(json.loads(path.read_text()))  # it needs one to be pinned or run under
+        return errors
+    except Exception as e:
+        return [unreadable(path) or f"it, or a file it names, can't be checked ({type(e).__name__}: {e})"]
+
+
+def examine(path):
     errors = []
     err = errors.append
     try:
@@ -235,6 +288,9 @@ def check(path):
         else:
             try:
                 contract = json.loads(cpath.read_text())
+                if not isinstance(contract, dict):  # null among them, which would pass for a contract not found
+                    err(f"contracts/{c['capability']}/contract.json isn't a JSON object")
+                    contract = None
             except json.JSONDecodeError:
                 err(f"contract {c['capability']} is not valid JSON; run validate_contracts.py")
             if contract is not None and contract.get("version") != c.get("version"):

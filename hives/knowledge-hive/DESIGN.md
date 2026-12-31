@@ -230,9 +230,10 @@ the business outcome it `judges`, its `owner`, `candidate`, `pins` and `evaluato
 the `score` and 95% `interval` of the tasks decided against its `bar`, how many decided
 tasks people `labelled` and how many of those the judge and the people `disagree` on, the
 `critical` criteria missed, why a person must `review`, and its `sources` and provenance
-`gaps`. It never holds the outputs or the tasks. `outcome` is `failed` with a critical
-criterion missed or nothing decided, and `passed` only with nothing to review, every task
-decided and the interval clear of the bar.
+`gaps`. It never holds the outputs or the tasks. `outcome` is `failed` in four cases: a
+pinned file no longer matches its pin, a critical criterion was missed, nothing was decided,
+or the top of the interval is below the bar. It is `passed` only with nothing to review,
+every task decided and the interval clear of the bar, and `partial` otherwise.
 
 A `release` result can be a package release and its approval (plugins-hive's
 `package_approval.py`), and only a release has a `package` object: the `package` and its

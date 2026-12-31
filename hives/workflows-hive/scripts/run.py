@@ -392,10 +392,23 @@ def check_budget(step, contracts_dir):
                           f"budget ({', '.join(over)})")
 
 
+@contextlib.contextmanager
+def reading(what):
+    """Read what, a part of a run's configuration: whatever goes wrong is a refusal that says
+    so, never a raw error, since a caller handles only the engine's refusals."""
+    try:
+        yield
+    except EngineError:
+        raise
+    except Exception as e:
+        raise EngineError(f"{what} can't be read ({type(e).__name__}: {e})") from None
+
+
 def load_policy(rel):
     """The approval policy at rel (a path from the repo root), merged with what it extends."""
-    path = (check_policy.REPO_ROOT / rel).resolve()
-    if check_policy.REPO_ROOT not in path.parents or not path.is_file():
+    with reading(f"policy {rel}"):
+        path = (check_policy.REPO_ROOT / rel).resolve()
+    if check_policy.REPO_ROOT not in path.parents or not os.path.isfile(path):
         raise EngineError(f"policy not found in the repo: {rel}")
     try:
         problems = check_policy.check(path)
@@ -403,6 +416,8 @@ def load_policy(rel):
         problems = problems or check_policy.check_merged(merged)
     except check_policy.PolicyError as e:
         problems = [str(e)]
+    except Exception as e:  # a file that can't be read as a policy at all
+        problems = [f"it, or a policy it extends, can't be read ({type(e).__name__}: {e})"]
     if problems:
         raise EngineError(f"policy {rel} is invalid: {problems[0]}")
     merged["name"] = rel
@@ -415,13 +430,14 @@ def load_passport(name, passports_dir=PASSPORTS_DIR):
     if not isinstance(name, str) or not validate_passports.KEBAB.match(name):
         raise EngineError(f"a passport is named in kebab-case, not {name!r}")
     path = Path(passports_dir) / name / "passport.json"
-    if not path.is_file():
+    if not os.path.isfile(path):  # which is False for one it may not look at, on every Python
         raise EngineError(f"no passport for '{name}' at {path}")
-    problems = validate_passports.check(path)
-    if problems:
-        raise EngineError(f"passport {name} is invalid: {problems[0]}")
-    passport = json.loads(path.read_text())
-    return passport, validate_passports.digest(passport)
+    with reading(f"passport {name}"):
+        problems = validate_passports.check(path)
+        if problems:
+            raise EngineError(f"passport {name} is invalid: {problems[0]}")
+        passport = json.loads(path.read_text())
+        return passport, validate_passports.digest(passport)
 
 
 def under_passport(policy, passport):
@@ -1046,17 +1062,31 @@ class Engine:
     def team_of(self, run):
         """The team the run's job runs as, refused if its configuration has changed since
         the job started: the approval covered that configuration and no other."""
-        t = run["team"]
-        try:
-            team = team_module().load_team(t["team"], self.teams_dir, self.passports_dir)
-            config = team_module().config(team, ENFORCED_LIMITS, self.passports_dir)
-        except team_module().TeamError as e:
-            raise EngineError(f"run {run['runId']}'s job runs as team {t['team']}: {e}")
+        t, tm = run["team"], team_module()
+        with reading(f"run {run['runId']}'s job runs as team {t['team']}, whose configuration"):
+            try:
+                team = tm.load_team(t["team"], self.teams_dir, self.passports_dir)
+                parts = tm.parts(team, ENFORCED_LIMITS, self.passports_dir)
+            except tm.TeamError as e:
+                raise EngineError(f"run {run['runId']}'s job runs as team {t['team']}: {e}")
+            config, now_ = tm.digest(parts), tm.named(parts)
         if config != t["config"]:
+            was = t.get("parts") or {}  # a job from before parts were kept has none
+            changed = sorted(k for k in {**was, **now_} if was.get(k) != now_.get(k)) if was else []
             raise EngineError(f"run {run['runId']}'s job started as team {t['team']} on configuration "
-                              f"{t['config']}, which has changed since (it is now {config}); a job keeps the "
+                              f"{t['config']}, which has changed since (it is now {config}"
+                              + (f"; what changed: {', '.join(changed)}" if changed else "") + "); a job keeps the "
                               "configuration it was approved for")
         return team
+
+    def still_approved(self, run):
+        """Refuse run's next worker, delegation or model call, or its result, once its job's
+        team is no longer the configuration that was approved (team_of). Nothing is invoked,
+        and the run stays open with what it did and spent; a delegation asked for stays in it
+        as a step not started. It goes on if the configuration is put back, and it can be
+        cancelled."""
+        if run.get("team"):
+            self.team_of(run)
 
     def team_gate(self, name, use, tenant):
         """The team named name, and its configuration's digest, once its use is approved for
@@ -1067,11 +1097,12 @@ class Engine:
         if not all(isinstance(v, str) and v.strip() for v in (use, tenant)):
             raise EngineError("a team's job names the use it is approved for and its tenant")
         tm = team_module()
-        try:
-            team = tm.load_team(name, self.teams_dir, self.passports_dir)
-        except tm.TeamError as e:
-            raise EngineError(str(e))
-        config = tm.config(team, ENFORCED_LIMITS, self.passports_dir)
+        with reading(f"team {name}'s configuration"):
+            try:
+                team = tm.load_team(name, self.teams_dir, self.passports_dir)
+                config = tm.config(team, ENFORCED_LIMITS, self.passports_dir)
+            except tm.TeamError as e:
+                raise EngineError(str(e))
         held = tm.approval(team, config, use, tenant, self.items(None), ENFORCED_LIMITS, self.teams_dir,
                            audit=self.audit_path, passports_dir=self.passports_dir, keys=self.approvers)
         if held:
@@ -1085,9 +1116,19 @@ class Engine:
         the tighter of its passport's and the team's limits."""
         if (run.get("agent") or {}).get("passport") != team["lead"]:
             raise EngineError(f"team {team['team']}'s job starts under its lead, {team['lead']}")
+        tm = team_module()
+        with reading(f"team {team['team']}'s configuration"):
+            try:
+                parts = tm.parts(team, ENFORCED_LIMITS, self.passports_dir)
+            except tm.TeamError as e:
+                raise EngineError(str(e))
+            if tm.digest(parts) != config:
+                raise EngineError(f"team {team['team']}'s configuration changed while its job was starting; start it again")
+            named, budget = tm.named(parts), tm.budget(team, load_passport(team["lead"], self.passports_dir)[0])
         run.update(team={"team": team["team"], "version": team["version"], "config": config, "use": use,
-                         "tenant": tenant, "lead": run["runId"], "depth": 0, "chain": []},
-                   budget=team_module().budget(team, load_passport(team["lead"], self.passports_dir)[0]))
+                         "tenant": tenant, "lead": run["runId"], "depth": 0, "chain": [],
+                         "parts": named},
+                   budget=budget)
 
     def job_actions(self, run):
         """Every action a step in run's job has started with, in any run down its tree from
@@ -1232,6 +1273,7 @@ class Engine:
             run["next"] = None
             self.save(run)
             return run
+        self.still_approved(run)
         try:
             result = resolve(plan["output"], run)
         except Exception as e:
@@ -1242,6 +1284,7 @@ class Engine:
         """Run one step: resolve its input, decide its actions, wait for a person or run its
         worker, and checkpoint, with after as the run's next step once it completes. Returns
         the run if it has to stop here, because it ended or is waiting, else None."""
+        self.still_approved(run)  # an earlier step, or the wait before this one, may have outlasted it
         sid = step["id"]
         state = run["steps"][sid]
         run["next"] = sid
@@ -1536,7 +1579,8 @@ class Engine:
         call spent stays unknown, in the turn's history. If call raises,
         the run fails, unless its cancel was requested meanwhile, as when call gave up
         waiting because of it: then the run is cancelled. Raises Stopped when the run has
-        failed or been cancelled. What a call that raised spent is unknown, unless what it
+        failed or been cancelled, and EngineError, without calling, when its job's team has
+        changed (still_approved). What a call that raised spent is unknown, unless what it
         raised says (charge_of).
         """
         if run["status"] != "working" or self.cancel_requested(run):
@@ -1546,6 +1590,7 @@ class Engine:
         if recorded and recorded["status"] == "completed":
             self.log(f"skip  turn {turn_id} (completed)")
             return recorded["output"]
+        self.still_approved(run)
         state = {"status": "working", "idempotencyKey": f"{run['runId']}:turn:{turn_id}", "output": None,
                  "cost": {"usd": 0.0, "tokens": 0}, "startedAt": now(), "endedAt": None}
         if recorded:  # taken again: what the earlier attempt spent or left unknown is kept, as a step's is
@@ -1589,6 +1634,7 @@ class Engine:
         unfinished = [sid for sid, s in run["steps"].items() if s["status"] not in ("completed", "declined")]
         if unfinished:
             raise EngineError(f"run {run['runId']} has steps that haven't completed: {', '.join(unfinished)}")
+        self.still_approved(run)
         return self.end(run, "completed", next=None, result=result)
 
     def fail(self, run, message):

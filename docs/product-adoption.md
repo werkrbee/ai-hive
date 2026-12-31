@@ -123,6 +123,11 @@ requires it:
 4. Redeploy anything hosted before you answer its queue from the new version. A checker from
    before the new audit entries refuses a log that has them.
 
+A later upgrade can void quality results too. Each one counts only for the judge that gave it,
+which includes the scripts and schemas it loads, so after an upgrade run `quality.py report
+<name>`. If it says nothing has been evaluated on this configuration, evaluate again and ask
+for each use again.
+
 To ask for more than a typed ID, set `identity` to `verified` and keep your approvers' public
 keys in a file of your own. Give it to `review_queue.py`, `team.py approval`, `quality.py
 approval`, `trust_eval.py` and `roster.py` as `--approvers PATH`, and to an engine you embed as

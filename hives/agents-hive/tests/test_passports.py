@@ -116,6 +116,13 @@ class Narrowing(Checked):
         p["contract"]["version"] = 2
         self.assertRefused(p, "contract governance-review is version 1, not 2")
 
+    def test_a_contract_that_isnt_an_object_is_refused(self):
+        read_text = Path.read_text
+        for body in ("null", "[]", "0", '"x"'):
+            with self.subTest(body), mock.patch.object(Path, "read_text", lambda p, *a, **k: body
+                                                       if p.name == "contract.json" else read_text(p, *a, **k)):
+                self.assertRefused(passport("patricia"), "contracts/governance-review/contract.json isn't a JSON object")
+
 
 class Pins(Checked):
     def test_a_prompt_file_that_changed_is_refused_with_its_new_digest(self):
