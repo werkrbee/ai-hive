@@ -592,16 +592,17 @@ def new_step_state(run_id, sid):
 
 def cut_off(state):
     """Record that the process running a step or turn died part way: what that attempt spent
-    and did is unknown, whatever becomes of the next one."""
-    state.update(status="interrupted", cost=None, effect="unknown")
+    and did is unknown, whatever becomes of the next one. How long it worked is too, so it counts
+    no time: what follows, such as the wait for a person who then declines the step, isn't work."""
+    state.update(status="interrupted", cost=None, effect="unknown", seconds=0)
 
 
 def keep_cut_off(state):
     """Move an attempt that was cut off to the step's or turn's history before the call is made
     again under the same key, so the new attempt's outcome settles only itself. An approval
     stays with the step."""
-    kept = {k: state.get(k) for k in ("status", "attempt", "idempotencyKey", "cost", "effect", "startedAt", "endedAt")
-            if k in state}
+    kept = {k: state.get(k) for k in ("status", "attempt", "idempotencyKey", "cost", "effect", "startedAt", "endedAt",
+                                     "seconds") if k in state}
     state.setdefault("history", []).append(kept)
     state.pop("effect", None)
     state.update(cost={"usd": 0.0, "tokens": 0}, endedAt=None)
@@ -1363,10 +1364,13 @@ class Engine:
             elif step["worker"] != DELEGATE:  # its worker may have started
                 state.update(cost=charge_of(e), effect="unknown")
                 add_cost(run["cost"], state["cost"] or {})
+            over = None if isinstance(e, OverBudget) else self.overspent(run, state["cost"], cap)
+            if over:  # it failed, and what it says it spent is over a budget too
+                message += f"; it {over}"
             if isinstance(e, OverBudget) and delegated:
                 message = (self.over_delegated_budget(run)
                            or f"ran past the {seconds(left)} seconds it had left (the budget it was delegated)")
-            self.audit(run, "budget.refused" if isinstance(e, OverBudget) else "step.failed", step=sid)
+            self.audit(run, "budget.refused" if over or isinstance(e, OverBudget) else "step.failed", step=sid)
             self.log(f"fail  {sid} ({message})")
             return self.end(run, "failed", error={"step": sid, "message": message})
         state["seconds"] = took(began)
@@ -1611,6 +1615,10 @@ class Engine:
             self.audit(run, "turn.failed", turn=turn_id)
             if self.cancel_requested(run):
                 raise Stopped(run, f"run {run['runId']} is cancelled") from e
+            over = self.overspent(run, state["cost"])
+            if over:
+                message += f"; it {over}"
+                self.audit(run, "budget.refused", turn=turn_id)
             self.end(run, "failed", error={"step": None, "turn": turn_id, "message": message})
             self.log(f"fail  turn {turn_id} ({message})")
             raise Stopped(run, message) from e
@@ -1826,11 +1834,20 @@ class Engine:
         if not run.get("budget"):
             return None
         over = over_cost(self.spent(run), run["budget"])
+        if over and run.get("delegations"):  # what a delegate holds counts too, though it may not be spent
+            over = over.replace("spent", "spent or reserved for its delegates", 1)
         limit = run["budget"].get("seconds")
         if not over and limit is not None and self.worked(run) > limit:
             over = f"worked {seconds(self.worked(run))} seconds, over its budget of {seconds(limit)}"
         given = "the budget it was delegated" if run.get("parent") else "its team's budget"
         return f"{over} ({given})" if over else None
+
+    def overspent(self, run, cost, cap=None):
+        """Why the known cost of a call that failed is over its step's cap or the budget its run
+        was delegated, or None: nothing is claimed of a cost that is unknown or zero."""
+        if not cost or not any(cost.values()):
+            return None
+        return over_cost(cost, cap or {}) or self.over_delegated_budget(run)
 
     # The review queue
 

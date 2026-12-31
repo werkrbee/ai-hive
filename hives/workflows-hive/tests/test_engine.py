@@ -1358,6 +1358,82 @@ class StopTree(Base):
                     self.assertEqual(run["steps"]["s2"]["status"], "rolledBack")
                 self.assertEqual(undone.call_count, 1 if name == "refused" else 0)
 
+    def test_waiting_after_a_crash_isnt_work(self):
+        """The attempt its process died in keeps its start, and what came next, a wait for a
+        person or the run lying idle, isn't time its delegate worked."""
+        e, long_ago = self.engine, "2026-01-01T00:00:00Z"
+        for name in ("declined", "input no longer resolves", "run again"):
+            with self.subTest(name):
+                _, _, child = self.cut_off_in_s2()
+                state = child["steps"]["s2"]
+                state["startedAt"] = long_ago
+                before = e.worked(child)
+                if name == "declined":
+                    child["plan"]["steps"][1]["approval"] = True
+                    child = e.execute(child)
+                    child = e.deny(child["runId"], "no", by="ci", direction="do something else")
+                    self.assertEqual(child["steps"]["s2"]["status"], "declined")
+                    self.assertEqual(child["steps"]["s2"]["startedAt"], long_ago)  # so a rollback compensates it
+                elif name == "run again":
+                    e.workers["dies"] = self.workers["echo"]
+                    clock = iter((10, 14.5))
+                    with mock.patch.object(engine, "monotonic", lambda: next(clock)):
+                        child = e.execute(child)
+                    before += 4.5
+                else:
+                    child["plan"]["steps"][1]["input"] = {"x": "${steps.gone.output}"}
+                    child = e.execute(child)
+                    self.assertEqual(child["status"], "failed")
+                self.assertAlmostEqual(e.worked(child), before)
+                self.assertGreater(e.seconds_left(child), 0)
+
+    def test_a_second_rollback_doesnt_compensate_an_attempt_already_undone(self):
+        e, writes = self.engine, [{"action": "fs.write"}]
+        e.workers["undo"] = undone = mock.Mock(return_value=({}, {"usd": 0.0, "tokens": 0}))
+        e.workers["fails"] = fails(ValueError("bad"))
+        run = e.execute(e.append(e.open("loop"), {"id": "s1", "worker": "echo", "input": {}}))
+        run = e.append(run, {"id": "s2", "worker": "fails", "input": {}, "actions": writes})
+        run["plan"]["steps"][1]["compensate"] = {"worker": "undo", "input": {}, "actions": writes}
+        run = e.rollback(e.execute(run)["runId"], "s1", by="ci", reason="undo it")
+        self.assertEqual(undone.call_count, 1)
+        e.workers["fails"] = fails(engine.NotInvoked("no key"))
+        run = e.resume(run["runId"])
+        self.assertEqual((run["status"], run["steps"]["s2"]["attempt"]), ("failed", 2))
+        e.rollback(run["runId"], "s1", by="ci", reason="undo it")
+        self.assertEqual(undone.call_count, 1)
+
+    def test_a_failure_that_says_it_overspent_is_audited_and_reported_as_over_its_budget(self):
+        e = self.engine
+        for name, usd, cap, kind in (("over the step's cap", 0.2, {"usd": 0.1}, "budget.refused"),
+                                     ("over the delegate's budget", 2, {"tokens": 1000}, "budget.refused"),
+                                     ("within both", 0.05, {"usd": 0.1}, "step.failed")):
+            with self.subTest(name):
+                e.workers["fails"] = fails(measured("cut off", usd=usd))
+                child = e.delegate(e.open("loop", passport="barry"), "map", "explore", [])
+                child = e.execute(e.append(child, {"id": "s1", "worker": "fails", "input": {}, "budget": cap}))
+                last = [x["kind"] for x in entries(self) if x.get("runId") == child["runId"]]
+                self.assertEqual(last[-2:], [kind, "run.failed"])
+                self.assertIn("cut off", child["error"]["message"])
+                self.assertEqual("over its budget" in child["error"]["message"], kind == "budget.refused")
+        for usd, kinds in ((2, ["turn.failed", "budget.refused", "run.failed"]), (0.05, ["turn.failed", "run.failed"])):
+            with self.subTest("turn", usd=usd):
+                child = e.delegate(e.open("loop", passport="barry"), "map", "explore", [])
+                with self.assertRaisesRegex(engine.Stopped, "cut off"):
+                    e.turn(child, "t1", mock.Mock(side_effect=measured("cut off", usd=usd)))
+                found = [x["kind"] for x in entries(self) if x.get("runId") == child["runId"]]
+                self.assertEqual(found[-len(kinds):], kinds)
+                self.assertEqual("over its budget" in e.load(child["runId"])["error"]["message"], usd == 2)
+
+    def test_money_held_for_a_delegate_isnt_reported_as_spent(self):
+        e = self.engine
+        root = e.open("loop", passport="barry")
+        e.delegate(root, "map", "explore", [])
+        root["budget"] = {"usd": 0.4, "tokens": 10 ** 9}
+        self.assertRegex(e.over_delegated_budget(root), "^spent or reserved for its delegates 0.5 usd, over its budget")
+        root["delegations"] = []
+        root["cost"]["usd"] = 0.5
+        self.assertRegex(e.over_delegated_budget(root), "^spent 0.5 usd, over its budget")
+
     def test_a_rollback_compensates_a_declined_step_only_if_it_may_have_started(self):
         e = self.engine
         for cut, calls in ((True, 1), (False, 0)):

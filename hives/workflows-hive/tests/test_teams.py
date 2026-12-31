@@ -788,6 +788,40 @@ class Evidence(TeamBase):
                 self.assertRaisesRegex(engine.EngineError, "changed while its job was starting"):
             self.lead()
 
+    def test_a_call_lost_before_the_team_changed_stays_unknown_after_it_is_put_back(self):
+        self.approved()
+        for part in ("step", "turn"):
+            with self.subTest(part):
+                run, kept, calls = self.lead(), (self.teams / TEAM / "team.json").read_text(), []
+
+                def work(*_):
+                    calls.append(1)
+                    if len(calls) == 1:
+                        raise KeyboardInterrupt  # its process died part way
+                    return "done", {"usd": 0.01, "tokens": 10}
+                self.e.workers["worker"] = work
+                if part == "step":
+                    self.e.append(run, {"id": "s1", "worker": "worker", "input": {}})
+
+                def go():
+                    now_ = self.e.load(run["runId"])
+                    return self.e.execute(now_) if part == "step" else self.e.turn(now_, "t1", work)
+                with self.assertRaises(KeyboardInterrupt):
+                    go()
+                before = self.e.load(run["runId"])
+                self.edit(limits={"fanout": 2})
+                try:
+                    with self.assertRaisesRegex(engine.EngineError, "what changed: the team file"):
+                        go()
+                finally:
+                    (self.teams / TEAM / "team.json").write_text(kept)
+                self.assertEqual((len(calls), self.e.load(run["runId"])), (1, before))
+                go()
+                now_ = self.e.load(run["runId"])
+                self.assertEqual((len(calls), now_["cost"]["usd"]), (2, 0.01))
+                self.assertEqual(self.e.unknown_charges(now_), ["step s1 (attempt 1)" if part == "step"
+                                                                else "turn t1 (attempt 1)"])
+
     def test_a_change_during_a_rollback_stops_its_next_compensation(self):
         self.approved()
         ran = []

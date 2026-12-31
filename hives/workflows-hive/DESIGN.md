@@ -168,7 +168,8 @@ Each run persists one record, keyed by its run ID:
 ```
 
 `next` is the step to run on resume. A step's `status` is `not_started`, `working`,
-`completed`, `failed`, `rolledBack` or, in an open run, `declined`. Its `idempotencyKey` is the run ID and step ID, and
+`completed`, `failed`, `rolledBack`, `interrupted` (cut short by a stop, or its process died and
+it hasn't started again) or, in an open run, `declined`. Its `idempotencyKey` is the run ID and step ID, and
 resuming after a crash doesn't change it; `attempt` counts deliberate retries, and a step
 run again after a rollback is attempt 2 onward, with the attempt appended to its key.
 `pending` is set only while the run waits on input, and it becomes one entry in
@@ -209,7 +210,9 @@ paused, budgeted and audited like any other. When the last one completes, each s
 `rolledBack` gets `status: "rolledBack"` and `undone` (its status before, when, and the
 rollback's `id`), the record moves to `rollbacks`, and `next` is the step after the
 target; the run is `working`, waiting for resume. A rolled-back step runs again as a new
-attempt, with its earlier attempts kept under `history`. A compensating step that is
+attempt, with its earlier attempts kept under `history`. An attempt lost with its process is
+kept there too, under the same attempt number and key, and a turn has a `history` like a
+step's. A compensating step that is
 denied or fails fails the run with the rollback unfinished; rolling back again tries the
 compensations that didn't complete, and keeps the unfinished record in `rollbacks`.
 `cost` is never reduced.
@@ -328,7 +331,7 @@ delegator's run. A step with its own `seconds` cap runs to whichever of that cap
 delegate's time left is lower. Any other step, and every turn, is checked when it returns:
 one that took the run past its `seconds` fails it with `budget.refused`, naming that step
 or turn. The A2A server's orchestrator counts a hosted run's working time on the same
-principle, from its steps' and turns' timestamps, without delegates.
+principle, from its own steps and turns, without delegates.
 
 Two limits remain. Outside an agent team's job, time isn't held in reserve the way `usd`
 and `tokens` are, so two delegates open at once can each be given all the time their
@@ -347,10 +350,12 @@ text. The run's loop gives the direction to its model with the call's result on 
 turn. A denial with direction declines the step: it never runs, its status is
 `declined`, and the run goes back to `working` rather than failing, so the loop carries
 on. An open run finishes with declined steps, and a rollback passes over them, since
-they did nothing, unless an attempt cut off before the answer may have. Direction only narrows. It approves nothing: every step the model asks
-for next is decided by the policy, and a gated one pauses again. It is untrusted text to
-the model, like the run's other input. A planned run takes no model turn, so it refuses
-an answer with direction rather than drop it, as do an escalation, whose answer is its
+they did nothing, unless an attempt cut off before the answer may have. Such a step is
+compensated and rolled back like any other, so resuming asks about it again. Direction
+only narrows. It approves nothing: every step the model asks for next is decided by the
+policy, and a gated one pauses again. It is untrusted text to the model, like the run's
+other input. A planned run takes no model turn, so it refuses an answer with direction
+rather than drop it, as do an escalation, whose answer is its
 text already, and drift, which has no run.
 
 ## The review queue
