@@ -65,6 +65,10 @@ import re
 from datetime import datetime, timezone
 from pathlib import Path
 
+if __name__ == "__main__":  # run each helper from the source JUDGE names, never from cached bytecode
+    sys.pycache_prefix = os.path.join(os.path.realpath(__file__), "none")  # under a file, so it can't exist
+    sys.dont_write_bytecode = True
+
 HIVE = Path(__file__).resolve().parent.parent
 REPO_ROOT = HIVE.parent.parent
 QUALITY_DIR = HIVE / "quality"
@@ -164,7 +168,7 @@ def pinned(q):
 
 def protected(q, qdir=QUALITY_DIR):
     """The repo paths a candidate may never change: the definition, its rubric, held-out
-    tasks and labels, the judge's code and schemas, and the keys that prove who accepted.
+    tasks and labels, the judge's code and schemas, and this repo's approvers file.
     The keys aren't in the configuration: each approval reads them again, so adding a person
     voids nothing and removing one takes effect at once."""
     base = Path(qdir) / q["quality"]
@@ -380,13 +384,16 @@ def boundary(q, adapter="checkout"):
 
 def check_candidate(q, changed, texts=(), qdir=QUALITY_DIR):
     """Why a proposed change may not be evaluated, or []: it touches the judge (the
-    definition, rubric, held-out tasks, labels, the judge's code and schemas or the keys
-    that prove who accepted) or carries a held-out answer. changed are paths from the repo
-    root; texts are the change's contents."""
+    definition, rubric, held-out tasks, labels, the judge's code and schemas or this repo's
+    approvers file), a folder that holds part of it or bytecode cached for it, or carries a
+    held-out answer. changed are exact paths from the repo root; texts are the change's
+    contents."""
     problems = []
     guard = set(protected(q, qdir))
     for path in changed:
-        if rel(REPO_ROOT / path) in guard:
+        full = Path(rel(REPO_ROOT / path))
+        cached = full.parent.name == "__pycache__" and any(Path(g).parent == full.parent.parent for g in guard)
+        if cached or any(full == Path(g) or full in Path(g).parents for g in guard):
             problems.append(f"it changes {path}, part of its own judge; only a maintainer changes that, in a reviewed "
                             "change of its own")
     heldout = read_tasks(Path(qdir) / q["quality"] / q["heldout"]["path"], "heldout", problems.append)

@@ -13,6 +13,7 @@ import importlib.util
 import io
 import json
 import os
+import py_compile
 import shutil
 import subprocess
 import sys
@@ -49,6 +50,7 @@ DECIDES_NOTHING = {
     "hives/rules-hive/schema/approval-policy.schema.json": "the shape of a policy, for a run's steps",
     "hives/observability-hive/schema/signal.schema.json": "the shape of telemetry",
     "hives/observability-hive/schema/conventions.json": "the names telemetry uses",
+    "hives/observability-hive/schema/export-policy.json": "what telemetry may be exported, read when it is on",
 }
 # Evaluates, asks for and checks a use, and prints every file under the repo that was opened.
 TRACE = '''
@@ -259,7 +261,9 @@ class Boundary(Base):
     def test_a_candidate_cannot_change_its_own_judge(self):
         rel = qm.rel(self.base)
         for path in (f"{rel}/rubric.json", f"{rel}/heldout.json", f"{rel}/labels.json", f"{rel}/quality.json",
-                     "hives/agents-hive/approvers", *qm.JUDGE):
+                     "hives/agents-hive/approvers", "hives/agents-hive/scripts", "hives/agents-hive/scripts/",
+                     "hives/agents-hive/scripts/__pycache__/team.cpython-313.pyc",
+                     "hives/workflows-hive/scripts/__pycache__/run.cpython-39.pyc", *qm.JUDGE):
             with self.subTest(path):
                 self.assertTrue(any("part of its own judge" in p
                                     for p in qm.check_candidate(self.q, [path], qdir=self.qdir)))
@@ -269,24 +273,46 @@ class Boundary(Base):
     def test_everything_the_judge_loads_is_covered_or_excluded_for_a_reason(self):
         # Sources are read, not cached bytecode, so each script shows up as itself. config()
         # reads every file in JUDGE, so it isn't called: that would hide one nothing loads.
-        env = dict(os.environ, PYTHONPYCACHEPREFIX=str(self.tmp / "none"), PYTHONDONTWRITEBYTECODE="1")
-        done = subprocess.run([sys.executable, "-c", TRACE, str(REPO_ROOT), str(self.tmp), NAME], env=env,
-                              capture_output=True, text=True)
-        self.assertEqual(done.returncode, 0, done.stderr)
-        loaded = {p for p in json.loads(done.stdout) if p.endswith(".py") or "/schema/" in p}
+        # Telemetry reads one more file when it is on, so both are traced, whatever this machine sets.
+        env = {k: v for k, v in os.environ.items() if not k.startswith(("OBSERVABILITY_", "OTEL_", "PYTHON"))}
+        env.update(PYTHONPYCACHEPREFIX=str(self.tmp / "none"), PYTHONDONTWRITEBYTECODE="1")
+        loaded = set()
+        for name, telemetry in (("off", {}), ("on", {"OBSERVABILITY_DIR": str(self.tmp / "telemetry")})):
+            (self.tmp / name).mkdir()
+            done = subprocess.run([sys.executable, "-c", TRACE, str(REPO_ROOT), str(self.tmp / name), NAME],
+                                  env={**env, **telemetry}, capture_output=True, text=True)
+            self.assertEqual(done.returncode, 0, done.stderr)
+            loaded |= {p for p in json.loads(done.stdout) if p.endswith(".py") or "/schema/" in p}
         self.assertEqual(loaded, set(qm.JUDGE) | set(DECIDES_NOTHING))
         self.assertFalse(set(qm.JUDGE) & set(DECIDES_NOTHING))
 
-    def test_a_file_added_beside_the_judge_isnt_loaded_in_place_of_pythons_own(self):
+    def validate_a_copy(self, plant):
+        """Run quality.py validate in a copy of the judge after plant(its root) adds files to it."""
         for path in (*qm.JUDGE, *DECIDES_NOTHING):
             (self.tmp / path).parent.mkdir(parents=True, exist_ok=True)
             shutil.copy(REPO_ROOT / path, self.tmp / path)
-        scripts = self.tmp / "hives/agents-hive/scripts"
-        for name in ("argparse", "hashlib", "json", "math"):
-            (scripts / f"{name}.py").write_text("raise SystemExit('loaded the planted file')\n")
-        done = subprocess.run([sys.executable, "-B", str(scripts / "quality.py"), "validate"], capture_output=True,
-                              text=True)
+        plant(self.tmp)
+        env = {k: v for k, v in os.environ.items() if not k.startswith("PYTHON")}
+        done = subprocess.run([sys.executable, str(self.tmp / "hives/agents-hive/scripts/quality.py"), "validate"],
+                              env=env, capture_output=True, text=True)
         self.assertEqual((done.returncode, done.stdout, done.stderr), (0, "OK  0 quality evaluations valid\n", ""))
+
+    def test_a_file_added_beside_the_judge_isnt_loaded_in_place_of_pythons_own(self):
+        def plant(root):
+            for name in ("argparse", "hashlib", "json", "math"):
+                (root / f"hives/agents-hive/scripts/{name}.py").write_text("raise SystemExit('ran a planted file')\n")
+        self.validate_a_copy(plant)
+
+    def test_the_judge_runs_its_helpers_source_never_cached_bytecode(self):
+        def plant(root):
+            planted = self.tmp / "planted.py"
+            planted.write_text("raise SystemExit('ran cached bytecode')\n")
+            for path in ("hives/agents-hive/scripts/team.py", "hives/knowledge-hive/scripts/check_audit.py"):
+                # trusted without a look at its source, as Python allows
+                py_compile.compile(str(planted), cfile=importlib.util.cache_from_source(str(root / path)),
+                                   doraise=True, invalidation_mode=py_compile.PycInvalidationMode.UNCHECKED_HASH)
+        with mock.patch.object(sys, "pycache_prefix", None):  # beside the source, where the command would look
+            self.validate_a_copy(plant)
 
     def test_a_judge_changed_under_it_makes_every_task_an_error(self):
         j = self.judge()

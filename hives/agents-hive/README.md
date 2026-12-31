@@ -441,9 +441,9 @@ never the explanation, and keeps accepted, rejected, error, not-run and unknown 
 result shows how many tasks were decided, a 95% interval, how often the judge and the
 people's labels differ, and why a person must review; it passes only when its interval
 clears the bar with nothing to review, and a missed critical criterion fails it. A
-proposed change that touches the judge, its held-out tasks, its labels or the approvers'
-keys, or carries a held-out answer, is refused, and a held-out task that overlaps a practice
-one is invalid.
+proposed change that touches the judge, its held-out tasks, its labels or this repo's
+approvers file, or carries a held-out answer, is refused, and a held-out task that overlaps
+a practice one is invalid.
 
 A result counts only while the judge is the one that gave it. The configuration covers the
 definition, the pinned files, and every script and deciding schema the judge loads, here and
