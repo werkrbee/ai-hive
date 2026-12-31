@@ -186,6 +186,13 @@ def rel(path):
         return str(path)
 
 
+def spellings(path):
+    """A repo path as written and with its links followed, in one letter case: a link can take
+    a protected file's place, and on some disks RESULTS.jsonl is results.jsonl."""
+    path = REPO_ROOT / path
+    return {Path(str(p).casefold()) for p in (os.path.normpath(path), path.resolve())}
+
+
 def words(text):
     return re.findall(r"[a-z0-9]+", str(text).lower())
 
@@ -386,16 +393,15 @@ def boundary(q, adapter="checkout"):
 def check_candidate(q, changed, texts=(), qdir=QUALITY_DIR):
     """Why a proposed change may not be evaluated, or []: it touches the judge (the
     definition, rubric, held-out tasks, labels, recorded results, the judge's code and
-    schemas or this repo's approvers file), a folder that holds part of it or bytecode cached for it, or carries a
-    held-out answer. changed are exact paths from the repo root; texts are the change's
-    contents."""
+    schemas or this repo's approvers file), a folder that holds part of it or bytecode cached
+    for it, or carries a held-out answer. changed are paths from the repo root, compared
+    without regard to letter case; texts are the change's contents."""
     problems = []
-    guard = set(protected(q, qdir))
+    guard = {g for path in protected(q, qdir) for g in spellings(path)}
+    holds = guard | {folder for g in guard for folder in g.parents}
+    caches = {g.parent / "__pycache__" for g in guard}
     for path in changed:
-        full = Path(rel(REPO_ROOT / path))
-        cache = full if full.name == "__pycache__" else full.parent  # a link can stand in for the folder
-        cached = cache.name == "__pycache__" and any(Path(g).parent == cache.parent for g in guard)
-        if cached or any(full == Path(g) or full in Path(g).parents for g in guard):
+        if any(p in holds or caches & {p, *p.parents} for p in spellings(path)):
             problems.append(f"it changes {path}, part of its own judge; only a maintainer changes that, in a reviewed "
                             "change of its own")
     heldout = read_tasks(Path(qdir) / q["quality"] / q["heldout"]["path"], "heldout", problems.append)

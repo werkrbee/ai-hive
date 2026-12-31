@@ -428,7 +428,8 @@ the definition, the rubric, the held-out tasks, the labels, the recorded results
 judge's code and schemas or this repo's approvers file is refused, as is one that touches
 a folder holding any of them or bytecode cached for them, and one that carries a held-out
 answer, whether as the answer itself, its summary or its task's input. The check compares
-exact paths from the repo root, as Git lists them.
+paths from the repo root, as Git lists them with `-z`, both as written and with links
+followed, and ignores letter case, since some disks do.
 
 **The trust boundary.** A use says what separation between candidate and judge it
 depends on: tamper-evident, where a change to the judge is caught by its digest, or

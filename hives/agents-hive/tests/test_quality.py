@@ -266,12 +266,37 @@ class Boundary(Base):
                      "hives/observability-hive/scripts/__pycache__/",
                      "hives/agents-hive/approvers", "hives/agents-hive/scripts", "hives/agents-hive/scripts/",
                      "hives/agents-hive/scripts/__pycache__/team.cpython-313.pyc",
+                     "hives/agents-hive/scripts/__PYCACHE__/team.cpython-313.pyc",
+                     "hives/agents-hive/scripts/__pycache__/deeper/team.pyc", f"{rel}/RESULTS.jsonl",
+                     f"{rel}/re\u017fults.jsonl", "hives/Agents-Hive/scripts/TEAM.py",
+                     "./hives/x/../agents-hive/scripts/team.py",
                      "hives/workflows-hive/scripts/__pycache__/run.cpython-39.pyc", *qm.JUDGE):
             with self.subTest(path):
                 self.assertTrue(any("part of its own judge" in p
                                     for p in qm.check_candidate(self.q, [path], qdir=self.qdir)))
-        self.assertEqual(qm.check_candidate(self.q, [f"{rel}/practice.json", "hives/skills-hive/x.md"],
+        self.assertEqual(qm.check_candidate(self.q, [f"{rel}/practice.json", "hives/skills-hive/x.md",
+                                                     "hives/agents-hive/scripts/new.py",
+                                                     "hives/skills-hive/scripts/__pycache__/x.pyc"],
                                             qdir=self.qdir), [])
+
+    def test_a_link_already_in_place_does_not_hide_what_a_candidate_changes(self):
+        # As in a checkout of the change: each link now leads somewhere the judge isn't.
+        away, scripts = self.tmp / "away", self.tmp / "hives" / "agents-hive" / "scripts"
+        away.mkdir()
+        scripts.mkdir(parents=True)
+        (away / "results.jsonl").touch()
+        (scripts / "__pycache__").symlink_to(away)
+        (scripts / "team.py").symlink_to(away / "team.py")
+        (self.base / "results.jsonl").symlink_to(away / "results.jsonl")
+        (self.tmp / "alias").symlink_to(scripts)
+        with mock.patch.object(qm, "REPO_ROOT", self.tmp):
+            for path in ("hives/agents-hive/scripts/__pycache__", "hives/agents-hive/scripts/__pycache__/",
+                         "hives/agents-hive/scripts/__pycache__/team.cpython-313.pyc",
+                         "hives/agents-hive/scripts/team.py", "alias/quality.py",
+                         f"quality/{NAME}/results.jsonl"):
+                with self.subTest(path):
+                    self.assertTrue(qm.check_candidate(self.q, [path], qdir=self.qdir))
+            self.assertEqual(qm.check_candidate(self.q, ["notes.md"], qdir=self.qdir), [])
 
     def test_everything_the_judge_loads_is_covered_or_excluded_for_a_reason(self):
         # Sources are read, not cached bytecode, so each script shows up as itself. config()
