@@ -391,9 +391,22 @@ def check_budget(step, contracts_dir):
                           f"budget ({', '.join(over)})")
 
 
+@contextlib.contextmanager
+def reading(what):
+    """Read what, a part of a run's configuration: whatever goes wrong is a refusal that says
+    so, never a raw error, since a caller handles only the engine's refusals."""
+    try:
+        yield
+    except EngineError:
+        raise
+    except Exception as e:
+        raise EngineError(f"{what} can't be read ({type(e).__name__}: {e})") from None
+
+
 def load_policy(rel):
     """The approval policy at rel (a path from the repo root), merged with what it extends."""
-    path = (check_policy.REPO_ROOT / rel).resolve()
+    with reading(f"policy {rel}"):
+        path = (check_policy.REPO_ROOT / rel).resolve()
     if check_policy.REPO_ROOT not in path.parents or not os.path.isfile(path):
         raise EngineError(f"policy not found in the repo: {rel}")
     try:
@@ -418,11 +431,12 @@ def load_passport(name, passports_dir=PASSPORTS_DIR):
     path = Path(passports_dir) / name / "passport.json"
     if not os.path.isfile(path):  # which is False for one it may not look at, on every Python
         raise EngineError(f"no passport for '{name}' at {path}")
-    problems = validate_passports.check(path)
-    if problems:
-        raise EngineError(f"passport {name} is invalid: {problems[0]}")
-    passport = json.loads(path.read_text())
-    return passport, validate_passports.digest(passport)
+    with reading(f"passport {name}"):
+        problems = validate_passports.check(path)
+        if problems:
+            raise EngineError(f"passport {name} is invalid: {problems[0]}")
+        passport = json.loads(path.read_text())
+        return passport, validate_passports.digest(passport)
 
 
 def under_passport(policy, passport):
@@ -993,17 +1007,15 @@ class Engine:
         """The team the run's job runs as, refused if its configuration has changed since
         the job started: the approval covered that configuration and no other."""
         t, tm = run["team"], team_module()
-        try:
-            team = tm.load_team(t["team"], self.teams_dir, self.passports_dir)
-            parts = tm.parts(team, ENFORCED_LIMITS, self.passports_dir)
-        except tm.TeamError as e:
-            raise EngineError(f"run {run['runId']}'s job runs as team {t['team']}: {e}")
-        except Exception as e:  # changed under the checks above: still a refusal, never a raw error
-            raise EngineError(f"run {run['runId']}'s job runs as team {t['team']}, whose configuration can't be read "
-                              f"({type(e).__name__}: {e})") from None
-        config = tm.digest(parts)
+        with reading(f"run {run['runId']}'s job runs as team {t['team']}, whose configuration"):
+            try:
+                team = tm.load_team(t["team"], self.teams_dir, self.passports_dir)
+                parts = tm.parts(team, ENFORCED_LIMITS, self.passports_dir)
+            except tm.TeamError as e:
+                raise EngineError(f"run {run['runId']}'s job runs as team {t['team']}: {e}")
+            config, now_ = tm.digest(parts), tm.named(parts)
         if config != t["config"]:
-            was, now_ = t.get("parts") or {}, tm.named(parts)  # a job from before parts were kept has none
+            was = t.get("parts") or {}  # a job from before parts were kept has none
             changed = sorted(k for k in {**was, **now_} if was.get(k) != now_.get(k)) if was else []
             raise EngineError(f"run {run['runId']}'s job started as team {t['team']} on configuration "
                               f"{t['config']}, which has changed since (it is now {config}"
@@ -1029,11 +1041,12 @@ class Engine:
         if not all(isinstance(v, str) and v.strip() for v in (use, tenant)):
             raise EngineError("a team's job names the use it is approved for and its tenant")
         tm = team_module()
-        try:
-            team = tm.load_team(name, self.teams_dir, self.passports_dir)
-            config = tm.config(team, ENFORCED_LIMITS, self.passports_dir)
-        except tm.TeamError as e:
-            raise EngineError(str(e))
+        with reading(f"team {name}'s configuration"):
+            try:
+                team = tm.load_team(name, self.teams_dir, self.passports_dir)
+                config = tm.config(team, ENFORCED_LIMITS, self.passports_dir)
+            except tm.TeamError as e:
+                raise EngineError(str(e))
         held = tm.approval(team, config, use, tenant, self.items(None), ENFORCED_LIMITS, self.teams_dir,
                            audit=self.audit_path, passports_dir=self.passports_dir, keys=self.approvers)
         if held:
@@ -1047,10 +1060,19 @@ class Engine:
         the tighter of its passport's and the team's limits."""
         if (run.get("agent") or {}).get("passport") != team["lead"]:
             raise EngineError(f"team {team['team']}'s job starts under its lead, {team['lead']}")
+        tm = team_module()
+        with reading(f"team {team['team']}'s configuration"):
+            try:
+                parts = tm.parts(team, ENFORCED_LIMITS, self.passports_dir)
+            except tm.TeamError as e:
+                raise EngineError(str(e))
+            if tm.digest(parts) != config:
+                raise EngineError(f"team {team['team']}'s configuration changed while its job was starting; start it again")
+            named, budget = tm.named(parts), tm.budget(team, load_passport(team["lead"], self.passports_dir)[0])
         run.update(team={"team": team["team"], "version": team["version"], "config": config, "use": use,
                          "tenant": tenant, "lead": run["runId"], "depth": 0, "chain": [],
-                         "parts": team_module().named(team_module().parts(team, ENFORCED_LIMITS, self.passports_dir))},
-                   budget=team_module().budget(team, load_passport(team["lead"], self.passports_dir)[0]))
+                         "parts": named},
+                   budget=budget)
 
     def job_actions(self, run):
         """Every action a step in run's job has started with, in any run down its tree from

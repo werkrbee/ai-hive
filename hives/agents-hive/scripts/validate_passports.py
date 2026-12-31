@@ -206,12 +206,18 @@ def check_pin(rel, pinned, where, err):
 
 def unreadable(path):
     """The first of the passport at path and the files it names that can't be read, or isn't
-    the JSON it should be, and why; None when each can."""
-    def bad(file, objects=True):
+    the JSON it should be, and why; None when each can. Never raises: it is what explains a
+    failure."""
+    def bad(file, objects=True, named=False):
         try:
+            if named and not file.is_file():  # which can raise, as in a folder that can't be opened
+                return None
             text = file.read_text(encoding="utf-8")
-            if file.suffix == ".json" and not isinstance(json.loads(text), dict) and objects:
-                return f"{shown(file)} isn't a JSON object"
+            if file.suffix == ".json":
+                value = json.loads(text)
+                canonical(value)  # which text that isn't Unicode, such as half of a surrogate pair, can't be
+                if objects and not isinstance(value, dict):
+                    return f"{shown(file)} isn't a JSON object"
         except Exception as e:  # whatever is wrong with the file, it is named
             return f"{shown(file)} can't be read ({type(e).__name__}: {e})"
         return None
@@ -233,7 +239,7 @@ def unreadable(path):
         named += [f.get("path") for f in pins if isinstance(f, dict)] if isinstance(pins, list) else []
     for rel in named:
         file = repo_file(rel)
-        found = file and file.is_file() and bad(file, objects=rel != part["eval"].get("suite"))
+        found = file and bad(file, objects=rel != part["eval"].get("suite"), named=True)
         if found:
             return found
     return None
@@ -243,7 +249,10 @@ def check(path):
     """What is wrong with the passport at path, or []. A file that can't be read, its own or
     one it names, is a problem like any other, so a caller that refuses on one can say which."""
     try:
-        return examine(path)
+        errors = examine(path)
+        if not errors:
+            digest(json.loads(path.read_text()))  # it needs one to be pinned or run under
+        return errors
     except Exception as e:
         return [unreadable(path) or f"it, or a file it names, can't be checked ({type(e).__name__}: {e})"]
 

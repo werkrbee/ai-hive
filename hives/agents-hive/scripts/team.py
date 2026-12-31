@@ -167,6 +167,7 @@ def check(path, passports_dir=PASSPORTS_DIR, registry=REGISTRY, cards_dir=CARDS_
     path = Path(path)
     try:
         t = json.loads(path.read_text())
+        vp.canonical(t)  # as its digest needs; text that isn't Unicode can't be
     except (OSError, ValueError, RecursionError) as e:
         return [f"can't be read as JSON: {e}"]
     errors = []
@@ -190,7 +191,7 @@ def check(path, passports_dir=PASSPORTS_DIR, registry=REGISTRY, cards_dir=CARDS_
     for i, m in enumerate(t["members"]):
         at, persona = f"members[{i}]", m["passport"]
         ppath = Path(passports_dir) / persona / "passport.json"
-        if not ppath.is_file():
+        if not os.path.isfile(ppath):
             err(f"{at}: no passport at passports/{persona}/passport.json")
             continue
         problems = vp.check(ppath)
@@ -208,10 +209,10 @@ def check(path, passports_dir=PASSPORTS_DIR, registry=REGISTRY, cards_dir=CARDS_
         if "hosted" in route:
             if route["hosted"] != persona:
                 err(f"{at}: a hosted route names the member's own Agent Card, {persona}")
-            elif not (Path(cards_dir) / persona / "card.json").is_file():
+            elif not os.path.isfile(Path(cards_dir) / persona / "card.json"):
                 err(f"{at}: hosted, but there is no Agent Card at cards/{persona}/card.json")
     for i, tool in enumerate(t.get("tools", [])):
-        if not (Path(mcp_dir) / tool["server"] / "mcp.json").is_file():
+        if not os.path.isfile(Path(mcp_dir) / tool["server"] / "mcp.json"):
             err(f"tools[{i}]: no MCP server at hives/mcp-hive/servers/{tool['server']}/mcp.json")
         for who in tool["members"]:
             if who not in members:
@@ -296,6 +297,12 @@ def parts(t, enforced, passports_dir=PASSPORTS_DIR, registry=REGISTRY, cards_dir
         except OSError as e:
             raise TeamError(f"{what} can't be read ({type(e).__name__}: {e})") from None
 
+    def route_sha(harness):
+        try:
+            return hashlib.sha256(vp.canonical(harnesses[harness])).hexdigest()
+        except ValueError as e:
+            raise TeamError(f"harness {harness} in harnesses.json can't be read ({type(e).__name__}: {e})") from None
+
     harnesses = {h["id"]: h for h in json.loads(Path(registry).read_text())["harnesses"]}
     found = {"team": t, "enforced": sorted(enforced), "cases": [c for c, _ in CASES],
              "passports": {}, "policies": {}, "routes": {}, "tools": {}}
@@ -306,7 +313,7 @@ def parts(t, enforced, passports_dir=PASSPORTS_DIR, registry=REGISTRY, cards_dir
         found["policies"][rule] = sha(REPO_ROOT / rule, f"policy {rule}")
         route = m["route"]
         found["routes"][m["passport"]] = (
-            hashlib.sha256(vp.canonical(harnesses[route["harness"]])).hexdigest() if "harness" in route
+            route_sha(route["harness"]) if "harness" in route
             else sha(Path(cards_dir) / route["hosted"] / "card.json", f"{m['passport']}'s Agent Card"))
     for tool in t.get("tools", []):
         found["tools"][tool["server"]] = sha(Path(mcp_dir) / tool["server"] / "mcp.json",
