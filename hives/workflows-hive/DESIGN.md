@@ -245,7 +245,8 @@ request to its open delegates before dropping its own, so the stop reaches them 
 no one is driving the delegator. A delegate made while the request lands checks its
 delegator after its record is saved, so the request and the new record can't miss each
 other. A stop never claims an effect was undone: a call it cut short has an unknown effect
-and an unknown charge. The reference engine takes no lock on the record, so a cancel that lands at the
+and an unknown charge, and so has one that ran past its time or raised after it may have
+started, unless what it raised says what it spent or that it never ran. The reference engine takes no lock on the record, so a cancel that lands at the
 same moment as an approval in another process can still lose to it. It does lock the audit
 log while it appends, so two processes never write the same entry.
 
@@ -310,7 +311,8 @@ delegate's `never` actions and every action outside `granted` and `approval` as
 prohibitions, and with an action under `approval` paused even where the policy would let
 it run. `budget` is the delegate's passport's budget cut to what the delegator has left:
 its budget less its cost, the budget each open delegate holds and what each ended one
-spent, counted down the tree. The delegator's record lists its delegates' runs under
+spent, counted down the tree. One that ended with an unknown charge goes on holding its
+`usd` and `tokens`. The delegator's record lists its delegates' runs under
 `delegations`. A delegate's run that spends past its `budget`'s `usd` or `tokens` fails
 with `budget.refused`.
 

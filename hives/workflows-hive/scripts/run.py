@@ -611,6 +611,28 @@ class OverBudget(Exception):
     pass
 
 
+class NotInvoked(Exception):
+    """Raised by a worker or a model call that refused before it did or spent anything, so its
+    step or turn fails with nothing to find out."""
+
+
+class NoTimeLeft(OverBudget, NotInvoked):
+    """A step whose time was already gone, so its worker never started."""
+
+
+def charge_of(e):
+    """What a call that raised e spent: nothing when it never ran (NotInvoked), what it says
+    it measured when e carries that as its cost ({"usd", "tokens"}), and otherwise None,
+    unknown: it may have started, and nothing settled says what it used."""
+    if isinstance(e, NotInvoked):
+        return {"usd": 0.0, "tokens": 0}
+    cost = getattr(e, "cost", None)
+    if isinstance(cost, dict) and set(cost) == {"usd", "tokens"} and all(
+            isinstance(v, (int, float)) and not isinstance(v, bool) and 0 <= v < math.inf for v in cost.values()):
+        return dict(cost)
+    return None
+
+
 class Interrupted(Exception):
     """A stop ended a worker's process part way. What it did outside the system, and what
     it spent, are unknown."""
@@ -624,6 +646,8 @@ def call_worker(worker, inp, key, cap, stopping=None):
     process and can't be interrupted (cancellation, below)."""
     if "seconds" not in cap:
         return worker(inp, key, cap)
+    if cap["seconds"] <= 0:
+        raise NoTimeLeft("had no time left to start in")
     with multiprocessing.get_context("spawn").Pool(1) as pool:  # leaving the block stops it
         job = pool.apply_async(worker, (inp, key, cap))
         deadline = time.monotonic() + cap["seconds"]  # real time, as the process runs in it
@@ -1251,6 +1275,9 @@ class Engine:
         except Exception as e:  # a failed step fails the run, with the reason recorded
             message = str(e) if isinstance(e, OverBudget) else f"{type(e).__name__}: {e}"
             state.update(status="failed", endedAt=now(), seconds=took(began))
+            if step["worker"] != DELEGATE and not isinstance(e, NotInvoked):  # its worker may have started
+                state.update(cost=charge_of(e), effect="unknown")
+                add_cost(run["cost"], state["cost"] or {})
             if isinstance(e, OverBudget) and delegated:
                 message = (self.over_delegated_budget(run)
                            or f"ran past the {seconds(left)} seconds it had left (the budget it was delegated)")
@@ -1462,7 +1489,8 @@ class Engine:
         whose process died before its reply was recorded is called again. If call raises,
         the run fails, unless its cancel was requested meanwhile, as when call gave up
         waiting because of it: then the run is cancelled. Raises Stopped when the run has
-        failed or been cancelled.
+        failed or been cancelled. What a call that raised spent is unknown, unless what it
+        raised says (charge_of).
         """
         if run["status"] != "working" or self.cancel_requested(run):
             raise Stopped(run, f"run {run['runId']} is {run['status']}")
@@ -1482,10 +1510,9 @@ class Engine:
                 output, cost = call(state["idempotencyKey"])
         except Exception as e:
             message = f"{type(e).__name__}: {e}"
-            state.update(status="failed", endedAt=now(), seconds=took(began))
+            state.update(status="failed", endedAt=now(), seconds=took(began), cost=charge_of(e))
+            add_cost(run["cost"], state["cost"] or {})
             self.audit(run, "turn.failed", turn=turn_id)
-            if self.stop_request(run["runId"]):  # cut short by the stop: what the call spent is unknown
-                state["cost"] = None
             if self.cancel_requested(run):
                 raise Stopped(run, f"run {run['runId']} is cancelled") from e
             self.end(run, "failed", error={"step": None, "turn": turn_id, "message": message})
@@ -1638,14 +1665,18 @@ class Engine:
         return total
 
     def unknown_charges(self, run):
-        """The steps and turns of run whose charge was never recorded: one a stop cut short
-        (its cost is None), or, once run has ended, one still marked working, as when its
-        process died. What each did outside the system is unknown too."""
+        """The steps and turns of run whose charge was never recorded: one cut short by a stop
+        or its time limit, or that failed without saying what it spent (its cost is None), or,
+        once run has ended, one still marked working, as when its process died. What each did
+        outside the system is unknown too. A step's earlier attempts count: rolling it back
+        and running it again settles nothing."""
         out = []
         for part, label in (("steps", "step"), ("turns", "turn")):
             for name, state in (run.get(part) or {}).items():
                 if state.get("cost", {}) is None or (run["status"] in TERMINAL and state.get("status") == "working"):
                     out.append(f"{label} {name}")
+                out += [f"{label} {name} (attempt {old['attempt']})" for old in state.get("history", [])
+                        if old.get("cost", {}) is None]
         return out
 
     def worked(self, run):

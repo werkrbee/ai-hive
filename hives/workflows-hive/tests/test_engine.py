@@ -30,6 +30,19 @@ def calls(path):
     return path.read_text().splitlines() if path.exists() else []
 
 
+def starts_then_hangs(inp, _key, _cap):
+    """A capped worker that leaves a receipt, as one that had reached a service would, then hangs."""
+    Path(inp["receipt"]).write_text("started")
+    time.sleep(60)
+
+
+def measured(message, usd=0.02, tokens=200):
+    """An error from a call that knows what it spent before it failed."""
+    err = RuntimeError(message)
+    err.cost = {"usd": usd, "tokens": tokens}
+    return err
+
+
 def logged(path, name):
     """A worker that appends its idempotency key to path, then echoes its input."""
     def worker(inp, key, _cap):
@@ -1115,6 +1128,103 @@ class StopTree(Base):
         node = e.tree(root["runId"])["children"][1]
         self.assertEqual((node["reserved"], node["unknown"]), (other["budget"], ["turn t1"]))
         self.assertIn("find out what turn t1 did and spent outside the system", node["next"])
+
+    def left_for_the_next(self, root):
+        """What root could still give a delegate, as carve works it out."""
+        root = self.engine.load(root["runId"])
+        spent = self.engine.spent(root)
+        return {k: round(self.engine.budget_of(root)[k] - spent[k], 6) for k in ("usd", "tokens")}
+
+    def test_a_delegates_worker_that_starts_then_times_out_keeps_its_allowance_reserved(self):
+        self.workers["hangs"] = starts_then_hangs
+        e = self.engine = self.make()
+        receipt = self.tmp / "receipt"
+        root = e.open("loop", passport="barry")
+        whole = self.left_for_the_next(root)
+        child = e.delegate(root, "map", "explore", [])
+        given = {k: child["budget"][k] for k in ("usd", "tokens")}
+        e.append(child, {"id": "s1", "worker": "hangs", "input": {"receipt": str(receipt)}, "budget": {"seconds": 3}})
+        child = e.execute(child)
+        state = child["steps"]["s1"]
+        self.assertTrue(receipt.exists(), "the worker started before its time ran out")
+        self.assertEqual((child["status"], state["status"], state["cost"], state["effect"]),
+                         ("failed", "failed", None, "unknown"))
+        self.assertIn("ran past its budget of 3 seconds", child["error"]["message"])
+        held = {k: round(whole[k] - given[k], 6) for k in whole}
+        for look in (lambda: None, lambda: self.make().resume(child["runId"]),
+                     lambda: self.make().cancel(child["runId"], by="ci"), lambda: self.make().tree(root["runId"])):
+            with contextlib.suppress(engine.EngineError):  # an ended run is neither resumed nor cancelled
+                look()
+            self.assertEqual(self.left_for_the_next(root), held)
+        node = self.make().tree(root["runId"])["children"][0]
+        self.assertEqual((node["state"], node["reserved"], node["unknown"]), ("failed", child["budget"], ["step s1"]))
+        self.assertIn("find out what step s1 did and spent", node["next"])
+        self.assertIn("unknown charges: step s1", engine.describe(node)[0])
+        entries(self)
+
+    def test_a_delegates_failed_turn_keeps_its_allowance_unless_the_call_says_what_it_spent(self):
+        cases = {
+            "nothing known": (TimeoutError("no reply"), None, ["turn t1"]),
+            "a malformed figure": (measured("odd", usd=float("nan")), None, ["turn t1"]),
+            "a negative figure": (measured("odd", usd=-1), None, ["turn t1"]),
+            "measured": (measured("cut off"), {"usd": 0.02, "tokens": 200}, []),
+            "refused before the call": (engine.NotInvoked("no key"), {"usd": 0.0, "tokens": 0}, []),
+        }
+        e = self.engine
+        for name, (err, cost, unknown) in cases.items():
+            with self.subTest(name):
+                root = e.open("loop", passport="barry")
+                whole = self.left_for_the_next(root)
+                child = e.delegate(root, "map", "explore", [])
+                e.turn(child, "t0", self.model("looked", usd=0.01, tokens=100))
+                with self.assertRaises(engine.Stopped):
+                    e.turn(child, "t1", mock.Mock(side_effect=err))
+                child = e.load(child["runId"])
+                self.assertEqual((child["status"], child["turns"]["t1"]["cost"]), ("failed", cost))
+                self.assertEqual(e.unknown_charges(child), unknown)
+                spent = {k: round({"usd": 0.01, "tokens": 100}[k] + (cost or {}).get(k, 0), 6) for k in whole}
+                self.assertEqual(child["cost"], spent)  # what is known is kept, and counted once
+                taken = {k: child["budget"][k] for k in whole} if unknown else spent
+                self.assertEqual(self.left_for_the_next(root), {k: round(whole[k] - taken[k], 6) for k in whole})
+
+    def test_a_failed_workers_cost_and_effect_are_unknown_unless_it_never_started(self):
+        def fails(err):
+            def worker(_inp, _key, _cap):
+                raise err
+            return worker
+        e = self.engine
+        for name, err, cost, effect in (("raised", ValueError("bad"), None, "unknown"),
+                                        ("measured", measured("late"), {"usd": 0.02, "tokens": 200}, "unknown"),
+                                        ("refused", engine.NotInvoked("no key"), {"usd": 0.0, "tokens": 0}, None)):
+            with self.subTest(name):
+                e.workers["fails"] = fails(err)
+                run = e.execute(e.append(e.open("loop"), {"id": "s1", "worker": "fails", "input": {}}))
+                state = run["steps"]["s1"]
+                self.assertEqual((run["status"], state["cost"], state.get("effect")), ("failed", cost, effect))
+                self.assertEqual(run["cost"], cost or {"usd": 0.0, "tokens": 0})
+                self.assertEqual(e.unknown_charges(run), ["step s1"] if cost is None else [])
+
+    def test_a_step_with_no_time_left_never_starts_and_costs_nothing(self):
+        receipt = self.tmp / "receipt"
+        with self.assertRaises(engine.NoTimeLeft):
+            engine.call_worker(starts_then_hangs, {"receipt": str(receipt)}, "key", {"seconds": 0})
+        self.assertFalse(receipt.exists())
+        self.assertEqual(engine.charge_of(engine.NoTimeLeft("x")), {"usd": 0.0, "tokens": 0})
+
+    def test_running_a_step_again_doesnt_settle_what_its_first_attempt_left_unknown(self):
+        e = self.engine
+        e.workers["fails"] = mock.Mock(side_effect=ValueError("bad"))
+        plan = {"name": "two", "version": 1, "inputs": {}, "output": "done",
+                "steps": [{"id": "a", "worker": "echo", "input": {}}, {"id": "b", "worker": "fails", "input": {}}]}
+        with mock.patch.object(engine, "load_plan", return_value=plan):
+            run = e.start("two")
+            self.assertEqual(e.unknown_charges(run), ["step b"])
+            run = e.rollback(run["runId"], "a", by="ci", reason="try again")
+            self.assertEqual(e.unknown_charges(run), ["step b"])
+            e.workers["fails"] = self.workers["echo"]
+            run = e.resume(run["runId"])
+        self.assertEqual((run["status"], run["steps"]["b"]["attempt"]), ("completed", 2))
+        self.assertEqual(e.unknown_charges(run), ["step b (attempt 1)"])
 
     def test_a_run_mid_call_reports_still_stopping_and_what_its_call_allows(self):
         e = self.engine
