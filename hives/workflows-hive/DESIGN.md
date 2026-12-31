@@ -330,7 +330,8 @@ held to the lowest limit down the chain, and a delegation with no time left fail
 delegator's run. A step with its own `seconds` cap runs to whichever of that cap and the
 delegate's time left is lower. Any other step, and every turn, is checked when it returns:
 one that took the run past its `seconds` fails it with `budget.refused`, naming that step
-or turn. The A2A server's orchestrator counts a hosted run's working time on the same
+or turn, and so does one that failed late, whatever it cost. An attempt lost with its
+process counts no time, because nobody measured it. The A2A server's orchestrator counts a hosted run's working time on the same
 principle, from its own steps and turns, without delegates.
 
 Two limits remain. Outside an agent team's job, time isn't held in reserve the way `usd`

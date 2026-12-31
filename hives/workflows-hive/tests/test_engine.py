@@ -1387,6 +1387,31 @@ class StopTree(Base):
                 self.assertAlmostEqual(e.worked(child), before)
                 self.assertGreater(e.seconds_left(child), 0)
 
+    def test_waiting_after_a_delegation_was_lost_isnt_work(self):
+        """A delegation spends nothing itself, but the wait after its process died isn't work either."""
+        e, long_ago = self.engine, "2026-01-01T00:00:00Z"
+        for name in ("declined", "input no longer resolves"):
+            with self.subTest(name):
+                run = e.open("loop", passport="barry")
+                with mock.patch.object(e, "start_delegate", side_effect=KeyboardInterrupt()), \
+                        self.assertRaises(KeyboardInterrupt):
+                    e.delegate(run, "map", "explore", [])
+                run = e.load(run["runId"])
+                run["steps"]["map"]["startedAt"] = long_ago
+                if name == "declined":
+                    run["grant"] = {"granted": [], "approval": ["agent.delegate"], "never": []}
+                    run = e.execute(run)
+                    run = e.deny(run["runId"], "no", by="ci", direction="do it yourself")
+                    run.pop("grant")
+                    self.assertEqual(run["steps"]["map"]["status"], "declined")
+                    self.assertEqual(e.delegate(run, "next", "explore", [])["status"], "working")
+                else:
+                    run["plan"]["steps"][0].update(literal=False, input={"x": "${steps.gone.output}"})
+                    run = e.execute(run)
+                    self.assertEqual(run["status"], "failed")
+                self.assertLess(e.worked(run), 60)
+                self.assertEqual(e.unknown_charges(run), [])
+
     def test_a_second_rollback_doesnt_compensate_an_attempt_already_undone(self):
         e, writes = self.engine, [{"action": "fs.write"}]
         e.workers["undo"] = undone = mock.Mock(return_value=({}, {"usd": 0.0, "tokens": 0}))
@@ -1401,6 +1426,25 @@ class StopTree(Base):
         self.assertEqual((run["status"], run["steps"]["s2"]["attempt"]), ("failed", 2))
         e.rollback(run["runId"], "s1", by="ci", reason="undo it")
         self.assertEqual(undone.call_count, 1)
+
+    def test_an_unfinished_rollback_tried_again_doesnt_repeat_what_it_already_undid(self):
+        e, writes, undone = self.engine, [{"action": "fs.write"}], []
+
+        def undo(inp, _key, _cap):
+            undone.append(inp["step"])
+            if undone == ["s3", "s2"]:
+                raise ValueError("the page is locked")
+            return {}, {"usd": 0.0, "tokens": 0}
+        e.workers["undo"] = undo
+        run = e.append(e.open("loop"), {"id": "s1", "worker": "echo", "input": {}})
+        for sid in ("s2", "s3"):
+            run = e.append(e.execute(run), {"id": sid, "worker": "echo", "input": {}, "actions": writes})
+            run["plan"]["steps"][-1]["compensate"] = {"worker": "undo", "input": {"step": sid}, "actions": writes}
+        run = e.finish(e.execute(run), "done")
+        run = e.rollback(run["runId"], "s1", by="ci", reason="undo it")
+        self.assertEqual((run["status"], undone), ("failed", ["s3", "s2"]))
+        run = e.rollback(run["runId"], "s1", by="ci", reason="undo it")
+        self.assertEqual((run["status"], undone), ("working", ["s3", "s2", "s2"]))
 
     def test_a_failure_that_says_it_overspent_is_audited_and_reported_as_over_its_budget(self):
         e = self.engine
@@ -1422,7 +1466,42 @@ class StopTree(Base):
                     e.turn(child, "t1", mock.Mock(side_effect=measured("cut off", usd=usd)))
                 found = [x["kind"] for x in entries(self) if x.get("runId") == child["runId"]]
                 self.assertEqual(found[-len(kinds):], kinds)
-                self.assertEqual("over its budget" in e.load(child["runId"])["error"]["message"], usd == 2)
+                message = e.load(child["runId"])["error"]["message"]
+                self.assertEqual("its run spent 2.0 usd, over its budget" in message, usd == 2)
+
+    def test_a_call_that_failed_late_is_over_its_time_whether_or_not_its_cost_is_known(self):
+        e = self.engine
+        for part in ("step", "turn"):
+            for name, err, late in (("known", measured("cut off", usd=0.01), 10000), ("unknown", RuntimeError("cut off"), 10000),
+                                    ("in time", RuntimeError("cut off"), 1)):
+                with self.subTest(part, cost=name):
+                    e.workers["fails"], clock = fails(err), iter((0, late))
+                    child = e.delegate(e.open("loop", passport="barry"), "map", "explore", [])
+                    if part == "step":
+                        child = e.append(child, {"id": "s1", "worker": "fails", "input": {}})
+                    with mock.patch.object(engine, "monotonic", lambda: next(clock)):
+                        if part == "step":
+                            e.execute(child)
+                        else:
+                            with self.assertRaises(engine.Stopped):
+                                e.turn(child, "t1", mock.Mock(side_effect=err))
+                    child = e.load(child["runId"])
+                    found = [k for k, *_ in kinds(self, child["runId"])]
+                    self.assertEqual(found.count("budget.refused"), 1 if late > 1 else 0)
+                    self.assertEqual("cut off; its run worked 10000 seconds" in child["error"]["message"], late > 1)
+                    self.assertEqual(bool(e.unknown_charges(child)), name != "known")
+
+    def test_a_turn_cancelled_as_it_failed_over_budget_is_still_audited_as_over(self):
+        e = self.engine
+        child = e.delegate(e.open("loop", passport="barry"), "map", "explore", [])
+
+        def gave_up(_key):
+            e.cancel(child["runId"], by="ci")
+            raise measured("stopped waiting", usd=2)
+        with self.assertRaises(engine.Stopped):
+            e.turn(child, "t1", gave_up)
+        self.assertEqual([k for k, *_ in kinds(self, child["runId"])][-3:],
+                         ["turn.failed", "budget.refused", "run.cancelled"])
 
     def test_money_held_for_a_delegate_isnt_reported_as_spent(self):
         e = self.engine

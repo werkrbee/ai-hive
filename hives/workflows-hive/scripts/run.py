@@ -592,17 +592,16 @@ def new_step_state(run_id, sid):
 
 def cut_off(state):
     """Record that the process running a step or turn died part way: what that attempt spent
-    and did is unknown, whatever becomes of the next one. How long it worked is too, so it counts
-    no time: what follows, such as the wait for a person who then declines the step, isn't work."""
-    state.update(status="interrupted", cost=None, effect="unknown", seconds=0)
+    and did is unknown, whatever becomes of the next one."""
+    state.update(status="interrupted", cost=None, effect="unknown")
 
 
 def keep_cut_off(state):
     """Move an attempt that was cut off to the step's or turn's history before the call is made
     again under the same key, so the new attempt's outcome settles only itself. An approval
     stays with the step."""
-    kept = {k: state.get(k) for k in ("status", "attempt", "idempotencyKey", "cost", "effect", "startedAt", "endedAt",
-                                     "seconds") if k in state}
+    kept = {k: state.get(k) for k in ("status", "attempt", "idempotencyKey", "cost", "effect", "startedAt", "endedAt")
+            if k in state}
     state.setdefault("history", []).append(kept)
     state.pop("effect", None)
     state.update(cost={"usd": 0.0, "tokens": 0}, endedAt=None)
@@ -734,6 +733,13 @@ def took(began):
 def seconds(figure):
     """A figure of seconds as text: whole if it is whole, else to the millisecond."""
     return f"{figure:.0f}" if figure == int(figure) else f"{figure:.3f}".rstrip("0").rstrip(".")
+
+
+def end_unrun(state, status):
+    """End a step without running its worker. An attempt its process died in keeps its start,
+    but nobody measured it, and what came next, such as the wait for a person who then
+    declines the step, isn't work: so the step took no time."""
+    state.update(status=status, endedAt=now(), seconds=0)
 
 
 def took_seconds(state):
@@ -1295,7 +1301,7 @@ class Engine:
             inp = step["input"] if step.get("literal") else resolve(step["input"], run)
         except Exception as e:  # an input that can't be resolved fails the step, as a worker would
             message = f"{type(e).__name__}: {e}"
-            state.update(status="failed", endedAt=now())
+            end_unrun(state, "failed")
             self.audit(run, "step.failed", step=sid)
             self.log(f"fail  {sid} ({message})")
             return self.end(run, "failed", error={"step": sid, "message": message})
@@ -1364,9 +1370,9 @@ class Engine:
             elif step["worker"] != DELEGATE:  # its worker may have started
                 state.update(cost=charge_of(e), effect="unknown")
                 add_cost(run["cost"], state["cost"] or {})
-            over = None if isinstance(e, OverBudget) else self.overspent(run, state["cost"], cap)
-            if over:  # it failed, and what it says it spent is over a budget too
-                message += f"; it {over}"
+            over = None if isinstance(e, OverBudget) else self.overran(run, state["cost"], cap)
+            if over:  # it failed, and it is over a budget too
+                message += f"; {over}"
             if isinstance(e, OverBudget) and delegated:
                 message = (self.over_delegated_budget(run)
                            or f"ran past the {seconds(left)} seconds it had left (the budget it was delegated)")
@@ -1613,12 +1619,12 @@ class Engine:
             state.update(status="failed", endedAt=now(), seconds=took(began), cost=charge_of(e))
             add_cost(run["cost"], state["cost"] or {})
             self.audit(run, "turn.failed", turn=turn_id)
+            over = self.overran(run, state["cost"])
+            if over:  # it failed, and it is over a budget too
+                message += f"; {over}"
+                self.audit(run, "budget.refused", turn=turn_id)
             if self.cancel_requested(run):
                 raise Stopped(run, f"run {run['runId']} is cancelled") from e
-            over = self.overspent(run, state["cost"])
-            if over:
-                message += f"; it {over}"
-                self.audit(run, "budget.refused", turn=turn_id)
             self.end(run, "failed", error={"step": None, "turn": turn_id, "message": message})
             self.log(f"fail  turn {turn_id} ({message})")
             raise Stopped(run, message) from e
@@ -1842,12 +1848,15 @@ class Engine:
         given = "the budget it was delegated" if run.get("parent") else "its team's budget"
         return f"{over} ({given})" if over else None
 
-    def overspent(self, run, cost, cap=None):
-        """Why the known cost of a call that failed is over its step's cap or the budget its run
-        was delegated, or None: nothing is claimed of a cost that is unknown or zero."""
-        if not cost or not any(cost.values()):
-            return None
-        return over_cost(cost, cap or {}) or self.over_delegated_budget(run)
+    def overran(self, run, cost, cap=None):
+        """Why a call that failed is over its step's cap, by the cost it reported, or took its
+        run over the budget or time it was delegated, or None. A cost that is unknown (None)
+        counts for nothing here."""
+        over = over_cost(cost or {}, cap or {})
+        if over:
+            return f"it {over}"
+        over = self.over_delegated_budget(run)
+        return f"its run {over}" if over else None
 
     # The review queue
 
@@ -2666,7 +2675,7 @@ class Engine:
         self.audit(run, "approval.answered", step=sid, decision=decision, by=by, item=pending.get("id"), via=via,
                    direction=check_audit.digest(direction) if direction is not None else None)
         if decision == "denied" and direction is not None:  # declined: the run carries on without the step
-            run["steps"][sid].update(status="declined", endedAt=now())
+            end_unrun(run["steps"][sid], "declined")
             run["status"] = "working"
             self.save(run)
             if pending.get("id"):
