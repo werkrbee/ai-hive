@@ -70,7 +70,8 @@ q = qm.load_quality(sys.argv[3])
 qm.Judge(q).evaluate({})
 cfg = "sha256:" + "0" * 64
 e = qm.engine_module().Engine(tmp + "/runs", log=lambda *a: None)
-e.quality_request(q, cfg, "a use", {"approval": qm.presented(q)})
+asked = e.quality_request(q, cfg, "a use", {"approval": qm.presented(q)})
+e.answer_item(asked["id"], "approved", by=q["roles"]["adopter"][0])
 qm.approval(q, cfg, "a use", e.items(None), audit=e.audit_path)
 print(json.dumps(sorted(seen)))
 '''
@@ -261,6 +262,8 @@ class Boundary(Base):
     def test_a_candidate_cannot_change_its_own_judge(self):
         rel = qm.rel(self.base)
         for path in (f"{rel}/rubric.json", f"{rel}/heldout.json", f"{rel}/labels.json", f"{rel}/quality.json",
+                     f"{rel}/results.jsonl", "hives/agents-hive/scripts/__pycache__",
+                     "hives/observability-hive/scripts/__pycache__/",
                      "hives/agents-hive/approvers", "hives/agents-hive/scripts", "hives/agents-hive/scripts/",
                      "hives/agents-hive/scripts/__pycache__/team.cpython-313.pyc",
                      "hives/workflows-hive/scripts/__pycache__/run.cpython-39.pyc", *qm.JUDGE):
@@ -274,7 +277,7 @@ class Boundary(Base):
         # Sources are read, not cached bytecode, so each script shows up as itself. config()
         # reads every file in JUDGE, so it isn't called: that would hide one nothing loads.
         # Telemetry reads one more file when it is on, so both are traced, whatever this machine sets.
-        env = {k: v for k, v in os.environ.items() if not k.startswith(("OBSERVABILITY_", "OTEL_", "PYTHON"))}
+        env = {k: v for k, v in os.environ.items() if not k.startswith(("OBSERVABILITY_", "OTEL_", "PYTHON", "WORKFLOWS_"))}
         env.update(PYTHONPYCACHEPREFIX=str(self.tmp / "none"), PYTHONDONTWRITEBYTECODE="1")
         loaded = set()
         for name, telemetry in (("off", {}), ("on", {"OBSERVABILITY_DIR": str(self.tmp / "telemetry")})):

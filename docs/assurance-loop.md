@@ -424,11 +424,11 @@ inputs, never their answers. A held-out task that shares an id, an input or a ru
 eight words with a practice task is contaminated and refused. Four roles are named: who
 may propose changes, who maintains the tests, who evaluates, and who adopts. No proposer
 holds any of the other three, and no evaluator adopts. A proposed change that touches
-the definition, the rubric, the held-out tasks, the labels, the judge's code and schemas
-or this repo's approvers file is refused, as is one that touches a folder holding any of
-them or bytecode cached for them, and one that carries a held-out answer, whether as the
-answer itself, its summary or its task's input. The check compares exact paths from the
-repo root, as Git lists them.
+the definition, the rubric, the held-out tasks, the labels, the recorded results, the
+judge's code and schemas or this repo's approvers file is refused, as is one that touches
+a folder holding any of them or bytecode cached for them, and one that carries a held-out
+answer, whether as the answer itself, its summary or its task's input. The check compares
+exact paths from the repo root, as Git lists them.
 
 **The trust boundary.** A use says what separation between candidate and judge it
 depends on: tamper-evident, where a change to the judge is caught by its digest, or
@@ -468,6 +468,11 @@ Left out, on purpose:
 - The team, approval-policy and telemetry schemas, and the telemetry conventions and export
   policy, which are read as their scripts load or start and decide nothing about a quality
   result.
+- The evaluation's own `results.jsonl`, since recording a result would otherwise void it.
+  Each approval reads it for the latest result on the configuration. A candidate may not
+  change it, and validation checks that each entry is well formed and consistent, but nothing
+  proves that a run of the judge wrote it: that rests on who can write the repo, until signed
+  results (#448).
 - What each approval reads afresh: the review queue, the audit log, the approvers' keys, and
   the candidate's passport with its pins and trust results. A candidate still may not change
   this repo's approvers file; a file given with `--approvers` is for whoever keeps it to
