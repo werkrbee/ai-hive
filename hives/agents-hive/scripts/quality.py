@@ -14,8 +14,9 @@ docs/assurance-loop.md, "Quality evidence".
     also maintains, evaluates or adopts, and no evaluator adopts), its task sets (no
     held-out task overlaps a practice one), its files for secrets and personal data, and
     its results.jsonl.
-  - config prints the digest of what an evaluation judges with. Any change to a pinned file
-    or the definition gives a new digest, and evidence for another digest doesn't count.
+  - config prints the digest of what an evaluation judges with: the definition, its pinned
+    files, and the scripts and schemas in JUDGE. Any change to one gives a new digest, and
+    evidence for another digest doesn't count.
   - boundary says what separation the adapter gives and whether the use's requirement is
     met. A writable checkout with pinned digests is tamper-evident, not access control.
   - candidate checks a proposed change: one that touches the judge, its tasks or its
@@ -48,13 +49,19 @@ Usage:
   python3 scripts/quality.py approval brief-usefulness --use TEXT
   python3 scripts/quality.py report brief-usefulness
 """
+import os
+import sys
+
+if __name__ == "__main__":  # import nothing from this folder: a file added here isn't in JUDGE
+    _here = os.path.dirname(os.path.realpath(__file__))
+    sys.path[:] = [p for p in sys.path if os.path.realpath(p) != _here]
+
 import argparse
 import hashlib
 import importlib.util
 import json
 import math
 import re
-import sys
 from datetime import datetime, timezone
 from pathlib import Path
 
@@ -66,6 +73,28 @@ SCHEMA_PATH = HIVE / "schema" / "quality.schema.json"
 STATES = ("accepted", "rejected", "error", "not-run", "unknown")
 PINNED = ("rubric", "practice", "heldout")
 PROTECTED = ("rubric", "heldout")  # with the labels, the definition and the judge's code
+# What the judge runs and checks against, from the repo root: every script it loads, itself
+# or through another, since any of them can change what it accepts, and the schemas that
+# decide. tests/test_quality.py traces what is loaded and fails on a file that is neither
+# here nor in its list of schemas that decide nothing (docs/assurance-loop.md, "What the
+# configuration covers").
+JUDGE = (
+    "hives/agents-hive/scripts/quality.py",
+    "hives/agents-hive/scripts/team.py",                  # the schema checker
+    "hives/agents-hive/scripts/trust_eval.py",            # the candidate's own promotion
+    "hives/agents-hive/scripts/validate_passports.py",    # the candidate's passport; who may answer
+    "hives/agents-hive/schema/quality.schema.json",
+    "hives/agents-hive/schema/passport.schema.json",
+    "hives/agents-hive/schema/execution-contract.schema.json",
+    "hives/knowledge-hive/scripts/check_knowledge.py",    # results, secrets and personal data
+    "hives/knowledge-hive/scripts/check_audit.py",        # the log that backs an acceptance
+    "hives/workflows-hive/scripts/run.py",                # reads the review queue
+    "hives/workflows-hive/scripts/signed_answers.py",     # proof of who accepted
+    "hives/rules-hive/scripts/check_policy.py",           # this and the rest are loaded by run.py
+    "hives/observability-hive/scripts/signals.py",
+    "hives/observability-hive/scripts/export.py",
+    "hives/observability-hive/scripts/check_signals.py",
+)
 SHINGLE = 8  # words in a row that, shared, mark a held-out task or answer as seen elsewhere
 Z = 1.96  # a 95% interval
 # What separation each adapter gives between a candidate and its judge. Only a checkout is
@@ -135,10 +164,12 @@ def pinned(q):
 
 def protected(q, qdir=QUALITY_DIR):
     """The repo paths a candidate may never change: the definition, its rubric, held-out
-    tasks and labels, and the judge's code."""
+    tasks and labels, the judge's code and schemas, and the keys that prove who accepted.
+    The keys aren't in the configuration: each approval reads them again, so adding a person
+    voids nothing and removing one takes effect at once."""
     base = Path(qdir) / q["quality"]
     paths = [base / "quality.json"] + [base / q[k]["path"] for k in PROTECTED] \
-        + [base / q["calibration"]["labels"]["path"], Path(__file__).resolve()]
+        + [base / q["calibration"]["labels"]["path"], tm.signed_answers.KEYS_FILE] + [REPO_ROOT / p for p in JUDGE]
     return [rel(p) for p in paths]
 
 
@@ -331,11 +362,11 @@ def load_quality(name, qdir=QUALITY_DIR, passports_dir=PASSPORTS_DIR):
 
 def config(q, qdir=QUALITY_DIR):
     """The digest of what the evaluation judges with: the definition and the digest of each
-    pinned file as it is now, so evidence for an earlier rubric, task set, label set or
-    evaluator never counts."""
+    pinned file and each of the judge's scripts and schemas (JUDGE) as it is now, so evidence
+    for an earlier rubric, task set, label set, evaluator or judge never counts."""
     base = Path(qdir) / q["quality"]
     files = {role: (sha(base / pin["path"]) if (base / pin["path"]).is_file() else None) for role, pin in pinned(q)}
-    blob = vp.canonical({"definition": q, "files": files, "judge": sha(Path(__file__))})
+    blob = vp.canonical({"definition": q, "files": files, "judge": {p: sha(REPO_ROOT / p) for p in JUDGE}})
     return "sha256:" + hashlib.sha256(blob).hexdigest()
 
 
@@ -349,8 +380,9 @@ def boundary(q, adapter="checkout"):
 
 def check_candidate(q, changed, texts=(), qdir=QUALITY_DIR):
     """Why a proposed change may not be evaluated, or []: it touches the judge (the
-    definition, rubric, held-out tasks, labels or the judge's code) or carries a held-out
-    answer. changed are paths from the repo root; texts are the change's contents."""
+    definition, rubric, held-out tasks, labels, the judge's code and schemas or the keys
+    that prove who accepted) or carries a held-out answer. changed are paths from the repo
+    root; texts are the change's contents."""
     problems = []
     guard = set(protected(q, qdir))
     for path in changed:
@@ -367,7 +399,9 @@ def check_candidate(q, changed, texts=(), qdir=QUALITY_DIR):
 class Judge:
     """The deterministic judge, with what the candidate may not see. It reads the protected
     files once, refusing any whose digest isn't pinned, and checks again before it scores, so
-    a change made during the run makes every task an error rather than a pass. The candidate
+    a change made during the run makes every task an error rather than a pass. That covers the
+    pinned files only: a change to quality.json or the judge's code shows afterwards, as a
+    new configuration (config) the result isn't evidence for. The candidate
     gets only the held-out inputs. This simulates a protected evaluator; in a checkout it
     is tamper evidence, not a barrier."""
 
@@ -612,12 +646,16 @@ def report(q, cfg, entry, adapter="checkout"):
              f"tasks {q['heldout']['path']} v{q['heldout']['version']}; practice tasks are kept apart.",
              f"Protection: {says}. The use requires {q['requires']} separation, which is "
              + ("met." if met else "not met, so the use is held."),
-             f"Configuration: {cfg}."]
+             f"Configuration: {cfg}. It covers the definition, its pinned files and the judge's own code and schemas: "
+             f"{', '.join(Path(p).name for p in JUDGE)}. A change to any of them makes earlier results stop counting."]
     if entry is None:
-        lines.append("Nothing has been evaluated on this configuration, so its usefulness is unknown.")
+        lines.append("Nothing has been evaluated on this configuration, so its usefulness is unknown; a result for "
+                     "an earlier one doesn't count.")
     else:
         g = entry["quality"]
         lines.append(f"Latest evaluation {entry['id']} ({entry['outcome']}): {entry['summary']}")
+        lines.append(f"It ran at commit {g['commit']}." if g.get("commit") else
+                     "It ran on a checkout with uncommitted changes or no known commit.")
         if g["interval"]:
             lines.append(f"With {g['states']['accepted'] + g['states']['rejected']} tasks decided, the true share "
                          f"accepted is likely between {g['interval'][0]:.0%} and {g['interval'][1]:.0%}.")
