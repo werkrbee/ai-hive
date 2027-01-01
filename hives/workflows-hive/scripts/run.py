@@ -1084,7 +1084,7 @@ class Engine:
                               f"{t['config']}, which has changed since (it is now {config}"
                               + (f"; what changed: {', '.join(changed)}" if changed else "") + "); a job keeps the "
                               "configuration it was approved for")
-        self.team_policy(team, run.get("policy", CHARTER_POLICY))
+        self.team_policy(team, str(run.get("policy", CHARTER_POLICY)))  # a null one isn't the default
         return team
 
     def team_policy(self, team, policy=None):

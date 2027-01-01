@@ -865,10 +865,11 @@ class Evidence(TeamBase):
         self.assertEqual(run["policy"], engine.CHARTER_POLICY)
         del run["policy"]  # which reads as the Charter's, as in any run
         self.assertEqual(self.e.turn(run, "t0", lambda key: ("hi", {})), "hi")
-        run["policy"] = LINEUP  # as a record edited, or written before this was checked, may say
-        self.e.save(run)
-        with self.assertRaisesRegex(engine.EngineError, "approved under its lead's policy"):
-            self.e.turn(run, "t1", lambda key: self.fail("the model was called"))
+        for other in (LINEUP, None):  # as a record edited, or written before this was checked, may say
+            run["policy"] = other
+            self.e.save(run)
+            with self.subTest(other), self.assertRaisesRegex(engine.EngineError, f"lead's policy, .*, not {other}"):
+                self.e.turn(run, "t1", lambda key: self.fail("the model was called"))
 
     def test_a_job_that_names_no_policy_runs_under_its_leads(self):
         self.under_lineup()
@@ -880,6 +881,14 @@ class Evidence(TeamBase):
         with self.assertRaisesRegex(engine.EngineError, f"lead's policy, {LINEUP}, not {engine.CHARTER_POLICY}"):
             self.e.open("job", policy=engine.CHARTER_POLICY, team=TEAM, use=USE, tenant="tenant-a")
         self.assertEqual(self.e.open("alone")["policy"], engine.CHARTER_POLICY)
+
+    def test_a_helper_runs_under_the_leads_policy_whichever_its_passport_names(self):
+        self.under_lineup(members=("explore", "code-review"))
+        self.approved()
+        run = self.lead()
+        self.assertEqual(run["policy"], engine.CHARTER_POLICY)
+        child = self.e.delegate(run, "map", "explore", [item("question")])
+        self.assertEqual(child["policy"], engine.CHARTER_POLICY)
 
     def test_a_team_that_changes_while_its_job_starts_is_refused(self):
         self.approved()
