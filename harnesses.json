@@ -60,23 +60,21 @@
       "source": "https://aistudio.google.com/docs/pricing",
       "checked": "2026-12-11"
     },
-    "gemini-4-argon": {
-      "name": "Gemini 4 Argon",
+    "gemini-4-carbon": {
+      "name": "Gemini Carbon",
       "input": 4,
       "cached": 0.2,
       "output": 20,
       "source": "https://aistudio.google.com/docs/pricing",
-      "checked": "2026-12-01"
+      "checked": "2026-12-31"
     },
     "gemini-3-8-flash": {
       "name": "Gemini 3.8 Flash",
-      "input": 0.75,
-      "cached": 0.075,
-      "output": 3.75,
-      "until": "2026-12-31",
-      "then": {"input": 1.5, "cached": 0.15, "output": 7.5},
+      "input": 1.5,
+      "cached": 0.15,
+      "output": 7.5,
       "source": "https://aistudio.google.com/docs/pricing",
-      "checked": "2026-12-11"
+      "checked": "2026-12-31"
     },
     "gpt-6-luna": {
       "name": "GPT-6 Luna (prompts up to 272,000 tokens)",
@@ -112,13 +110,11 @@
     },
     "swe-2": {
       "name": "SWE-2 (Cognition's model; free in Devin Desktop and CLI on Pro, Max and Teams)",
-      "input": 0.5,
-      "cached": 0.05,
-      "output": 2.5,
-      "until": "2026-12-31",
-      "then": {"input": 3, "cached": 0.3, "output": 15},
+      "input": 3,
+      "cached": 0.3,
+      "output": 15,
       "source": "https://docs.devin.ai/desktop/models",
-      "checked": "2026-12-11"
+      "checked": "2026-12-31"
     },
     "gpt-5-6-terra": {
       "name": "GPT-5.6 Terra (prompts up to 272,000 tokens)",
@@ -534,7 +530,7 @@
       },
       "cost": {
         "unit": "Antigravity: free with a weekly limit, or Google AI Pro $19.99 or Ultra $99.99 or $199.99 a month with higher limits and AI credits beyond them; teams through Google Workspace Team Standard or Premium, or Gemini Enterprise Standard or Plus from $30 a seat. Gemini CLI: a paid Gemini API key at the API's prices, or Gemini Code Assist Standard or Enterprise",
-        "tokens": {"basis": "list", "models": ["gemini-4-argon"]},
+        "tokens": {"basis": "list", "models": ["gemini-4-carbon"]},
         "sources": [
           "https://antigravity.google/pricing",
           "https://gemini.google/plans/",
@@ -551,7 +547,7 @@
           "model": "gemini-3-8-flash",
           "how": "agy -p \"Use the barry skill. Plan issue #238 …\" --settings '{\"permissions\":{\"deny\":[\"write_file(*)\"]}}'",
           "tokens": {"input": 118485, "cache_write": 0, "cached": 786515, "output": 12680},
-          "cost": "from the free plan's weekly limit; $0.20 at Gemini 3.8 Flash's per-token rate",
+          "cost": "from the free plan's weekly limit; $0.20 at Gemini 3.8 Flash's launch rate of $0.75 · $0.075 · $3.75, which ended 2026-12-31",
           "result": "planned #238 in steps, each with an agent role mapped to Antigravity's; edited nothing (headless mode soft-denied gh, so the issue's text was given as a file)"
         },
         {
@@ -561,7 +557,7 @@
           "model": "gemini-3-8-flash",
           "how": "agy -p \"Use the patricia skill. Review the staged diff …\" --settings '{\"permissions\":{\"deny\":[\"write_file(*)\"]}}'",
           "tokens": {"input": 158824, "cache_write": 0, "cached": 1620647, "output": 40532},
-          "cost": "from the free plan's weekly limit; $0.39 at Gemini 3.8 Flash's per-token rate",
+          "cost": "from the free plan's weekly limit; $0.39 at Gemini 3.8 Flash's launch rate of $0.75 · $0.075 · $3.75, which ended 2026-12-31",
           "result": "PASS on the staged diff, noting the runs still to record; edited nothing"
         }
       ],
