@@ -92,6 +92,13 @@ class ProductPolicies(unittest.TestCase):
         self.write(extends="../lineup-base/policy.json")
         self.assertIn("lineup.base.read", {m["id"] for m in cp.resolve(self.policy)["mandates"]})
         self.assertEqual(self.check()[0], 0)
+        self.assertEqual(cp.chain(self.policy), [self.policy, base / "policy.json", REPO_ROOT / CHARTER])
+
+    def test_a_chain_that_loops_is_refused(self):
+        self.write(extends="./policy.json")
+        for follow in (cp.chain, cp.resolve):
+            with self.assertRaisesRegex(cp.PolicyError, "extends loops back to itself"):
+                follow(self.policy)
 
     def test_a_missing_path_is_a_usage_error(self):
         with contextlib.redirect_stderr(io.StringIO()) as said, self.assertRaises(SystemExit):

@@ -11,7 +11,8 @@ combine. It points at passports and never copies them. Design: docs/assurance-lo
     version and digest), the harness registry, the Agent Cards, mcp-hive's servers and the
     lead's passport, and checks each team's results.jsonl.
   - config prints the digest of the assembled configuration: the team file, each member's
-    passport, its policy file, its route and its tools, and the limits the engine enforces.
+    passport, its contract, its policy and each policy that extends, its route and its
+    tools, and the limits the engine enforces.
     Any material change gives a new digest, and evidence for another digest doesn't count.
   - check runs the team's synthetic cases offline, against the engine in workflows-hive with
     stub workers and no model, and with --record appends the result, named by its
@@ -70,6 +71,7 @@ def load(path, name):
 
 vp = load(HIVE / "scripts" / "validate_passports.py", "validate_passports")
 ck = load(REPO_ROOT / "hives" / "knowledge-hive" / "scripts" / "check_knowledge.py", "check_knowledge")
+cp = load(REPO_ROOT / "hives" / "rules-hive" / "scripts" / "check_policy.py", "check_policy")
 signed_answers = load(REPO_ROOT / "hives" / "workflows-hive" / "scripts" / "signed_answers.py", "signed_answers")
 
 
@@ -288,9 +290,10 @@ def load_team(name, teams_dir=TEAMS_DIR, passports_dir=PASSPORTS_DIR):
 
 
 def parts(t, enforced, passports_dir=PASSPORTS_DIR, registry=REGISTRY, cards_dir=CARDS_DIR, mcp_dir=MCP_SERVERS):
-    """What a team's configuration is made of: the team file, each member's passport and
-    policy file and route, each tool's server config, the limits the engine enforces and the
-    cases a check runs. Raises TeamError naming a file it can't read."""
+    """What a team's configuration is made of: the team file, each member's passport, contract
+    and route, its policy and each policy that one extends, each tool's server config, the
+    limits the engine enforces and the cases a check runs. Raises TeamError naming a file it
+    can't read."""
     def sha(path, what):
         try:
             return vp.file_sha256(path)
@@ -303,14 +306,24 @@ def parts(t, enforced, passports_dir=PASSPORTS_DIR, registry=REGISTRY, cards_dir
         except ValueError as e:
             raise TeamError(f"harness {harness} in harnesses.json can't be read ({type(e).__name__}: {e})") from None
 
+    def policy_files(rule):
+        """The policy at rule and each it extends, named from the repo root."""
+        try:
+            first, *rest = cp.chain(REPO_ROOT / rule)
+            return [(rule, first), *((p.relative_to(cp.REPO_ROOT).as_posix(), p) for p in rest)]
+        except Exception as e:  # whatever is wrong with the chain, the policy is named
+            raise TeamError(f"policy {rule}, or a policy it extends, can't be read ({type(e).__name__}: {e})") from None
+
     harnesses = {h["id"]: h for h in json.loads(Path(registry).read_text())["harnesses"]}
     found = {"team": t, "enforced": sorted(enforced), "cases": [c for c, _ in CASES],
-             "passports": {}, "policies": {}, "routes": {}, "tools": {}}
+             "passports": {}, "contracts": {}, "policies": {}, "routes": {}, "tools": {}}
     for m in t["members"]:
         p = json.loads((Path(passports_dir) / m["passport"] / "passport.json").read_text())
         found["passports"][m["passport"]] = vp.digest(p)
-        rule = p["policy"]["ruleset"]
-        found["policies"][rule] = sha(REPO_ROOT / rule, f"policy {rule}")
+        capability = p["contract"]["capability"]
+        found["contracts"][capability] = sha(HIVE / "contracts" / capability / "contract.json", f"contract {capability}")
+        for rule, path in policy_files(p["policy"]["ruleset"]):
+            found["policies"][rule] = sha(path, f"policy {rule}")
         route = m["route"]
         found["routes"][m["passport"]] = (
             route_sha(route["harness"]) if "harness" in route
@@ -334,8 +347,8 @@ def named(found):
     """Each part's digest under the name a person knows it by, for a job to keep and compare."""
     out = {"the team file": found["team"], "the limits the engine enforces": found["enforced"],
            "the cases a check runs": found["cases"]}
-    for group, name in (("passports", "{}'s passport"), ("policies", "policy {}"), ("routes", "{}'s route"),
-                        ("tools", "tool server {}")):
+    for group, name in (("passports", "{}'s passport"), ("contracts", "contract {}"), ("policies", "policy {}"),
+                        ("routes", "{}'s route"), ("tools", "tool server {}")):
         out.update({name.format(k): v for k, v in found[group].items()})
     return {k: digest(v) for k, v in out.items()}
 
@@ -347,6 +360,11 @@ def limits(t, enforced):
     return {"enforced": [k for k in declared if k in enforced],
             "declared": [k for k in declared if k not in enforced],
             "unsupported": [k for k in t["limits"]["required"] if k not in enforced]}
+
+
+def job_policy(t, passports_dir=PASSPORTS_DIR):
+    """The one policy the team's job runs under: its lead's, which the approval covers."""
+    return json.loads((Path(passports_dir) / t["lead"] / "passport.json").read_text())["policy"]["ruleset"]
 
 
 def budget(t, passport):
