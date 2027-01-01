@@ -331,9 +331,9 @@ class StaleTest(unittest.TestCase):
 
     def test_a_launch_price_fails_the_check_the_day_after_its_last_day(self):
         """until is the launch price's last day: the price changes the day after."""
-        self.registry["models"]["gemini-4-argon"].update(until="2026-01-10",
-                                                         then={"input": 4, "cached": 0.2, "output": 20})
-        ended = "model 'gemini-4-argon': its launch price ended on 2026-01-10"
+        self.registry["models"]["gemini-4-carbon"].update(until="2026-01-10",
+                                                          then={"input": 4, "cached": 0.2, "output": 20})
+        ended = "model 'gemini-4-carbon': its launch price ended on 2026-01-10"
         on_last_day = harnesses.check(self.registry, datetime.date(2026, 1, 10))
         self.assertFalse(any(ended in p for p in on_last_day), on_last_day)
         day_after = harnesses.check(self.registry, datetime.date(2026, 1, 11))
@@ -354,11 +354,11 @@ class StaleTest(unittest.TestCase):
             problems = harnesses.check(registry, datetime.date(2026, 1, 2))
             self.assertTrue(any(text in p for p in problems), problems)
 
-        argon = lambda r: r["models"]["gemini-4-argon"]  # noqa: E731
-        refused(lambda r: argon(r).update(until="end of November"), "until is the launch price's last day")
-        refused(lambda r: argon(r).update(then={"input": 4, "cached": 0.2, "output": 20}),
+        carbon = lambda r: r["models"]["gemini-4-carbon"]  # noqa: E731
+        refused(lambda r: carbon(r).update(until="end of November"), "until is the launch price's last day")
+        refused(lambda r: carbon(r).update(then={"input": 4, "cached": 0.2, "output": 20}),
                 "then is the price after until, and goes with it")
-        refused(lambda r: argon(r).update(until="2026-11-30", then={"input": 4}),
+        refused(lambda r: carbon(r).update(until="2026-11-30", then={"input": 4}),
                 "then gives input, cached, output, each a price or null")
         refused(lambda r: next(h for h in r["harnesses"] if h["id"] == "codex")["cost"].update(until="2026-11-30"),
                 "until goes on a model's price, not a row's cost")
@@ -396,10 +396,10 @@ class DueTest(unittest.TestCase):
         self.assertEqual(len(prices), 20 + len(self.registry["models"]))
 
     def test_a_launch_price_is_listed_for_the_day_after_its_last_day(self):
-        self.registry["models"]["gemini-4-argon"]["until"] = "2026-01-10"
+        self.registry["models"]["gemini-4-carbon"]["until"] = "2026-01-10"
         listed = harnesses.due(self.registry, 7, datetime.date(2026, 1, 4))
         self.assertEqual(listed, [(datetime.date(2026, 1, 11),
-                                   "model 'gemini-4-argon' (quoted by Gemini CLI and Antigravity)",
+                                   "model 'gemini-4-carbon' (quoted by Gemini CLI and Antigravity)",
                                    "launch price ends on 2026-01-10", ["https://aistudio.google.com/docs/pricing"])])
         self.assertEqual(harnesses.due(self.registry, 7, datetime.date(2026, 1, 3)), [])
 
@@ -468,9 +468,9 @@ class ImpossibleDateTest(unittest.TestCase):
         self.assertIn("model 'gpt-5-5': checked is 2026-04-31, a day that doesn't exist", problems)
 
     def test_an_impossible_until_is_named_on_its_model(self):
-        problems = self.check(lambda r: r["models"]["gemini-4-argon"].update(
+        problems = self.check(lambda r: r["models"]["gemini-4-carbon"].update(
             until="2026-11-31", then={"input": 4, "cached": 0.2, "output": 20}))
-        self.assertIn("model 'gemini-4-argon': until is 2026-11-31, a day that doesn't exist", problems)
+        self.assertIn("model 'gemini-4-carbon': until is 2026-11-31, a day that doesn't exist", problems)
 
     def test_an_impossible_run_date_is_named_on_its_run(self):
         claude = harnesses.get("claude-code", self.registry)
