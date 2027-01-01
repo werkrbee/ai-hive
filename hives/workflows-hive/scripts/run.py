@@ -601,10 +601,11 @@ def keep_cut_off(state):
     """Move an attempt that was cut off to the step's or turn's history before the call is made
     again under the same key, so the new attempt's outcome settles only itself. An approval
     stays with the step."""
-    kept = {k: state.get(k) for k in ("status", "attempt", "idempotencyKey", "cost", "effect", "startedAt", "endedAt")
-            if k in state}
+    kept = {k: state[k] for k in ("status", "attempt", "idempotencyKey", "cost", "effect", "startedAt", "endedAt",
+                                  "seconds") if k in state}
     state.setdefault("history", []).append(kept)
     state.pop("effect", None)
+    state.pop("seconds", None)
     state.update(cost={"usd": 0.0, "tokens": 0}, endedAt=None)
 
 
@@ -751,6 +752,13 @@ def took_seconds(state):
     if state.get("startedAt") and state.get("endedAt"):
         return (parse_time(state["endedAt"]) - parse_time(state["startedAt"])).total_seconds()
     return 0
+
+
+def own_seconds(run):
+    """The seconds run's own steps and turns took, its delegates' aside. Every attempt counts,
+    also one that a rollback or a retry replaced: the time was worked, as its cost was spent."""
+    return sum(took_seconds(attempt) for part in ("steps", "turns") for state in (run.get(part) or {}).values()
+               for attempt in [state, *state.get("history", [])])
 
 
 def over_cost(cost, cap):
@@ -1849,11 +1857,10 @@ class Engine:
         return out
 
     def worked(self, run):
-        """The seconds run has worked: the time its steps and turns took, and the time each
-        delegate it started has worked, counted down the tree. Waiting on a person or on its
-        delegator isn't work."""
-        total = sum(took_seconds(s) for part in ("steps", "turns") for s in (run.get(part) or {}).values())
-        total += sum(self.worked(self.load(child_id)) for child_id in run.get("delegations", []))
+        """The seconds run has worked: the time its steps and turns took, at every attempt, and the
+        time each delegate it started has worked, counted down the tree. Waiting on a person or
+        on its delegator isn't work."""
+        total = own_seconds(run) + sum(self.worked(self.load(child_id)) for child_id in run.get("delegations", []))
         return round(total, 3)
 
     def seconds_left(self, run):

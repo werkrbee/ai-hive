@@ -1037,6 +1037,73 @@ class Rollback(Base):
         self.assertEqual([x["kind"] for x in entries(self)][-2:], ["budget.refused", "run.failed"])
         self.assertEqual(engine.check_audit.check(self.tmp / "audit.jsonl"), [])
 
+    def test_a_run_over_its_seconds_runs_nothing_more_once_rolled_back(self):
+        """The time of an attempt that a rollback or a retry replaced still counts."""
+        clock = [1000.0]
+        patch = mock.patch.object(engine, "monotonic", lambda: clock[0])
+        patch.start()
+        self.addCleanup(patch.stop)
+        ran = []
+
+        def slow(inp, key, cap):
+            ran.append(key)
+            clock[0] += 3601
+            return inp, {"usd": 0.0, "tokens": 0}
+
+        e = self.engine
+        e.workers["slow"] = slow
+        planned = [{"id": "a", "worker": "echo", "input": {}}, {"id": "b", "worker": "slow", "input": {}}]
+        for name in ("planned", "open", "delegate"):
+            ran.clear()
+            with self.subTest(name):
+                if name == "planned":
+                    run = e.start(self.plan(planned), {"path": "x"}, passport="barry")
+                else:
+                    lead = run = e.open("loop", passport="barry")
+                    if name == "delegate":
+                        run = e.delegate(run, "map", "explore", [])
+                    for step in planned:
+                        e.append(run, step)
+                    run = e.execute(run)
+                self.assertIn("worked 3601 seconds", run["error"]["message"])
+                for again in (1, 2):
+                    run = e.resume(e.rollback(run["runId"], "a", reason="try again")["runId"])
+                    self.assertEqual((run["status"], run["error"]["step"], len(ran)), ("failed", "b", 1))
+                    self.assertIn("worked 3601 seconds, over its budget", run["error"]["message"])
+                    self.assertEqual(e.worked(run), 3601, "counted once")
+                if name == "delegate":
+                    self.assertEqual(e.worked(e.load(lead["runId"])), 3601, "its delegator's time too")
+
+    def test_a_retried_turns_earlier_time_counts(self):
+        clock = [1000.0]
+        patch = mock.patch.object(engine, "monotonic", lambda: clock[0])
+        patch.start()
+        self.addCleanup(patch.stop)
+        run = self.engine.open("loop", passport="barry")
+        run = self.engine.execute(self.engine.append(run, {"id": "a", "worker": "echo", "input": {}}))
+
+        def fail(key):
+            clock[0] += 40
+            raise RuntimeError("no answer")
+
+        with self.assertRaises(engine.Stopped):
+            self.engine.turn(run, "t1", fail)
+        run = self.engine.rollback(run["runId"], "a", reason="ask again")
+        self.engine.turn(run, "t1", self.model("hi"))
+        self.assertEqual((self.engine.worked(run), run["turns"]["t1"]["history"][0]["seconds"]), (40, 40))
+
+    def test_a_failed_undo_of_an_overspent_run_says_only_why_it_failed(self):
+        e = self.engine
+        e.workers["costly"] = lambda inp, key, cap: (inp, {"usd": 6, "tokens": 1})
+        e.workers["broken"] = fails(RuntimeError("no access"))
+        run = e.open("loop", passport="barry")
+        e.append(run, {"id": "a", "worker": "echo", "input": {}})
+        e.append(run, {"id": "b", "worker": "costly", "input": {}, "actions": [{"action": "fs.write"}],
+                       "compensate": {"worker": "broken", "input": {}, "actions": [{"action": "fs.write"}]}})
+        run = e.rollback(e.execute(run)["runId"], "a", reason="it cost too much")
+        self.assertEqual(run["error"], {"step": "compensate-b-1", "message": "RuntimeError: no access"})
+        self.assertEqual([x["kind"] for x in entries(self)][-2:], ["step.failed", "run.failed"])
+
     def test_a_turn_is_held_to_the_budget_while_a_rollback_is_unfinished(self):
         e = self.engine
         e.workers["dies"] = fails(KeyboardInterrupt())

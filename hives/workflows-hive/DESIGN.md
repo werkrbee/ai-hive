@@ -346,10 +346,10 @@ and `tokens` are, so two delegates open at once can each be given all the time t
 delegator has left. Each is still held to its own `seconds`, and the delegator to its own
 at its next step or turn. In a team's job each open
 delegate's unworked `seconds` is held in reserve, so helpers in parallel split the job's
-time rather than multiply it (agents-hive's teams). And the engine counts only time it recorded: a step or
-turn whose process died part way counts no time and is run again, and an attempt a
-rollback replaced drops out. Both count less time than was worked, never more. What such a
-lost attempt spent is kept as an unknown charge.
+time rather than multiply it (agents-hive's teams). And the engine counts only time it
+recorded: a step or turn whose process died part way counts no time and is run again, which
+counts less time than was worked, never more. What such a lost attempt spent is kept as an
+unknown charge. An attempt that a rollback replaced keeps its time, as it keeps its cost.
 
 A person answering an open run's approval can steer it. The answer carries `direction`,
 text of up to 4,000 characters saying what to do next or instead, kept on the step's

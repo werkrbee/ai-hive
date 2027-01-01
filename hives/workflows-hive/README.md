@@ -211,14 +211,16 @@ passport's version and digest, and a run whose passport has changed since it sta
 refused rather than resumed under the new one.
 
 The passport's `budget` caps what the whole run spends, in `usd`, `tokens` and working
-`seconds`, including what its delegates spent and what open ones still hold in reserve. It
-is checked each time a step or model turn returns: one that took the run over fails it
-with `budget.refused`, and what it spent still counts. So one call can go over, and a run
-already over starts no other. A step with its own `seconds` is stopped where the run's
-time runs out. A rollback can still undo the steps of a run that is over, but what was
-spent stays spent, so the run fails at its next step or turn. Delegates still open when a
-run fails on its budget can go on within their own; cancelling the run stops them. A run
-under no passport has no budget of its own, only its steps' caps.
+`seconds`, including what its delegates spent and worked, and the `usd` and `tokens` that
+open ones still hold in reserve. It is checked each time a step or model turn returns: one
+that took the run over fails it with `budget.refused`, and what it spent still counts. So
+one call can go over, and a run already over starts no other. A step with its own `seconds`
+is stopped where the run's time runs out. A rollback can still undo the steps of a run that
+is over, but what was spent or worked stays so, so the run fails at its next step or turn.
+If a rollback was cut off, resume the run to finish it before taking a turn: a turn of a
+run that is over fails it, and a person then has to ask for the rollback again. Delegates
+still open when a run fails on its budget can go on within their own; cancelling the run
+stops them. A run under no passport has no budget of its own, only its steps' caps.
 
 ```bash
 python3 scripts/run.py start <workflow> --passport patricia   # an fs.write step fails the run
