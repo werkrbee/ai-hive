@@ -1209,7 +1209,9 @@ class Engine:
         approved = self.team_gate(team, use, tenant) if team is not None else None
         if approved:
             passport = passport or approved[0]["lead"]
-        policy = self.team_policy(approved[0], policy) if approved else policy or CHARTER_POLICY
+            policy = self.team_policy(approved[0], policy)
+        elif policy is None:  # an empty one is refused, not replaced
+            policy = CHARTER_POLICY
         plan = load_plan(workflow, self.workflows_dir, self.workers, self.contracts_dir, load_policy(policy))
         inputs = dict(inputs or {})
         missing = [k for k in plan["inputs"].get("required", []) if k not in inputs]
@@ -1526,7 +1528,9 @@ class Engine:
         approved = self.team_gate(team, use, tenant) if team is not None else None
         if approved:
             passport = passport or approved[0]["lead"]
-        policy = self.team_policy(approved[0], policy) if approved else policy or CHARTER_POLICY
+            policy = self.team_policy(approved[0], policy)
+        elif policy is None:  # an empty one is refused, not replaced
+            policy = CHARTER_POLICY
         load_policy(policy)
         if not isinstance(name, str) or not name:
             raise EngineError("an open run needs a name")

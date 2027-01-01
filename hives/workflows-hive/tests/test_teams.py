@@ -882,6 +882,17 @@ class Evidence(TeamBase):
             self.e.open("job", policy=engine.CHARTER_POLICY, team=TEAM, use=USE, tenant="tenant-a")
         self.assertEqual(self.e.open("alone")["policy"], engine.CHARTER_POLICY)
 
+    def test_an_empty_policy_is_refused_and_not_replaced_by_the_default(self):
+        self.approved()
+        job = {"team": TEAM, "use": USE, "tenant": "tenant-a"}
+        for empty in ("", [], {}, 0, False):
+            for name, go in (("open", lambda: self.e.open("alone", policy=empty)),
+                             ("start", lambda: self.e.start("one", policy=empty)),
+                             ("a team's job", lambda: self.e.open("job", policy=empty, **job))):
+                with self.subTest(name, policy=empty), self.assertRaisesRegex(engine.EngineError, "policy"):
+                    go()
+        self.assertEqual(list((self.tmp / "runs").glob("run_*")), [])
+
     def test_a_helper_runs_under_the_leads_policy_whichever_its_passport_names(self):
         self.under_lineup(members=("explore", "code-review"))
         self.approved()
