@@ -229,7 +229,11 @@ The engine keeps these rules:
 4. Pass a step's `idempotencyKey` to anything with an external effect. A step that
    crashed mid-flight runs again with the same key, so the effect happens once.
 5. Stop a step that would exceed its budget, and fail the run with the reason. A step's
-   budget may not exceed the per-call budget in its worker's execution contract.
+   budget may not exceed the per-call budget in its worker's execution contract. Hold a
+   run under a passport to that passport's budget, or to the smaller one it was delegated or
+   its team allows, kept in its record as `budget`: fail it when a step or turn takes it
+   over, and start no other step or turn once it is over. A rollback's compensating steps
+   are held only to their own caps, so a run that is over can still be undone.
 6. Append every decision to the audit log before writing the record that follows it, and
    keep the last entry's `seq` and `hash` in the record. A run whose log can't be written
    doesn't go on.
@@ -300,7 +304,8 @@ scope. The engine sets the request's `delegate.listed` fact from the delegator's
 overriding any the step carries, and the caller says whether the context passed is the
 whole conversation, which the Charter's policy denies. Allowed, the step starts the
 delegate's open run, whose id is derived from the step's idempotency key, so a step run
-again finds the run it started. That record carries four more fields:
+again finds the run it started. That record's `budget` is the one carved for it, and it
+carries three more fields:
 
 ```json
 "grant": { "granted": ["fs.read"], "approval": [], "never": ["agent.delegate", "…"] },
@@ -338,8 +343,8 @@ principle, from its own steps and turns, without delegates.
 
 Two limits remain. Outside an agent team's job, time isn't held in reserve the way `usd`
 and `tokens` are, so two delegates open at once can each be given all the time their
-delegator has left. Each is still held to its own `seconds`, and the delegator, if it is a
-delegate itself, is held to its own at its next step or turn. In a team's job each open
+delegator has left. Each is still held to its own `seconds`, and the delegator to its own
+at its next step or turn. In a team's job each open
 delegate's unworked `seconds` is held in reserve, so helpers in parallel split the job's
 time rather than multiply it (agents-hive's teams). And the engine counts only time it recorded: a step or
 turn whose process died part way counts no time and is run again, and an attempt a

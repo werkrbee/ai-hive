@@ -80,9 +80,10 @@ action from granted to approval narrows it and the reverse is refused. Each budg
 is at most the contract's. `never` names actions the agent may not take even with a
 human's approval, so what it may not do is written out rather than left to the absence of
 a grant. Every action in `never` becomes a prohibition when the engine decides that
-agent's steps, so the approval policy denies it before any mandate is read. CI refuses a
-passport that grants more than its contract, names a `never` action anywhere it grants,
-or pins a prompt file whose digest doesn't match the file.
+agent's steps, so the approval policy denies it before any mandate is read. The engine
+fails a run that goes over the passport's `budget`, checked as each step and model turn
+returns. CI refuses a passport that grants more than its contract, names a `never` action
+anywhere it grants, or pins a prompt file whose digest doesn't match the file.
 
 **What it runs.** `pins` holds the versions the agent runs on: the model by its catalog
 publisher, name and version, each prompt file with its digest, the policy's digest and,
