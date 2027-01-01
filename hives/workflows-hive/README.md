@@ -210,6 +210,18 @@ before any mandate, so neither the policy nor an approval can open it. The run k
 passport's version and digest, and a run whose passport has changed since it started is
 refused rather than resumed under the new one.
 
+The passport's `budget` caps what the whole run spends, in `usd`, `tokens` and working
+`seconds`, including what its delegates spent and worked, and the `usd` and `tokens` that
+open ones still hold in reserve. It is checked each time a step or model turn returns: one
+that took the run over fails it with `budget.refused`, and what it spent still counts. So
+one call can go over, and a run already over starts no other. A step with its own `seconds`
+is stopped where the run's time runs out. A rollback can still undo the steps of a run that
+is over, but what was spent or worked stays so, so the run fails at its next step or turn.
+If a rollback was cut off, resume the run to finish it before taking a turn: a turn of a
+run that is over fails it, and a person then has to ask for the rollback again. Delegates
+still open when a run fails on its budget can go on within their own; cancelling the run
+stops them. A run under no passport has no budget of its own, only its steps' caps.
+
 ```bash
 python3 scripts/run.py start <workflow> --passport patricia   # an fs.write step fails the run
 ```
@@ -534,8 +546,8 @@ item passed, not the items, which stay in the run records. Calling `delegate` ag
 the same step returns the same run.
 
 A delegate's `seconds` is working time: how long its steps and turns took, and how long
-each of its own delegates has worked. Time a run waits on a person, or on its delegator
-between calls, isn't counted. A delegate's work is its delegator's time too, so its
+each of its own delegates has worked. A run started under a passport is timed the same way.
+Time a run waits on a person, or on its delegator between calls, isn't counted. A delegate's work is its delegator's time too, so its
 `seconds` is the lower of its passport's limit and what the delegator has left, which
 holds a delegate's delegate to the lowest limit down the chain. A step with its own
 `seconds` is stopped where the delegate's time runs out. Any other step, and every model
@@ -555,9 +567,10 @@ such as a record that names another delegator, is refused and shown by `tree`, n
 followed. An ended delegate's reserve settles to what it spent, counted once, unless it
 has an unknown charge, however it ended: then its delegator keeps counting the whole usd
 and tokens it was given, so no other delegate can be given them. A delegation
-counts as an effect for a rollback, so a run can't be rolled back past one. The grant binds only a delegate: a run started under a passport is held to that
-passport's `never` and nothing more, so an action outside its `granted` and `approval` is
-still decided by the policy alone. And `context.whole` is the caller's word: the engine
+counts as an effect for a rollback, so a run can't be rolled back past one. The grant
+binds only a delegate: a run started under a passport is held to that passport's `never`
+and `budget` and nothing more, so an action outside its `granted` and `approval` is still
+decided by the policy alone. And `context.whole` is the caller's word: the engine
 can't tell when a list of items amounts to the whole conversation.
 
 ## Run an agent team's job

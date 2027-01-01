@@ -21,7 +21,9 @@ when it starts, and a run the ceiling can't hold is a rejected task. Each turn i
 to the hold as it is metered, and what is left is released when the run ends, is
 cancelled or expires. Before each turn, the worst case of that turn, its estimated input
 and the most output it may write, is checked against what the run has left of its usd,
-tokens and working seconds; the run fails when the turn wouldn't fit. Working seconds
+tokens and working seconds; the run fails when the turn wouldn't fit. The run engine checks
+again once a turn or step returns, against Barry's passport's budget, and fails a run that
+went over it, even on a final reply, which the caller then doesn't get. Working seconds
 count the time turns and steps ran, not the time a task waited for a person. A turn cut
 off by a restart is recorded in the ledger at its whole worst case and taken again. What a
 run has spent is what the ledger charged to its run ID, that turn included, so the run's
@@ -459,7 +461,7 @@ def _chars(history):
 
 def working_seconds(run):
     """How long the run's turns and steps have run, not counting time spent waiting."""
-    return sum(engine.took_seconds(state) for state in [*run.get("turns", {}).values(), *run["steps"].values()])
+    return engine.own_seconds(run)
 
 
 class Orchestrator:

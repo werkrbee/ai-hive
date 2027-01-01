@@ -4,6 +4,7 @@ the audit log, passports and actor IDs.
 Run from the repo root: python3 -m unittest discover -s hives/workflows-hive/tests
 """
 import contextlib
+import functools
 import io
 import json
 import shutil
@@ -34,6 +35,11 @@ def starts_then_hangs(inp, _key, _cap):
     """A capped worker that leaves a receipt, as one that had reached a service would, then hangs."""
     Path(inp["receipt"]).write_text("started")
     time.sleep(60)
+
+
+def echoes(path, inp, key, _cap):
+    """logged's echo, as a worker that can be sent to a process of its own."""
+    return logged(path, "echo")(inp, key, _cap)
 
 
 def measured(message, usd=0.02, tokens=200):
@@ -693,6 +699,87 @@ class Delegation(Base):
         child = e.load(child["runId"])
         self.assertEqual((child["status"], child["error"]["turn"]), ("failed", "again"))
 
+    def test_a_run_started_under_a_passport_stops_at_that_passports_budget(self):
+        self.timed()
+        for name, turn, why in (("usd", self.model("hi", usd=999), "spent 999.0 usd, over its budget of 5"),
+                                ("tokens", self.model("hi", tokens=2000001), "spent 2000001 tokens, over its budget of"),
+                                ("seconds", self.slow(3601), "worked 3601 seconds, over its budget of 3600")):
+            with self.subTest(name):
+                run = self.engine.open("loop", passport="barry")
+                self.assertEqual(run["budget"], {"usd": 5, "tokens": 2000000, "seconds": 3600}, "kept from its start")
+                with self.assertRaisesRegex(engine.Stopped, why + r".* \(its passport's budget\)"):
+                    self.engine.turn(run, "t1", turn)
+                run = self.engine.load(run["runId"])
+                self.assertEqual((run["status"], run["error"]["turn"]), ("failed", "t1"))
+                self.assertEqual([x["kind"] for x in entries(self) if x["runId"] == run["runId"]],
+                                 ["run.started", "turn.completed", "budget.refused", "run.failed"])
+                self.assertEqual(run["cost"], run["turns"]["t1"]["cost"], "what it spent is still counted")
+
+    def test_a_run_already_over_its_budget_takes_no_more_calls(self):
+        e = self.engine
+        for name, go in (("turn", lambda run: e.turn(run, "t1", self.model("hi"))),
+                         ("step", lambda run: e.execute(e.append(run, {"id": "s1", "worker": "echo", "input": {}})))):
+            run = e.open("loop", passport="barry")
+            run["cost"]["usd"] = 5.01  # as one that went over before it was held to its budget may say
+            e.save(run)
+            with self.subTest(name):
+                try:
+                    go(run)
+                except engine.Stopped:
+                    pass
+                run = e.load(run["runId"])
+                self.assertEqual((run["status"], run["error"][name]), ("failed", "t1" if name == "turn" else "s1"))
+                self.assertIn("spent 5.01 usd, over its budget of 5 (its passport's budget)", run["error"]["message"])
+                self.assertEqual([x["kind"] for x in entries(self)][-2:], ["budget.refused", "run.failed"])
+        self.assertEqual(calls(self.log), [])
+
+    def test_a_planned_run_under_a_passport_stops_at_that_passports_budget(self):
+        self.engine.workers["costly"] = lambda inp, key, cap: (inp, {"usd": 3, "tokens": 10})
+        folder = self.tmp / "workflows" / "two"
+        folder.mkdir(parents=True)
+        (folder / "workflow.json").write_text(json.dumps({
+            "name": "two", "description": "x", "version": 1, "inputs": {"type": "object"}, "output": {},
+            "steps": [{"id": s, "worker": "costly", "input": {}} for s in ("a", "b", "c")]}))
+        self.engine.workflows_dir = self.tmp / "workflows"
+        run = self.engine.start("two", passport="barry")
+        self.assertEqual((run["status"], run["error"]["step"], run["steps"]["c"]["status"]), ("failed", "b", "not_started"))
+        self.assertIn("spent 6.0 usd, over its budget of 5 (its passport's budget)", run["error"]["message"])
+        self.assertEqual(self.engine.start("two")["status"], "completed", "a run under no passport has no budget")
+
+    def test_a_timed_step_of_a_run_under_a_passport_stops_where_its_seconds_run_out(self):
+        e = self.passports(budget={"usd": 5, "tokens": 2000000, "seconds": 1})
+        run = e.append(e.open("loop", passport="barry"), {"id": "slow", "worker": "wait", "input": {"seconds": 30},
+                                                          "budget": {"seconds": 30}})
+        run = e.execute(run)
+        self.assertEqual((run["status"], run["error"]["step"]), ("failed", "slow"))
+        self.assertIn("(its passport's budget)", run["error"]["message"])
+        run = e.open("loop", passport="barry")
+        e.append(run, {"id": "late", "worker": "wait", "input": {"seconds": 1}, "budget": {"seconds": 30}})
+        run["turns"]["t1"] = {"status": "completed", "output": "hi", "cost": {"usd": 0, "tokens": 0}, "seconds": 1}
+        run = e.execute(run)  # exactly none left, so it never starts
+        self.assertEqual(run["error"]["message"], "had no time left to start in (its passport's budget)")
+
+    def test_a_run_recorded_before_it_kept_its_passports_budget_is_held_to_it(self):
+        e = self.passports()
+        e.workers["costly"] = lambda inp, key, cap: (inp, {"usd": 6, "tokens": 10})
+        for name, go in (("turn", lambda run: e.turn(run, "t1", self.model("hi", usd=6))),
+                         ("step", lambda run: e.execute(e.append(run, {"id": "s1", "worker": "costly", "input": {}})))):
+            run = e.open("loop", passport="barry")
+            run.pop("budget")
+            e.save(run)
+            with self.subTest(name):
+                try:
+                    go(run)
+                except engine.Stopped:
+                    pass
+                self.assertIn("(its passport's budget)", e.load(run["runId"])["error"]["message"])
+        run = e.open("loop", passport="barry")
+        run.pop("budget")
+        path = e.passports_dir / "barry" / "passport.json"
+        path.write_text(json.dumps(dict(json.loads(path.read_text()), version=99)))
+        with self.assertRaisesRegex(engine.EngineError, "has changed since"):  # its budget can't be known
+            e.turn(run, "t1", lambda key: self.fail("the model was called"))
+
     def test_a_delegates_slow_step_is_stopped_where_its_seconds_run_out(self):
         e = self.passports(budget={"usd": 5, "tokens": 2000000, "seconds": 1})
         child = e.delegate(e.open("loop", passport="barry"), "map", "explore", [])
@@ -760,6 +847,30 @@ class Delegation(Base):
         with self.assertRaisesRegex(engine.Stopped, "over its budget of 200"):
             e.turn(grandchild, "read", self.slow(250))
         self.assertEqual(e.worked(e.load(run["runId"])), 350, "Barry's time counts both delegates' work")
+
+
+class DamagedRecords(Base):
+    """Records as an edit, or an engine that kept less, may leave them."""
+
+    def test_a_record_with_no_policy_grows_and_delegates_under_the_charters(self):
+        e = self.engine
+        run = e.open("loop", passport="barry")
+        del run["policy"]
+        e.append(run, {"id": "s1", "worker": "echo", "input": {}})
+        e.amend(run, "s1", {"to": "x"}, [{"action": "fs.read"}])
+        child = e.delegate(run, "map", "explore", [])
+        self.assertEqual(child["policy"], engine.CHARTER_POLICY)
+        self.assertEqual(run["steps"]["s1"]["output"], {"to": "x"})
+
+    def test_a_turn_is_refused_when_the_runs_policy_cant_be_read(self):
+        e = self.engine
+        for bad in (None, "", [], 5, "hives/rules-hive/rules/gone/policy.json"):
+            for passport in (None, "barry"):
+                run = e.open("loop", passport=passport)
+                run["policy"] = bad
+                with self.subTest(policy=bad, passport=passport), self.assertRaisesRegex(engine.EngineError, "policy"):
+                    e.turn(run, "t1", lambda key: self.fail("the model was called"))
+                self.assertEqual((run["status"], run["turns"]), ("working", {}))
 
 
 class Actors(Base):
@@ -897,6 +1008,131 @@ class Rollback(Base):
         self.assertEqual(run["steps"]["write"]["attempt"], 2)
         self.assertEqual(run["steps"]["write"]["history"][0]["status"], "rolledBack")
         self.assertEqual(run["cost"]["tokens"], cost + 30)  # what was spent stays spent
+
+    def test_a_run_over_its_budget_is_still_undone_but_runs_nothing_more(self):
+        passports = self.tmp / "passports"
+        shutil.copytree(engine.PASSPORTS_DIR, passports)
+        path = passports / "barry" / "passport.json"
+        path.write_text(json.dumps(dict(json.loads(path.read_text()), budget={"usd": 0.0035, "tokens": 9999, "seconds": 60})))
+        self.engine.passports_dir = passports
+        steps = [dict(s, compensate=dict(s["compensate"], budget={"seconds": 20})) if s["id"] == "write" else s
+                 for s in self.STEPS]
+        self.engine.workers["echo"] = functools.partial(echoes, str(self.log))  # one a timed step can send
+        run = self.engine.start(self.plan(steps), {"path": "x"}, passport="barry")
+        rid = run["runId"]
+        self.assertEqual((run["status"], run["error"]["step"]), ("failed", "publish"))
+        self.assertIn("over its budget of 0.0035 (its passport's budget)", run["error"]["message"])
+        run["steps"]["read"]["seconds"] = 61  # out of time as well, which would leave a timed step none
+        self.engine.save(run)
+        open(self.log, "w").close()
+        run = self.engine.rollback(rid, "read", reason="it cost too much")
+        undone = [f"echo {rid}:compensate-publish-1", f"echo {rid}:compensate-write-1"]
+        self.assertEqual(calls(self.log), undone)
+        self.assertEqual((run["status"], run["next"], run["rollback"]), ("working", "count", None))
+        self.assertEqual(run["cost"]["usd"], 0.006, "what undoing it cost is counted")
+        run = self.engine.resume(rid)  # what was spent stays spent, so nothing more may run
+        self.assertEqual((run["status"], run["error"]["step"], run["steps"]["count"]["status"]), ("failed", "count", "failed"))
+        self.assertIn("its passport's budget", run["error"]["message"])
+        self.assertEqual(calls(self.log), undone)
+        self.assertEqual([x["kind"] for x in entries(self)][-2:], ["budget.refused", "run.failed"])
+        self.assertEqual(engine.check_audit.check(self.tmp / "audit.jsonl"), [])
+
+    def test_a_run_over_its_seconds_runs_nothing_more_once_rolled_back(self):
+        """The time of an attempt that a rollback or a retry replaced still counts."""
+        clock = [1000.0]
+        patch = mock.patch.object(engine, "monotonic", lambda: clock[0])
+        patch.start()
+        self.addCleanup(patch.stop)
+        ran = []
+
+        def slow(inp, key, cap):
+            ran.append(key)
+            clock[0] += 3601
+            return inp, {"usd": 0.0, "tokens": 0}
+
+        e = self.engine
+        e.workers["slow"] = slow
+        planned = [{"id": "a", "worker": "echo", "input": {}}, {"id": "b", "worker": "slow", "input": {}}]
+        for name in ("planned", "open", "delegate"):
+            ran.clear()
+            with self.subTest(name):
+                if name == "planned":
+                    run = e.start(self.plan(planned), {"path": "x"}, passport="barry")
+                else:
+                    lead = run = e.open("loop", passport="barry")
+                    if name == "delegate":
+                        run = e.delegate(run, "map", "explore", [])
+                    for step in planned:
+                        e.append(run, step)
+                    run = e.execute(run)
+                self.assertIn("worked 3601 seconds", run["error"]["message"])
+                for again in (1, 2):
+                    run = e.resume(e.rollback(run["runId"], "a", reason="try again")["runId"])
+                    self.assertEqual((run["status"], run["error"]["step"], len(ran)), ("failed", "b", 1))
+                    self.assertIn("worked 3601 seconds, over its budget", run["error"]["message"])
+                    self.assertEqual(e.worked(run), 3601, "counted once")
+                if name == "delegate":
+                    self.assertEqual(e.worked(e.load(lead["runId"])), 3601, "its delegator's time too")
+
+    def test_a_retried_turns_earlier_time_counts(self):
+        clock = [1000.0]
+        patch = mock.patch.object(engine, "monotonic", lambda: clock[0])
+        patch.start()
+        self.addCleanup(patch.stop)
+        run = self.engine.open("loop", passport="barry")
+        run = self.engine.execute(self.engine.append(run, {"id": "a", "worker": "echo", "input": {}}))
+
+        def fail(key):
+            clock[0] += 40
+            raise RuntimeError("no answer")
+
+        with self.assertRaises(engine.Stopped):
+            self.engine.turn(run, "t1", fail)
+        run = self.engine.rollback(run["runId"], "a", reason="ask again")
+        self.engine.turn(run, "t1", self.model("hi"))
+        self.assertEqual((self.engine.worked(run), run["turns"]["t1"]["history"][0]["seconds"]), (40, 40))
+
+    def test_a_failed_undo_of_an_overspent_run_says_only_why_it_failed(self):
+        e = self.engine
+        e.workers["costly"] = lambda inp, key, cap: (inp, {"usd": 6, "tokens": 1})
+        e.workers["broken"] = fails(RuntimeError("no access"))
+        run = e.open("loop", passport="barry")
+        e.append(run, {"id": "a", "worker": "echo", "input": {}})
+        e.append(run, {"id": "b", "worker": "costly", "input": {}, "actions": [{"action": "fs.write"}],
+                       "compensate": {"worker": "broken", "input": {}, "actions": [{"action": "fs.write"}]}})
+        run = e.rollback(e.execute(run)["runId"], "a", reason="it cost too much")
+        self.assertEqual(run["error"], {"step": "compensate-b-1", "message": "RuntimeError: no access"})
+        self.assertEqual([x["kind"] for x in entries(self)][-2:], ["step.failed", "run.failed"])
+
+    def test_a_turn_is_held_to_the_budget_while_a_rollback_is_unfinished(self):
+        e = self.engine
+        e.workers["dies"] = fails(KeyboardInterrupt())
+        for name in ("direct", "delegate"):
+            run = e.open("loop", passport="barry")
+            effect = {"actions": [{"action": "fs.write"}],
+                      "compensate": {"worker": "dies", "input": {}, "actions": [{"action": "fs.write"}]}}
+            if name == "delegate":
+                run, effect = e.delegate(run, "map", "explore", []), {}
+            for step in ({"id": "a"}, dict(effect, id="b")):
+                e.append(run, dict(step, worker="echo", input={}))
+            run = e.execute(run)
+            with self.subTest(name):
+                with self.assertRaises(engine.Stopped):
+                    e.turn(run, "t1", self.model("hi", usd=6))
+                open(self.log, "w").close()
+                dies = mock.patch.object(e, "execute", side_effect=KeyboardInterrupt()) if name == "delegate" \
+                    else contextlib.nullcontext()  # its process dies as the rollback starts, or as it compensates b
+                with dies, self.assertRaises(KeyboardInterrupt):
+                    e.rollback(run["runId"], "a", reason="it cost too much")
+                run = e.load(run["runId"])
+                self.assertEqual((run["status"], bool(run["rollback"])), ("working", True))
+                with self.assertRaisesRegex(engine.Stopped, "over its budget"):
+                    e.turn(run, "t2", self.model("hi"))
+                self.assertEqual(calls(self.log), [], "the model wasn't called")
+                e.workers["dies"] = self.workers["echo"]
+                run = e.rollback(run["runId"], "a", reason="finish undoing it")
+                self.assertEqual((run["status"], run["rollback"], run["steps"]["b"]["status"]),
+                                 ("working", None, "rolledBack"))
 
     def test_a_step_with_no_effect_is_only_marked(self):
         run = self.completed(self.STEPS[:2])
@@ -1508,10 +1744,10 @@ class StopTree(Base):
         root = e.open("loop", passport="barry")
         e.delegate(root, "map", "explore", [])
         root["budget"] = {"usd": 0.4, "tokens": 10 ** 9}
-        self.assertRegex(e.over_delegated_budget(root), "^spent or reserved for its delegates 0.5 usd, over its budget")
+        self.assertRegex(e.over_run_budget(root), "^spent or reserved for its delegates 0.5 usd, over its budget")
         root["delegations"] = []
         root["cost"]["usd"] = 0.5
-        self.assertRegex(e.over_delegated_budget(root), "^spent 0.5 usd, over its budget")
+        self.assertRegex(e.over_run_budget(root), "^spent 0.5 usd, over its budget")
 
     def test_a_rollback_compensates_a_declined_step_only_if_it_may_have_started(self):
         e = self.engine

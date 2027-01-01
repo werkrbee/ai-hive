@@ -105,9 +105,10 @@ pin that no longer matches is reported with the file's current digest, and
 `validate_passports.py --digest <persona>` prints a passport's own digest. The
 workflows-hive engine runs a run under a passport when it names one (`run.py start
 --passport barry`): each action in its `never` is a prohibition, decided before any
-mandate, and each entry in the audit log names the passport, its version and its digest. A
-run under a passport delegates through the engine, which holds the delegate to the
-stricter of the two passports and carves its budget out of the run's
+mandate, its `budget` caps what the whole run spends, and each entry in the audit log
+names the passport, its version and its digest. A run under a passport delegates through
+the engine, which holds the delegate to the stricter of the two passports and carves its
+budget out of the run's
 ([delegating](../workflows-hive/README.md#delegate-to-another-agent)). The deploy doesn't
 yet check that the model it deploys is the one pinned (#133).
 

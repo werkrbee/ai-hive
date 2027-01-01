@@ -10,7 +10,8 @@ pauses the run in input_required until a human approves or denies it. A step's
 fails the run when a step reports more usd or tokens than its cap. A step's "actions" are
 decided by an approval policy (rules-hive's Charter, or --policy): a prohibited action
 fails the run, a gated one pauses it for approval, and one no mandate allows is denied.
-A run can run under an agent's passport (--passport), whose never actions are prohibited.
+A run can run under an agent's passport (--passport), whose never actions are prohibited and
+whose budget caps what the whole run spends.
 
 Every decision goes into a hash-chained audit log (knowledge-hive's audit.jsonl format,
 --audit) before the run record that follows it, and the record keeps the seq and hash of
@@ -600,10 +601,11 @@ def keep_cut_off(state):
     """Move an attempt that was cut off to the step's or turn's history before the call is made
     again under the same key, so the new attempt's outcome settles only itself. An approval
     stays with the step."""
-    kept = {k: state.get(k) for k in ("status", "attempt", "idempotencyKey", "cost", "effect", "startedAt", "endedAt")
-            if k in state}
+    kept = {k: state[k] for k in ("status", "attempt", "idempotencyKey", "cost", "effect", "startedAt", "endedAt",
+                                  "seconds") if k in state}
     state.setdefault("history", []).append(kept)
     state.pop("effect", None)
+    state.pop("seconds", None)
     state.update(cost={"usd": 0.0, "tokens": 0}, endedAt=None)
 
 
@@ -750,6 +752,13 @@ def took_seconds(state):
     if state.get("startedAt") and state.get("endedAt"):
         return (parse_time(state["endedAt"]) - parse_time(state["startedAt"])).total_seconds()
     return 0
+
+
+def own_seconds(run):
+    """The seconds run's own steps and turns took, its delegates' aside. Every attempt counts,
+    also one that a rollback or a retry replaced: the time was worked, as its cost was spent."""
+    return sum(took_seconds(attempt) for part in ("steps", "turns") for state in (run.get(part) or {}).values()
+               for attempt in [state, *state.get("history", [])])
 
 
 def over_cost(cost, cap):
@@ -1175,16 +1184,17 @@ class Engine:
 
     def new_run(self, plan, policy_rel, inputs, passport=None):
         run_id = f"run_{uuid.uuid4().hex[:16]}"
-        agent = None
+        agent = budget = None
         if passport is not None:
             p, sha = load_passport(passport, self.passports_dir)
-            agent = {"passport": p["passport"], "version": p["version"], "sha256": sha}
+            agent, budget = {"passport": p["passport"], "version": p["version"], "sha256": sha}, dict(p["budget"])
         return {
             "runId": run_id,
             "workflow": plan["name"],
             "workflowVersion": plan["version"],
             "policy": policy_rel,
             "agent": agent,
+            "budget": budget,
             "status": "working",
             "inputs": inputs,
             "next": plan["steps"][0]["id"] if plan["steps"] else None,
@@ -1275,6 +1285,7 @@ class Engine:
         if run["workflowVersion"] != plan["version"]:
             raise EngineError(f"run {run['runId']} started on version {run['workflowVersion']}, "
                               f"but the plan is now version {plan['version']}")
+        self.keep_budget(run)
         if run.get("rollback"):
             return self.compensate(run, plan, policy, crash_after) or run
         ids = [s["id"] for s in plan["steps"]]
@@ -1319,6 +1330,16 @@ class Engine:
             self.audit(run, "step.failed", step=sid)
             self.log(f"fail  {sid} ({message})")
             return self.end(run, "failed", error={"step": sid, "message": message})
+        # A rollback's compensating steps aren't held to the run's budget: a person asked for what
+        # the run did to be undone, and running out of money must not leave it half undone. What
+        # undoing it costs still counts once the run goes on.
+        held = not run.get("rollback")
+        over = self.over_run_budget(run) if held and step["worker"] != DELEGATE else None  # a delegation spends nothing
+        if over:  # already, as when it was rolled back: what was spent stays spent, so nothing more runs
+            end_unrun(state, "failed")
+            self.audit(run, "budget.refused", step=sid)
+            self.log(f"fail  {sid} ({over})")
+            return self.end(run, "failed", error={"step": sid, "message": over})
         try:
             denied, pending = self.decide(run, step, policy, inp)
         except EngineError:
@@ -1349,10 +1370,10 @@ class Engine:
         self.save(run)
         self.log(f"run   {sid}")
         cap = step.get("budget", {})
-        left = self.seconds_left(run)
-        delegated = left is not None and "seconds" in cap and left < cap["seconds"]
-        if delegated:
-            cap = dict(cap, seconds=left)  # a timed step stops where its delegate's time runs out
+        left = self.seconds_left(run) if held else None
+        shortened = left is not None and "seconds" in cap and left < cap["seconds"]
+        if shortened:
+            cap = dict(cap, seconds=left)  # a timed step stops where its run's time runs out
         began = monotonic()
         try:
             with marked(run["runId"]):
@@ -1384,12 +1405,14 @@ class Engine:
             elif step["worker"] != DELEGATE:  # its worker may have started
                 state.update(cost=charge_of(e), effect="unknown")
                 add_cost(run["cost"], state["cost"] or {})
-            over = None if isinstance(e, OverBudget) else self.overran(run, state["cost"], cap)
+            over = None if isinstance(e, OverBudget) else self.overran(run, state["cost"], cap, held)
             if over:  # it failed, and it is over a budget too
                 message += f"; {over}"
-            if isinstance(e, OverBudget) and delegated:
-                message = (self.over_delegated_budget(run)
-                           or f"ran past the {seconds(left)} seconds it had left (the budget it was delegated)")
+            if isinstance(e, NoTimeLeft) and shortened:
+                message += f" ({self.whose_budget(run)})"
+            elif isinstance(e, OverBudget) and shortened:
+                message = (self.over_run_budget(run)
+                           or f"ran past the {seconds(left)} seconds it had left ({self.whose_budget(run)})")
             self.audit(run, "budget.refused" if over or isinstance(e, OverBudget) else "step.failed", step=sid)
             self.log(f"fail  {sid} ({message})")
             return self.end(run, "failed", error={"step": sid, "message": message})
@@ -1405,8 +1428,8 @@ class Engine:
         add_cost(run["cost"], cost)
         run["next"] = after
         self.audit(run, "step.ran", step=sid)
-        over = self.over_delegated_budget(run)
-        if over:  # the step's work is done, but a delegate stops at the budget it was given
+        over = self.over_run_budget(run) if held else None
+        if over:  # the step's work is done, but its run stops at its budget
             self.audit(run, "budget.refused", step=sid)
             self.log(f"fail  {sid} ({over})")
             return self.end(run, "failed", error={"step": sid, "message": over})
@@ -1571,7 +1594,7 @@ class Engine:
         step = copy.deepcopy(step)  # the run keeps the step as it was checked
         if step["id"] in run["steps"]:
             raise EngineError(f"step '{step['id']}': run {run['runId']} already has a step with that id")
-        check_step(step, self.workers, self.contracts_dir, load_policy(run["policy"]), delegation)
+        check_step(step, self.workers, self.contracts_dir, load_policy(run.get("policy", CHARTER_POLICY)), delegation)
         run["plan"]["steps"].append(step)
         run["steps"][step["id"]] = new_step_state(run["runId"], step["id"])
         run["next"] = run["next"] or step["id"]
@@ -1593,7 +1616,7 @@ class Engine:
         if i is None or run["steps"][step_id]["status"] != "not_started" or steps[i]["worker"] == DELEGATE:
             raise EngineError(f"run {run['runId']} has no step '{step_id}' waiting to run that can be amended")
         step = copy.deepcopy(dict(steps[i], input=inp, actions=actions))
-        check_step(step, self.workers, self.contracts_dir, load_policy(run["policy"]))
+        check_step(step, self.workers, self.contracts_dir, load_policy(run.get("policy", CHARTER_POLICY)))
         steps[i] = step
         self.save(run)
         return run
@@ -1608,8 +1631,9 @@ class Engine:
         the run fails, unless its cancel was requested meanwhile, as when call gave up
         waiting because of it: then the run is cancelled. Raises Stopped when the run has
         failed or been cancelled, and EngineError, without calling, when its job's team has
-        changed (still_approved). What a call that raised spent is unknown, unless what it
-        raised says (charge_of).
+        changed (still_approved) or its policy can't be read. A run already over its budget
+        fails without calling. What a call that raised spent is unknown, unless what it raised
+        says (charge_of).
         """
         if run["status"] != "working" or self.cancel_requested(run):
             raise Stopped(run, f"run {run['runId']} is {run['status']}")
@@ -1619,6 +1643,11 @@ class Engine:
             self.log(f"skip  turn {turn_id} (completed)")
             return recorded["output"]
         self.still_approved(run)
+        load_policy(run.get("policy", CHARTER_POLICY))  # no turn is paid for under one that can't be read
+        self.keep_budget(run)
+        over = self.over_run_budget(run)
+        if over:
+            self.stop_over(run, turn_id, over)
         state = {"status": "working", "idempotencyKey": f"{run['runId']}:turn:{turn_id}", "output": None,
                  "cost": {"usd": 0.0, "tokens": 0}, "startedAt": now(), "endedAt": None}
         if recorded:  # taken again: what the earlier attempt spent or left unknown is kept, as a step's is
@@ -1649,14 +1678,18 @@ class Engine:
         state.update(status="completed", output=output, cost=cost, endedAt=now(), seconds=took(began))
         add_cost(run["cost"], cost)
         self.audit(run, "turn.completed", turn=turn_id)
-        over = self.over_delegated_budget(run)
+        over = self.over_run_budget(run)
         if over:
-            self.audit(run, "budget.refused", turn=turn_id)
-            self.end(run, "failed", error={"step": None, "turn": turn_id, "message": over})
-            self.log(f"fail  turn {turn_id} ({over})")
-            raise Stopped(run, over)
+            self.stop_over(run, turn_id, over)
         self.save(run)
         return output
+
+    def stop_over(self, run, turn_id, over):
+        """Fail run at its turn turn_id, since it is over its budget, as over says."""
+        self.audit(run, "budget.refused", turn=turn_id)
+        self.end(run, "failed", error={"step": None, "turn": turn_id, "message": over})
+        self.log(f"fail  turn {turn_id} ({over})")
+        raise Stopped(run, over)
 
     def finish(self, run, result):
         """Complete an open run with its result, once every step has completed."""
@@ -1751,8 +1784,8 @@ class Engine:
             passport, _ = load_passport(inp["passport"], self.passports_dir)
             grant = narrow(run.get("grant") or parent["permissions"], passport["permissions"])
             budget = self.carve(run, passport)
-            child = self.new_run({"name": passport["passport"], "version": 1, "steps": []}, run["policy"],
-                                 {"context": inp["context"]}, passport["passport"])
+            child = self.new_run({"name": passport["passport"], "version": 1, "steps": []},
+                                 run.get("policy", CHARTER_POLICY), {"context": inp["context"]}, passport["passport"])
             child.update(runId=child_id, open=True, plan={"name": passport["passport"], "version": 1, "steps": []},
                          turns={}, grant=grant, budget=budget, parent={"runId": run["runId"], "step": step["id"]})
             if run.get("team"):  # the delegate works on the same job, one step further from its lead
@@ -1773,11 +1806,25 @@ class Engine:
         return output, {"usd": 0.0, "tokens": 0}
 
     def budget_of(self, run):
-        """What run may spend: the budget it was delegated, else its passport's, else None."""
+        """What run may spend: the budget its record keeps, which is what it was delegated, its
+        team's or its passport's. A run recorded before runs kept their passport's has that
+        one, and a run under no passport has none (None)."""
         if run.get("budget"):
             return run["budget"]
         passport = self.passport_of(run)
         return passport["budget"] if passport else None
+
+    def keep_budget(self, run):
+        """Give a run recorded before runs kept their passport's budget that budget, before its
+        next call. Read then, a passport that has changed refuses the call, not its outcome."""
+        if not run.get("budget"):
+            run["budget"] = self.budget_of(run)
+
+    @staticmethod
+    def whose_budget(run):
+        """What set the budget run is held to, for a message."""
+        return ("the budget it was delegated" if run.get("parent") else
+                "its team's budget" if run.get("team") else "its passport's budget")
 
     def spent(self, run):
         """What run has spent, counting each delegate it started: what an open one holds in
@@ -1810,15 +1857,14 @@ class Engine:
         return out
 
     def worked(self, run):
-        """The seconds run has worked: the time its steps and turns took, and the time each
-        delegate it started has worked, counted down the tree. Waiting on a person or on its
-        delegator isn't work."""
-        total = sum(took_seconds(s) for part in ("steps", "turns") for s in (run.get(part) or {}).values())
-        total += sum(self.worked(self.load(child_id)) for child_id in run.get("delegations", []))
+        """The seconds run has worked: the time its steps and turns took, at every attempt, and the
+        time each delegate it started has worked, counted down the tree. Waiting on a person or
+        on its delegator isn't work."""
+        total = own_seconds(run) + sum(self.worked(self.load(child_id)) for child_id in run.get("delegations", []))
         return round(total, 3)
 
     def seconds_left(self, run):
-        """What a delegate's run has left of the seconds it was delegated, or None."""
+        """What run has left of its budget's seconds, or None when nothing limits them."""
         limit = (run.get("budget") or {}).get("seconds")
         return None if limit is None else max(limit - self.worked(run), 0)
 
@@ -1852,9 +1898,8 @@ class Engine:
                 held += max(child["budget"]["seconds"] - self.worked(child), 0)
         return held
 
-    def over_delegated_budget(self, run):
-        """Why a delegate's run is over the budget it was delegated, or a team's lead over
-        its team's, or None."""
+    def over_run_budget(self, run):
+        """Why run is over its budget, or None."""
         if not run.get("budget"):
             return None
         over = over_cost(self.spent(run), run["budget"])
@@ -1863,17 +1908,16 @@ class Engine:
         limit = run["budget"].get("seconds")
         if not over and limit is not None and self.worked(run) > limit:
             over = f"worked {seconds(self.worked(run))} seconds, over its budget of {seconds(limit)}"
-        given = "the budget it was delegated" if run.get("parent") else "its team's budget"
-        return f"{over} ({given})" if over else None
+        return f"{over} ({self.whose_budget(run)})" if over else None
 
-    def overran(self, run, cost, cap=None):
+    def overran(self, run, cost, cap=None, held=True):
         """Why a call that failed is over its step's cap, by the cost it reported, or took its
-        run over the budget or time it was delegated, or None. A cost that is unknown (None)
+        run over its own budget, if it is held to that, or None. A cost that is unknown (None)
         counts for nothing here."""
         over = over_cost(cost or {}, cap or {})
         if over:
             return f"it {over}"
-        over = self.over_delegated_budget(run)
+        over = self.over_run_budget(run) if held else None
         return f"its run {over}" if over else None
 
     # The review queue
