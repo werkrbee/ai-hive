@@ -28,6 +28,7 @@ tm = engine.team_module()
 TEAM = "review-team"
 APPROVER = json.loads((engine.TEAMS_DIR / "review-team" / "team.json").read_text())["approval"]["approvers"][0]
 USE = "review a pull request against the Charter"
+LINEUP = "hives/rules-hive/examples/lineup-etiquette/policy.json"  # it extends the Charter's
 
 
 def echo(inp, _key, _cap):
@@ -775,6 +776,130 @@ class Evidence(TeamBase):
                     self.e.turn(run, "t1", lambda key: self.fail("the model was called"))
                 with self.assertRaisesRegex(engine.EngineError, "RuntimeError: odd"):
                     self.lead()
+
+    def reworded(self, path, old, new):
+        """While active, the file at path reads with old as new, and nothing on disk changes."""
+        text = path.read_text().replace(old, new)
+        self.assertNotEqual(text, path.read_text())
+        read_bytes, read_text = Path.read_bytes, Path.read_text
+
+        def same(p):
+            return Path(p).resolve() == path.resolve()
+        both = contextlib.ExitStack()
+        both.enter_context(mock.patch.object(Path, "read_bytes", lambda p: text.encode() if same(p) else read_bytes(p)))
+        both.enter_context(mock.patch.object(Path, "read_text", lambda p, *a, **k: text if same(p)
+                                             else read_text(p, *a, **k)))
+        return both
+
+    def refused_until_put_back(self, run, change, named):
+        """Under change, run's next call, a new job and its result are refused, naming named."""
+        def never(_key):
+            self.fail("the model was called")
+        with change:
+            for go in (lambda: self.e.turn(run, "t1", never), lambda: self.e.finish(run, "done")):
+                with self.assertRaisesRegex(engine.EngineError, f"what changed: {re.escape(named)}\\)"):
+                    go()
+            with self.assertRaisesRegex(engine.EngineError, "no check is recorded against this configuration"):
+                self.lead()
+        self.assertEqual(self.e.turn(run, "t1", lambda key: ("hi", {})), "hi")
+
+    def test_a_contract_changed_under_the_same_version_stops_the_job_and_voids_the_approval(self):
+        self.approved()
+        for who in ("barry", "explore"):
+            with self.subTest(who):
+                name = json.loads((self.passports / who / "passport.json").read_text())["contract"]["capability"]
+                path = tm.HIVE / "contracts" / name / "contract.json"
+                self.refused_until_put_back(self.lead(), self.reworded(path, '"description": "', '"description": "Now '),
+                                            f"contract {name}")
+
+    def under_lineup(self, members=("barry", "patricia", "explore", "code-review")):
+        """Put members under a policy that extends the Charter's, and re-pin them. Their evals go,
+        since a baseline is evidence for the policy it was recorded under."""
+        policy = json.loads((tm.REPO_ROOT / LINEUP).read_text())
+        for who in members:
+            path = self.passports / who / "passport.json"
+            passport = json.loads(path.read_text())
+            passport["policy"] = {"ruleset": LINEUP, "version": policy["version"]}
+            passport.pop("eval", None)
+            passport["pins"].pop("suite", None)
+            passport["pins"]["policy"] = {"sha256": tm.vp.file_sha256(tm.REPO_ROOT / LINEUP)}
+            path.write_text(json.dumps(passport))
+        self.edit(members=[dict(m, sha256=tm.vp.digest(json.loads((self.passports / m["passport"] / "passport.json")
+                                                                 .read_text()))) for m in self.team_members()])
+
+    def team_members(self):
+        return json.loads((self.teams / TEAM / "team.json").read_text())["members"]
+
+    def test_a_change_to_a_policy_that_a_members_policy_extends_stops_the_job(self):
+        self.under_lineup()
+        self.approved()
+        charter = tm.REPO_ROOT / engine.CHARTER_POLICY
+        self.refused_until_put_back(self.lead(), self.reworded(charter, '"reason": "', '"reason": "Now '),
+                                    f"policy {engine.CHARTER_POLICY}")
+
+    def test_a_policy_whose_chain_cant_be_followed_is_refused_by_name(self):
+        self.under_lineup()
+        self.approved()
+        run = self.lead()
+        for name, ext in (("a loop", LINEUP), ("no such policy", "hives/rules-hive/rules/gone/policy.json"), ("not text", 5)):
+            charter = tm.REPO_ROOT / engine.CHARTER_POLICY
+            change = self.reworded(charter, '"version":', f'"extends": {json.dumps(ext)}, "version":')
+            with self.subTest(name), change, self.assertRaisesRegex(engine.EngineError, "policy.*policy.json"):
+                self.e.turn(run, "t1", lambda key: self.fail("the model was called"))
+
+    def test_a_teams_job_runs_under_its_leads_policy_and_no_other(self):
+        self.approved()
+        workflows = self.tmp / "workflows"
+        (workflows / "one").mkdir(parents=True)
+        (workflows / "one" / "workflow.json").write_text(json.dumps({
+            "name": "one", "description": "x", "version": 1, "inputs": {"type": "object"},
+            "steps": [{"id": "s1", "worker": "echo", "input": {}}], "output": {}}))
+        self.e.workflows_dir = workflows
+        for name, go in (("open", lambda: self.e.open("job", policy=LINEUP, team=TEAM, use=USE, tenant="tenant-a")),
+                         ("start", lambda: self.e.start("one", policy=LINEUP, team=TEAM, use=USE, tenant="tenant-a"))):
+            with self.subTest(name), self.assertRaisesRegex(
+                    engine.EngineError, f"approved under its lead's policy, {engine.CHARTER_POLICY}, not {LINEUP}"):
+                go()
+        self.assertEqual(list((self.tmp / "runs").glob("run_*")), [])
+        run = self.lead()
+        self.assertEqual(run["policy"], engine.CHARTER_POLICY)
+        del run["policy"]  # which reads as the Charter's, as in any run
+        self.assertEqual(self.e.turn(run, "t0", lambda key: ("hi", {})), "hi")
+        for other in (LINEUP, None):  # as a record edited, or written before this was checked, may say
+            run["policy"] = other
+            self.e.save(run)
+            with self.subTest(other), self.assertRaisesRegex(engine.EngineError, f"lead's policy, .*, not {other}"):
+                self.e.turn(run, "t1", lambda key: self.fail("the model was called"))
+
+    def test_a_job_that_names_no_policy_runs_under_its_leads(self):
+        self.under_lineup()
+        self.approved()
+        run = self.lead()
+        self.assertEqual(run["policy"], LINEUP)
+        child = self.e.delegate(run, "map", "explore", [item("question")])
+        self.assertEqual(child["policy"], LINEUP)
+        with self.assertRaisesRegex(engine.EngineError, f"lead's policy, {LINEUP}, not {engine.CHARTER_POLICY}"):
+            self.e.open("job", policy=engine.CHARTER_POLICY, team=TEAM, use=USE, tenant="tenant-a")
+        self.assertEqual(self.e.open("alone")["policy"], engine.CHARTER_POLICY)
+
+    def test_an_empty_policy_is_refused_and_not_replaced_by_the_default(self):
+        self.approved()
+        job = {"team": TEAM, "use": USE, "tenant": "tenant-a"}
+        for empty in ("", [], {}, 0, False):
+            for name, go in (("open", lambda: self.e.open("alone", policy=empty)),
+                             ("start", lambda: self.e.start("one", policy=empty)),
+                             ("a team's job", lambda: self.e.open("job", policy=empty, **job))):
+                with self.subTest(name, policy=empty), self.assertRaisesRegex(engine.EngineError, "policy"):
+                    go()
+        self.assertEqual(list((self.tmp / "runs").glob("run_*")), [])
+
+    def test_a_helper_runs_under_the_leads_policy_whichever_its_passport_names(self):
+        self.under_lineup(members=("explore", "code-review"))
+        self.approved()
+        run = self.lead()
+        self.assertEqual(run["policy"], engine.CHARTER_POLICY)
+        child = self.e.delegate(run, "map", "explore", [item("question")])
+        self.assertEqual(child["policy"], engine.CHARTER_POLICY)
 
     def test_a_team_that_changes_while_its_job_starts_is_refused(self):
         self.approved()

@@ -110,9 +110,11 @@ policy shape: an `action` from the execution-contract permission vocabulary (or 
 product policy's own namespaced actions), and the `scope`, `trigger` and `facts` its
 mandates' constraints need. The `scope`, `trigger` and `facts` values can be `${…}`
 references. The run is decided against one policy, the Charter's `policy.json` by default
-or a product policy that `extends` it, and the run record keeps which one. It keeps the
+or a product policy that `extends` it, and the run record keeps which one. An agent team's
+job is decided against its lead's passport's policy and no other. The record keeps the
 policy's path, not its version, so a policy edited while a run is paused decides the
-step when it is approved. Just before the step runs, each action is decided in
+step when it is approved; an agent team's job stops instead, since the edit changes the
+configuration that was approved. Just before the step runs, each action is decided in
 rules-hive's order. A prohibition fails the run, even after a human's approval, and the
 step never runs. An open mandate lets it run. A closed mandate pauses the run for
 approval, and `pending` names the mandates and the `present` items the approval request

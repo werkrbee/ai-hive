@@ -142,12 +142,12 @@ python3 scripts/team.py request review-team --use "review a pull request" --tena
 python3 scripts/team.py approval review-team --use "review a pull request" --tenant werkrbee
 ```
 
-The configuration digest covers the team file, each member's passport, its policy file
-and its route, each tool's server config, the limits the engine enforces and the cases a
-check runs. Any material change gives a new digest, and a check or an approval recorded
-against another digest doesn't count, so the use is held until the team is checked and
-approved again. A team that pins a passport that has since changed is invalid until it is
-re-pinned and its `version` bumped.
+The configuration digest covers the team file, each member's passport, its contract, its
+policy and each policy that one extends, its route, each tool's server config, the limits
+the engine enforces and the cases a check runs. Any material change gives a new digest,
+and a check or an approval recorded against another digest doesn't count, so the use is
+held until the team is checked and approved again. A team that pins a passport that has
+since changed is invalid until it is re-pinned and its `version` bumped.
 
 `limits.required` names the limits the team's use depends on. The workflows-hive engine
 declares the limits it enforces (`ENFORCED_LIMITS` in `run.py`, each covered by a test);

@@ -578,6 +578,9 @@ limit it requires is one the engine enforces (`ENFORCED_LIMITS`), its latest che
 exact configuration passed, its evaluated members pass their own promotion, and a person
 approved this use for this tenant on this configuration. The lead runs under the team's
 lead passport, with a budget that is the tighter of its passport's and the team's limits.
+Every run in the job is decided under the policy the lead's passport names, whichever
+policy a helper's passport names. Starting the job with any other policy is refused, since
+no one approved it.
 
 Every run in the job carries the team, its configuration digest, the tenant and its
 place in the tree, and the audit log's `run.started` names the digest. A delegation in the
@@ -593,14 +596,15 @@ has rather than multiply it. A stop at the lead reaches every run in the job.
 
 A job keeps the configuration it was approved for. The engine reads that configuration again
 before each step, delegation and model turn, and before it completes a run, in every run of
-the job. If the team, a member's passport or policy, a route or a tool's server has changed,
-or can't be read, it refuses, names what changed or the file at fault, and calls nothing. An
-upgrade that changes the limits the engine enforces, or the cases a team's check runs, stops
-a job the same way. The run stays open with what it did and spent: put the configuration back
-and it goes on, or cancel it, then have the new configuration checked and approved and start
-another job. A step or turn already running when the change lands isn't interrupted; what
-comes after it is refused. One turn is one call to the function the caller gave, so a caller
-that makes several model calls in a turn gets one check for them all.
+the job. If the team, a member's passport, contract or policy, a policy that one extends, a
+route or a tool's server has changed, or can't be read, it refuses, names what changed or
+the file at fault, and calls nothing. An upgrade that changes what the configuration covers,
+the limits the engine enforces or the cases a team's check runs stops a job the same way.
+The run stays open with what it did and spent: put the configuration back and it goes on, or
+cancel it, then have the new configuration checked and approved and start another job. A
+step or turn already running when the change lands isn't interrupted; what comes after it is
+refused. One turn is one call to the function the caller gave, so a caller that makes
+several model calls in a turn gets one check for them all.
 
 ## License
 

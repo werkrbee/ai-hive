@@ -226,6 +226,18 @@ def extended(path, ext):
     return target
 
 
+def chain(path):
+    """The files path's merged policy comes from: path, then each policy extended, in order."""
+    path, found = path.resolve(), []
+    while path:
+        if path in found:
+            raise PolicyError(f"{shown(path)}: extends loops back to itself")
+        found.append(path)
+        ext = load(path).get("extends")
+        path = extended(path, ext) if ext else None
+    return found
+
+
 def resolve(path, seen=()):
     """The merged policy for path: its own entries plus everything it extends."""
     path = path.resolve()

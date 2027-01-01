@@ -344,14 +344,17 @@ whole job shares, and pairs of actions it forbids together. Like a passport, it 
 what it relies on and copies none of it.
 
 **The configuration.** A team's configuration digest covers the team file, each member's
-passport, policy file and route, each tool's server config, the limits the engine
-enforces and the cases a check runs. Every check names the digest it tested, and so does
-every approval. A material change, to a participant, route, tool, permission, policy,
-handoff or link, gives a new digest, so prior evidence no longer counts and the use is
-held. That is deliberately coarse: any change holds every use of the team, rather than
-working out which uses it touched. It also reaches a job already running: the engine reads
-the configuration again before each step, delegation and model turn and before a result is
-accepted, and refuses, calling nothing, once it differs from what the job started on.
+passport, contract and route, its policy and each policy that one extends, each tool's
+server config, the limits the engine enforces and the cases a check runs. A contract
+counts by its content, so an edit that keeps its version still gives a new digest. The job
+runs under its lead's policy and no other, so the approval covers the rules that decide
+it. Every check names the digest it tested, and so does every approval. A material change,
+to a participant, route, tool, permission, contract, policy, handoff or link, gives a new
+digest, so prior evidence no longer counts and the use is held. That is deliberately
+coarse: any change holds every use of the team, rather than working out which uses it
+touched. It also reaches a job already running: the engine reads the configuration again
+before each step, delegation and model turn and before a result is accepted, and refuses,
+calling nothing, once it differs from what the job started on.
 
 **Limits that are enforced.** The workflows-hive engine declares the limits it enforces,
 and tests each: delegation depth and fan-out in a team's job, usd and tokens, seconds of

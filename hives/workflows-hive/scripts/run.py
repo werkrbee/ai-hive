@@ -1084,7 +1084,17 @@ class Engine:
                               f"{t['config']}, which has changed since (it is now {config}"
                               + (f"; what changed: {', '.join(changed)}" if changed else "") + "); a job keeps the "
                               "configuration it was approved for")
+        self.team_policy(team, str(run.get("policy", CHARTER_POLICY)))  # a null one isn't the default
         return team
+
+    def team_policy(self, team, policy=None):
+        """The policy team's job runs under: its lead's, the default. Any other is refused,
+        since the approval doesn't cover it."""
+        with reading(f"team {team['team']}'s configuration"):
+            theirs = team_module().job_policy(team, self.passports_dir)
+        if policy not in (None, theirs):
+            raise EngineError(f"team {team['team']}'s use is approved under its lead's policy, {theirs}, not {policy}")
+        return theirs
 
     def still_approved(self, run):
         """Refuse run's next worker, delegation or model call, or its result, once its job's
@@ -1190,14 +1200,18 @@ class Engine:
 
     # Planned runs
 
-    def start(self, workflow, inputs=None, policy=CHARTER_POLICY, crash_after=None, passport=None,
+    def start(self, workflow, inputs=None, policy=None, crash_after=None, passport=None,
               team=None, use=None, tenant=None):
         """Start a run of the plan named workflow, under passport if one is named, and execute it.
         With team, the run leads that team's job, for use and tenant, once its use is approved
-        (team_gate), under its lead's passport."""
+        (team_gate), under its lead's passport and policy. Without one, policy is the Charter's
+        unless another is named."""
         approved = self.team_gate(team, use, tenant) if team is not None else None
         if approved:
             passport = passport or approved[0]["lead"]
+            policy = self.team_policy(approved[0], policy)
+        elif policy is None:  # an empty one is refused, not replaced
+            policy = CHARTER_POLICY
         plan = load_plan(workflow, self.workflows_dir, self.workers, self.contracts_dir, load_policy(policy))
         inputs = dict(inputs or {})
         missing = [k for k in plan["inputs"].get("required", []) if k not in inputs]
@@ -1505,15 +1519,19 @@ class Engine:
 
     # Open runs
 
-    def open(self, name, inputs=None, policy=CHARTER_POLICY, passport=None, run_id=None, team=None, use=None,
+    def open(self, name, inputs=None, policy=None, passport=None, run_id=None, team=None, use=None,
              tenant=None):
         """Start an open run, under passport if one is named: no steps yet, grown with append
         and turn, ended with finish. run_id names the run, as a server's task ID does, when it
-        is given; it must be new. With team, the run leads that team's job, as start's does."""
-        load_policy(policy)
+        is given; it must be new. With team, the run leads that team's job, as start's does.
+        policy is as start's."""
         approved = self.team_gate(team, use, tenant) if team is not None else None
         if approved:
             passport = passport or approved[0]["lead"]
+            policy = self.team_policy(approved[0], policy)
+        elif policy is None:  # an empty one is refused, not replaced
+            policy = CHARTER_POLICY
+        load_policy(policy)
         if not isinstance(name, str) or not name:
             raise EngineError("an open run needs a name")
         if run_id is not None:
@@ -2929,10 +2947,11 @@ def policy_arg(value):
 
 
 def cmd_start(args, engine):
-    policy = policy_arg(args.policy) if args.policy else CHARTER_POLICY
+    policy = policy_arg(args.policy) if args.policy else None
     bad = [kv for kv in args.input if "=" not in kv]
     if bad:  # a plan that can't load is reported first
-        load_plan(args.workflow, engine.workflows_dir, engine.workers, engine.contracts_dir, load_policy(policy))
+        load_plan(args.workflow, engine.workflows_dir, engine.workers, engine.contracts_dir,
+                  load_policy(policy or CHARTER_POLICY))
         raise EngineError(f"--input must be KEY=VALUE: {', '.join(bad)}")
     inputs = dict(kv.split("=", 1) for kv in args.input)
     return report(engine.start(args.workflow, inputs, policy, args.crash_after, args.passport,
@@ -2996,7 +3015,8 @@ def main():
     start.add_argument("workflow", help="Workflow name under workflows/")
     start.add_argument("--input", action="append", default=[], metavar="KEY=VALUE")
     start.add_argument("--policy", metavar="PATH",
-                       help="Approval policy for the steps' actions (default: the Charter's)")
+                       help="Approval policy for the steps' actions (default: the Charter's; "
+                            "a team's job runs under its lead's and no other)")
     start.add_argument("--passport", metavar="NAME",
                        help="Run under this agent's passport (agents-hive's passports/NAME)")
     start.add_argument("--team", metavar="NAME",

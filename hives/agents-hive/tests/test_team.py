@@ -146,6 +146,14 @@ class Configuration(Base):
         p.update(fields, version=p["version"] + 1)
         path.write_text(json.dumps(p))
 
+    def test_the_configuration_covers_each_members_contract_by_its_content(self):
+        t = json.loads(self.path.read_text())
+        found = tm.parts(t, ENFORCED, self.passports, mcp_dir=self.mcp)
+        for m in t["members"]:
+            name = json.loads((self.passports / m["passport"] / "passport.json").read_text())["contract"]["capability"]
+            self.assertEqual(found["contracts"][name], tm.vp.file_sha256(tm.HIVE / "contracts" / name / "contract.json"))
+            self.assertIn(f"contract {name}", tm.named(found))
+
     def test_limits_say_what_the_engine_enforces_and_what_is_only_declared(self):
         t = self.changed(limits=dict(self.original["limits"], rate=60))
         self.assertEqual(tm.limits(t, ENFORCED), {
