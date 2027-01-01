@@ -429,6 +429,14 @@ class OrchestrateTest(unittest.TestCase):
                 self.assertIn(said, self.text(task))
                 self.assertEqual(len(model.seen), 1, "the turn that wouldn't fit is never taken")
 
+    def test_a_final_reply_that_costs_more_than_its_estimate_and_takes_the_run_over_fails_it(self):
+        with self.client(write_config(self.root), Scripted(final(i=1_700_000))) as c:  # over $5, once it is metered
+            task = self.wait(c, self.start(c)["id"])
+            self.assertEqual(self.holds(), {})
+        self.assertEqual(task["status"]["state"], "TASK_STATE_FAILED")
+        self.assertRegex(self.text(task), r"over its budget of 5 \(its passport's budget\)")
+        self.assertNotIn("artifacts", task)
+
     def test_the_ceiling_rejects_a_run_it_cant_hold_counting_the_runs_it_holds(self):
         organizer = {"actor.role": "organizer"}
         blast = {"channel": "sms", "audience": "group", "recipients": ["m1"], "text": "Hi"}

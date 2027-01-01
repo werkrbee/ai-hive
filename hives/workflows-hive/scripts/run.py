@@ -1322,7 +1322,11 @@ class Engine:
             self.audit(run, "step.failed", step=sid)
             self.log(f"fail  {sid} ({message})")
             return self.end(run, "failed", error={"step": sid, "message": message})
-        over = None if step["worker"] == DELEGATE else self.over_run_budget(run)  # a delegation spends nothing itself
+        # A rollback's compensating steps aren't held to the run's budget: a person asked for what
+        # the run did to be undone, and running out of money must not leave it half undone. What
+        # undoing it costs still counts once the run goes on.
+        held = not run.get("rollback")
+        over = self.over_run_budget(run) if held and step["worker"] != DELEGATE else None  # a delegation spends nothing
         if over:  # already, as when it was rolled back: what was spent stays spent, so nothing more runs
             end_unrun(state, "failed")
             self.audit(run, "budget.refused", step=sid)
@@ -1358,7 +1362,7 @@ class Engine:
         self.save(run)
         self.log(f"run   {sid}")
         cap = step.get("budget", {})
-        left = None if run.get("rollback") else self.seconds_left(run)
+        left = self.seconds_left(run) if held else None
         shortened = left is not None and "seconds" in cap and left < cap["seconds"]
         if shortened:
             cap = dict(cap, seconds=left)  # a timed step stops where its run's time runs out
@@ -1393,10 +1397,12 @@ class Engine:
             elif step["worker"] != DELEGATE:  # its worker may have started
                 state.update(cost=charge_of(e), effect="unknown")
                 add_cost(run["cost"], state["cost"] or {})
-            over = None if isinstance(e, OverBudget) else self.overran(run, state["cost"], cap)
+            over = None if isinstance(e, OverBudget) else self.overran(run, state["cost"], cap, held)
             if over:  # it failed, and it is over a budget too
                 message += f"; {over}"
-            if isinstance(e, OverBudget) and shortened:
+            if isinstance(e, NoTimeLeft) and shortened:
+                message += f" ({self.whose_budget(run)})"
+            elif isinstance(e, OverBudget) and shortened:
                 message = (self.over_run_budget(run)
                            or f"ran past the {seconds(left)} seconds it had left ({self.whose_budget(run)})")
             self.audit(run, "budget.refused" if over or isinstance(e, OverBudget) else "step.failed", step=sid)
@@ -1414,7 +1420,7 @@ class Engine:
         add_cost(run["cost"], cost)
         run["next"] = after
         self.audit(run, "step.ran", step=sid)
-        over = self.over_run_budget(run)
+        over = self.over_run_budget(run) if held else None
         if over:  # the step's work is done, but its run stops at its budget
             self.audit(run, "budget.refused", step=sid)
             self.log(f"fail  {sid} ({over})")
@@ -1629,7 +1635,7 @@ class Engine:
             self.log(f"skip  turn {turn_id} (completed)")
             return recorded["output"]
         self.still_approved(run)
-        load_policy(run.get("policy", CHARTER_POLICY))  # a run whose steps would be refused pays for no turn
+        load_policy(run.get("policy", CHARTER_POLICY))  # no turn is paid for under one that can't be read
         self.keep_budget(run)
         over = self.over_run_budget(run)
         if over:
@@ -1886,10 +1892,8 @@ class Engine:
         return held
 
     def over_run_budget(self, run):
-        """Why run is over its budget, or None. A rollback isn't held to it: a person asked for
-        what the run did to be undone, and running out of money must not leave it half undone.
-        What undoing it costs still counts once the run goes on."""
-        if not run.get("budget") or run.get("rollback"):
+        """Why run is over its budget, or None."""
+        if not run.get("budget"):
             return None
         over = over_cost(self.spent(run), run["budget"])
         if over and run.get("delegations"):  # what a delegate holds counts too, though it may not be spent
@@ -1899,13 +1903,14 @@ class Engine:
             over = f"worked {seconds(self.worked(run))} seconds, over its budget of {seconds(limit)}"
         return f"{over} ({self.whose_budget(run)})" if over else None
 
-    def overran(self, run, cost, cap=None):
+    def overran(self, run, cost, cap=None, held=True):
         """Why a call that failed is over its step's cap, by the cost it reported, or took its
-        run over its own budget, or None. A cost that is unknown (None) counts for nothing here."""
+        run over its own budget, if it is held to that, or None. A cost that is unknown (None)
+        counts for nothing here."""
         over = over_cost(cost or {}, cap or {})
         if over:
             return f"it {over}"
-        over = self.over_run_budget(run)
+        over = self.over_run_budget(run) if held else None
         return f"its run {over}" if over else None
 
     # The review queue

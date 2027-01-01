@@ -753,6 +753,11 @@ class Delegation(Base):
         run = e.execute(run)
         self.assertEqual((run["status"], run["error"]["step"]), ("failed", "slow"))
         self.assertIn("(its passport's budget)", run["error"]["message"])
+        run = e.open("loop", passport="barry")
+        e.append(run, {"id": "late", "worker": "wait", "input": {"seconds": 1}, "budget": {"seconds": 30}})
+        run["turns"]["t1"] = {"status": "completed", "output": "hi", "cost": {"usd": 0, "tokens": 0}, "seconds": 1}
+        run = e.execute(run)  # exactly none left, so it never starts
+        self.assertEqual(run["error"]["message"], "had no time left to start in (its passport's budget)")
 
     def test_a_run_recorded_before_it_kept_its_passports_budget_is_held_to_it(self):
         e = self.passports()
@@ -1031,6 +1036,36 @@ class Rollback(Base):
         self.assertEqual(calls(self.log), undone)
         self.assertEqual([x["kind"] for x in entries(self)][-2:], ["budget.refused", "run.failed"])
         self.assertEqual(engine.check_audit.check(self.tmp / "audit.jsonl"), [])
+
+    def test_a_turn_is_held_to_the_budget_while_a_rollback_is_unfinished(self):
+        e = self.engine
+        e.workers["dies"] = fails(KeyboardInterrupt())
+        for name in ("direct", "delegate"):
+            run = e.open("loop", passport="barry")
+            effect = {"actions": [{"action": "fs.write"}],
+                      "compensate": {"worker": "dies", "input": {}, "actions": [{"action": "fs.write"}]}}
+            if name == "delegate":
+                run, effect = e.delegate(run, "map", "explore", []), {}
+            for step in ({"id": "a"}, dict(effect, id="b")):
+                e.append(run, dict(step, worker="echo", input={}))
+            run = e.execute(run)
+            with self.subTest(name):
+                with self.assertRaises(engine.Stopped):
+                    e.turn(run, "t1", self.model("hi", usd=6))
+                open(self.log, "w").close()
+                dies = mock.patch.object(e, "execute", side_effect=KeyboardInterrupt()) if name == "delegate" \
+                    else contextlib.nullcontext()  # its process dies as the rollback starts, or as it compensates b
+                with dies, self.assertRaises(KeyboardInterrupt):
+                    e.rollback(run["runId"], "a", reason="it cost too much")
+                run = e.load(run["runId"])
+                self.assertEqual((run["status"], bool(run["rollback"])), ("working", True))
+                with self.assertRaisesRegex(engine.Stopped, "over its budget"):
+                    e.turn(run, "t2", self.model("hi"))
+                self.assertEqual(calls(self.log), [], "the model wasn't called")
+                e.workers["dies"] = self.workers["echo"]
+                run = e.rollback(run["runId"], "a", reason="finish undoing it")
+                self.assertEqual((run["status"], run["rollback"], run["steps"]["b"]["status"]),
+                                 ("working", None, "rolledBack"))
 
     def test_a_step_with_no_effect_is_only_marked(self):
         run = self.completed(self.STEPS[:2])
