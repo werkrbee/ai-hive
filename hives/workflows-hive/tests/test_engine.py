@@ -942,6 +942,47 @@ class DamagedRecords(Base):
         path.write_text(before)
         e.turn(run, "t2", self.model("there"))  # put back, the run goes on
 
+    def test_no_step_runs_once_an_earlier_one_outlasted_the_runs_passport(self):
+        e = self.engine
+        e.passports_dir = self.tmp / "passports"
+        shutil.copytree(engine.PASSPORTS_DIR, e.passports_dir)
+        path = e.passports_dir / "barry" / "passport.json"
+        before = path.read_text()
+        ran = []
+
+        def changes(inp, key, cap):
+            ran.append("change")
+            path.write_text(json.dumps(dict(json.loads(before), version=99)))
+            return {}, {"usd": 0.1, "tokens": 1}
+
+        def notes(inp, key, cap):
+            ran.append(inp["as"])
+            return {}, {"usd": 0.1, "tokens": 1}
+        e.workers.update(changes=changes, notes=notes)
+        # Going on, then undoing: the undo of the later step changes it, before that of the first.
+        run = e.open("loop", passport="barry")
+        write = {"actions": [{"action": "fs.write"}]}
+        e.append(run, {"id": "first", "worker": "echo", "input": {}})
+        e.append(run, dict(write, id="a", worker="changes", input={},
+                           compensate=dict(write, worker="notes", input={"as": "undo a"})))
+        e.append(run, dict(write, id="b", worker="notes", input={"as": "b"},
+                           compensate=dict(write, worker="changes", input={})))
+        with self.assertRaises(engine.PassportChanged):
+            e.execute(run)
+        run = e.load(run["runId"])
+        self.assertEqual((ran, run["status"], run["steps"]["a"]["status"], run["steps"]["b"]["status"]),
+                         (["change"], "working", "completed", "not_started"))
+        path.write_text(before)
+        run = e.execute(run)  # put back, the run goes on
+        self.assertEqual((ran, run["steps"]["b"]["status"]), (["change", "b"], "completed"))
+        e.finish(run, {})
+        with self.assertRaises(engine.PassportChanged):
+            e.rollback(run["runId"], "first", by="ci", reason="undo it")
+        self.assertEqual(ran, ["change", "b", "change"])
+        path.write_text(before)
+        e.resume(run["runId"])
+        self.assertEqual(ran[3], "undo a", "put back, the rollback finishes")
+
     def test_a_record_that_cant_be_counted_is_refused_by_name_and_can_be_cancelled(self):
         e = self.engine
 
@@ -989,7 +1030,7 @@ class DamagedRecords(Base):
                         e.tree(run["runId"])
                     e.cancel(run["runId"], "usr_7f3a")
                     self.assertEqual(e.resume(run["runId"])["status"], "cancelled")
-        with self.assertRaisesRegex(engine.EngineError, "cancel the run that delegated to it"):
+        with self.assertRaisesRegex(engine.EngineError, "cancel the run its job started with"):
             engine.check_counts({"runId": "run_1", "parent": {"runId": "run_0"}, "cost": None})
         run = e.execute(e.append(e.open("loop"), {"id": "a", "worker": "echo", "input": {}}))
         run = damage(e.finish(run, {}), lambda r: r["steps"]["a"].update(history=None))

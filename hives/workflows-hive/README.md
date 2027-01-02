@@ -169,10 +169,11 @@ unknown charges, the calls running in it and whether a stop can interrupt them, 
 needs doing next, such as resuming a run no process is driving so it can stop. It exits 0
 when nothing in the job is still active, waiting or stopping. The run records stay the
 source of truth (`--json` prints the same view as JSON). A record whose costs, times,
-budget or earlier attempts can't be read, as after an edit by hand, is refused by name here
+budget or earlier attempts can't be read, as after an edit by hand or, rarely, in a record
+an earlier version wrote with a fraction of a token, is refused by name here
 and by a rollback, and before the next step or turn of a run with a budget. Such damage
-doesn't stop the run from being cancelled. While a delegate's record is damaged its delegator
-is refused too, so restore the record or cancel the delegator.
+doesn't stop the run from being cancelled. While a delegate's record is damaged the runs
+above it are refused too, so restore the record or cancel the run the job started with.
 
 The commands exit 0 when the run completed, 2 when it's waiting for approval, and 1
 otherwise.

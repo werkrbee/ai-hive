@@ -531,6 +531,7 @@ class OrchestrateTest(unittest.TestCase):
                 ("a tool", [call("lineup__send_message", {"channel": "sms", "audience": "bullpen", "recipients": ["m1"],
                                                           "text": "hi"})], fake_token, "call"),
                 ("the tools", [], no_token_for("lineup"), None),
+                ("the decision", [call("delegate__patricia", {"proposal": "p"})], fake_token, "verdict"),
                 ("the start", [], fake_token, unopened)):
             with self.subTest(name), self.assertLogs("hive_a2a", "ERROR") as logged:
                 with self.client(write_config(self.root), Scripted(*replies), token=token) as c:
@@ -543,15 +544,26 @@ class OrchestrateTest(unittest.TestCase):
                                 raise secret
                             return await real(server, tool, *args)
                         o.network.call = unsent
+                    elif patch == "verdict":
+                        verdicts = unittest.mock.patch.object(orchestrate.engine, "verdict", unopened)
+                        verdicts.start()
+                        self.addCleanup(verdicts.stop)
                     elif patch:
                         o.open = patch
                     task = self.wait(c, self.start(c, trigger="bullpen.slot-opened")["id"])
+                    if patch == "verdict":
+                        verdicts.stop()
                 self.assertEqual(task["status"]["state"], "TASK_STATE_FAILED")
                 self.assertIn("RuntimeError, which the server's log explains", self.text(task))
                 self.assertNotIn("secret detail", json.dumps(task))
                 self.assertIn("secret detail", "".join(logged.output))
                 if name != "the start":
                     self.assertNotIn("secret detail", json.dumps(self.record(task["id"])))
+
+    def test_what_the_engine_refuses_while_deciding_keeps_its_own_words(self):
+        for error in (orchestrate.engine.BadAction("scope resolved to a str"), orchestrate.engine.EngineError("no log")):
+            with self.subTest(type(error).__name__), self.assertRaisesRegex(type(error), str(error)):
+                orchestrate._deciding(unittest.mock.Mock(side_effect=error, __name__="decide"))(None)
 
     def test_a_request_the_server_fails_on_is_answered_with_the_errors_type_only(self):
         for name, error in (("a path", PermissionError(13, "Permission denied", "/secret/runs/x.json")),

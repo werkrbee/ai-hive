@@ -223,6 +223,21 @@ def _guarded(call):
     return guarded
 
 
+def _deciding(decide):
+    """The engine's decision on a step, whose unexpected errors fail the run as a ServerFault.
+    What the engine itself refuses keeps its own words."""
+    @functools.wraps(decide)
+    def decided(*args):
+        try:
+            return decide(*args)
+        except (engine.EngineError, engine.BadAction):
+            raise
+        except Exception as e:
+            log.exception("deciding a step stopped on an error")
+            raise ServerFault(told(e)) from e
+    return decided
+
+
 class _SessionGone(Exception):
     pass
 
@@ -522,6 +537,7 @@ class Orchestrator:
         self.network = network or Network()
         self.engine = engine.Engine(self.o.state_dir, workers={"mcp": self._mcp_step, "a2a": self._a2a_step},
                                     log=log.info, clock=clock, tracer=tracer)
+        self.engine.decide = _deciding(self.engine.decide)
         self.network.tracer = self.engine.tracer
         self.system = "\n\n".join(
             [f"<!-- {p.name} -->\n{p.read_text(encoding='utf-8')}" for p in config.prompt_files] + [HOSTED])

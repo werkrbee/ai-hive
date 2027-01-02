@@ -790,7 +790,7 @@ def check_counts(run):
     """Refuse a run record whose costs, times, budget or earlier attempts can't be read, as one
     edited by hand may have: what the run spent and worked can't be counted from it, or held to
     its budget."""
-    whose = "the run that delegated to it" if run.get("parent") else "the run"
+    whose = "the run its job started with" if run.get("parent") else "the run"
 
     def refuse(what):
         raise EngineError(f"run {run.get('runId')}'s record is damaged: {what}, so what it spent and worked can't be "
@@ -1379,7 +1379,8 @@ class Engine:
         """Run one step: resolve its input, decide its actions, wait for a person or run its
         worker, and checkpoint, with after as the run's next step once it completes. Returns
         the run if it has to stop here, because it ended or is waiting, else None."""
-        self.still_approved(run)  # an earlier step, or the wait before this one, may have outlasted it
+        self.passport_of(run)  # an earlier step, or the wait before this one, may have outlasted it
+        self.still_approved(run)  # and its team's approval
         sid = step["id"]
         state = run["steps"][sid]
         run["next"] = sid
