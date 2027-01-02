@@ -872,6 +872,110 @@ class DamagedRecords(Base):
                     e.turn(run, "t1", lambda key: self.fail("the model was called"))
                 self.assertEqual((run["status"], run["turns"]), ("working", {}))
 
+    def test_a_call_that_returns_a_cost_no_budget_can_count_fails_with_an_unknown_charge(self):
+        nan, inf = float("nan"), float("inf")
+        bad = [None, 5, [], {"usd": None, "tokens": 1}, {"usd": True, "tokens": 1}, {"usd": "1", "tokens": 1},
+               {"usd": nan, "tokens": 1}, {"usd": inf, "tokens": 1}, {"usd": -1, "tokens": 1},
+               {"usd": 1, "tokens": -1}, {"usd": 1, "tokens": nan}, {"usd": 1, "tokens": 1.5}]
+        e = self.engine
+        for cost in bad:
+            for passport in (None, "barry"):
+                with self.subTest("turn", cost=cost, passport=passport):
+                    run = e.open("loop", passport=passport)
+                    with self.assertRaisesRegex(engine.Stopped, "UnusableCost: it returned the cost"):
+                        e.turn(run, "t1", lambda key: ("hi", cost))
+                    run = e.load(run["runId"])
+                    self.assertEqual((run["status"], run["turns"]["t1"]["cost"], run["cost"], e.unknown_charges(run)),
+                                     ("failed", None, {"usd": 0.0, "tokens": 0}, ["turn t1"]))
+                with self.subTest("step", cost=cost, passport=passport):
+                    e.workers["odd"] = lambda inp, key, cap: (inp, cost)
+                    run = e.execute(e.append(e.open("loop", passport=passport), {"id": "s1", "worker": "odd", "input": {}}))
+                    self.assertIn("UnusableCost: it returned the cost", run["error"]["message"])
+                    self.assertEqual((run["status"], run["steps"]["s1"]["cost"], run["steps"]["s1"]["effect"],
+                                      run["cost"], e.unknown_charges(run)),
+                                     ("failed", None, "unknown", {"usd": 0.0, "tokens": 0}, ["step s1"]))
+        self.assertEqual(engine.check_audit.check(self.tmp / "audit.jsonl"), [])
+        run = e.open("loop", passport="barry")
+        for n, cost in enumerate(({"usd": 0, "tokens": 0, "model": "m"}, {"usd": 1}, {"tokens": 2}, {})):
+            self.assertEqual(e.turn(run, f"t{n}", lambda key: ("hi", cost)), "hi")
+        self.assertEqual(run["cost"], {"usd": 1.0, "tokens": 2}, "a figure left out is 0")
+
+    def test_a_turn_is_refused_once_the_runs_passport_has_changed(self):
+        e = self.engine
+        e.passports_dir = self.tmp / "passports"
+        shutil.copytree(engine.PASSPORTS_DIR, e.passports_dir)
+        run = e.open("loop", passport="barry")
+        e.turn(run, "t1", self.model("hi"))
+        path = e.passports_dir / "barry" / "passport.json"
+        before = path.read_text()
+        path.write_text(json.dumps(dict(json.loads(before), version=99)))
+        with self.assertRaisesRegex(engine.EngineError, "has changed since"):
+            e.turn(run, "t2", lambda key: self.fail("the model was called"))
+        self.assertEqual(e.turn(run, "t1", None), "hi", "a completed turn still replays")
+        run = e.load(run["runId"])
+        self.assertEqual((run["status"], list(run["turns"])), ("working", ["t1"]))
+        path.write_text(before)
+        e.turn(run, "t2", self.model("there"))  # put back, the run goes on
+
+    def test_a_record_that_cant_be_counted_is_refused_by_name_and_can_be_cancelled(self):
+        e = self.engine
+
+        def damage(run, change):
+            change(run)
+            e.save(run)
+            return e.load(run["runId"])
+
+        for name, change in (("history null", lambda r: r["steps"]["a"].update(history=None)),
+                             ("history of numbers", lambda r: r["steps"]["a"].update(history=[5])),
+                             ("turn", lambda r: r["turns"]["t1"].update(history="x")),
+                             ("not a state", lambda r: r["steps"].update(a=5)),
+                             ("seconds text", lambda r: r["steps"]["a"].update(seconds="5")),
+                             ("seconds nan", lambda r: r["turns"]["t1"].update(seconds=float("nan"))),
+                             ("earlier cost", lambda r: r["steps"]["a"].update(history=[{"cost": {"usd": -1}}])),
+                             ("run cost", lambda r: r["cost"].update(usd=float("nan")))):
+            for passport in (None, "barry"):
+                with self.subTest(name, passport=passport):
+                    run = e.open("loop", passport=passport)
+                    run = e.execute(e.append(run, {"id": "a", "worker": "echo", "input": {}}))
+                    e.turn(run, "t1", self.model("hi"))
+                    run = damage(run, change)
+                    named = f"run {run['runId']}'s record is damaged"
+                    if passport:  # only a run with a budget needs its record counted
+                        with self.assertRaisesRegex(engine.EngineError, named):
+                            e.turn(run, "t2", lambda key: self.fail("the model was called"))
+                        if name != "not a state":
+                            e.append(run, {"id": "b", "worker": "echo", "input": {}})
+                            open(self.log, "w").close()
+                            with self.assertRaisesRegex(engine.EngineError, named):
+                                e.execute(run)
+                            self.assertEqual(calls(self.log), [])
+                    with self.assertRaisesRegex(engine.EngineError, named):
+                        e.tree(run["runId"])
+                    e.cancel(run["runId"], "usr_7f3a")
+                    self.assertEqual(e.resume(run["runId"])["status"], "cancelled")
+        run = e.execute(e.append(e.open("loop"), {"id": "a", "worker": "echo", "input": {}}))
+        run = damage(e.finish(run, {}), lambda r: r["steps"]["a"].update(history=None))
+        with self.assertRaisesRegex(engine.EngineError, "record is damaged"):
+            e.rollback(run["runId"], "a", by="ci", reason="undo it")
+        self.assertEqual(e.load(run["runId"]), run, "nothing was changed")
+
+    def test_an_interrupted_attempts_measured_time_still_counts(self):
+        """No stop leaves such a record open today: it also cancels the run."""
+        e = self.engine
+        for name, seconds, passes in (("run again", 40, True), ("refused", 3601, False)):
+            with self.subTest(name):
+                run = e.append(e.open("loop", passport="barry"), {"id": "a", "worker": "echo", "input": {}})
+                run["steps"]["a"].update(status="interrupted", startedAt=engine.now(), endedAt=engine.now(),
+                                         seconds=seconds, cost=None, effect="unknown")
+                run = e.execute(run)
+                self.assertEqual(run["status"], "working" if passes else "failed")
+                self.assertAlmostEqual(e.worked(run), seconds, delta=1)
+                if passes:
+                    self.assertEqual(run["steps"]["a"]["history"][0]["seconds"], 40)
+        state = dict(engine.new_step_state("run_1", "a"), status="interrupted", seconds=40)
+        engine.keep_cut_off(state)  # while it runs again, its time is counted once
+        self.assertEqual(engine.own_seconds({"steps": {"a": state}}), 40)
+
 
 class Actors(Base):
     def paused(self):

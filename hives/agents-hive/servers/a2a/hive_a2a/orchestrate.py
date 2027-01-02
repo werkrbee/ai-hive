@@ -78,6 +78,7 @@ a caller polls GetTask.
 """
 import asyncio
 import concurrent.futures
+import functools
 import importlib.util
 import itertools
 import json
@@ -186,6 +187,36 @@ class McpError(Exception):
     def __init__(self, message, retryable=False):
         super().__init__(message)
         self.retryable = retryable
+
+
+class TurnTimeout(TimeoutError):
+    """The turn ran past the working time its run had left."""
+
+
+class ServerFault(Exception):
+    """An error of the server's own, such as a token it couldn't get. The run's record, which
+    its caller reads, keeps the error's type; its text is in the server's log only."""
+
+
+def told(e):
+    """What a caller is told of e: what this server wrote for them, when it did, else only its type."""
+    if isinstance(e, (McpError, ProviderError)):
+        return f"{type(e).__name__}: {e}"
+    return f"{type(e).__name__}, which the server's log explains"
+
+
+def _guarded(call):
+    """A turn or step whose unexpected errors reach the engine as a ServerFault."""
+    @functools.wraps(call)
+    def guarded(*args):
+        try:
+            return call(*args)
+        except (McpError, ProviderError, TurnCancelled, TurnTimeout):
+            raise
+        except Exception as e:
+            log.exception("a turn or step stopped on an error")
+            raise ServerFault(told(e)) from e
+    return guarded
 
 
 class _SessionGone(Exception):
@@ -561,7 +592,7 @@ class Orchestrator:
             return
         except Exception as e:  # nothing the loop raises should leave a run working
             log.exception("run %s stopped on an error", run_id)
-            await asyncio.to_thread(self._fail, run_id, f"The server failed: {type(e).__name__}: {e}")
+            await asyncio.to_thread(self._fail, run_id, f"The server failed: {told(e)}")
         finally:
             self.drives.pop(run_id, None)
             self.claimed.discard(run_id)
@@ -691,6 +722,7 @@ class Orchestrator:
             return f"The run used its {b['seconds']}-second budget of working time."
         return max_out, self.config.price(est_in, max_out), left_seconds
 
+    @_guarded
     def take_turn(self, run_id, key, history, tools, plan):
         """One model turn, metered into the ledger and charged to the run's hold. Returns
         (output, cost) for the engine's turn."""
@@ -711,7 +743,7 @@ class Orchestrator:
             raise
         except TimeoutError:
             self._await(self.ledger.charge(run_id, unmetered, pending=key))
-            raise TimeoutError(f"the turn ran past the {seconds:.0f} seconds of working time the run had left")
+            raise TurnTimeout(f"the turn ran past the {seconds:.0f} seconds of working time the run had left")
         except ProviderError as err:
             used = self.entry(run_id, err.completion) if err.completion else unmetered if err.sent else None
             if used:
@@ -862,11 +894,13 @@ class Orchestrator:
             log.warning("lookup %s failed: %s", full, e)
             return None
 
+    @_guarded
     def _mcp_step(self, inp, key, _cap):
         server, tool = self.server(self.by_name[inp["registration"]], inp["tool"])
         result = self._await(self.network.call(server, tool, inp["arguments"], key))
         return {"content": _content(result), "error": bool(result.get("isError"))}, {"usd": 0.0, "tokens": 0}
 
+    @_guarded
     def _a2a_step(self, inp, key, _cap):
         content, error = self._await(self.network.delegate(self.delegates[inp["agent"]], inp["input"], key))
         return {"content": content, "error": error}, {"usd": 0.0, "tokens": 0}
@@ -1202,7 +1236,7 @@ class Executor(AgentExecutor):
         except Exception as e:
             await o.ledger.release(context.task_id)
             log.exception("couldn't open a run for task %s", context.task_id)
-            await updater.failed(_message(updater, f"The run couldn't start: {e}"))
+            await updater.failed(_message(updater, f"The run couldn't start: {told(e)}"))
             return
         await updater.start_work(_message(updater, "Working on the goal."))
         o.spawn(context.task_id, new=True)

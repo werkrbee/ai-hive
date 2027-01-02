@@ -341,7 +341,14 @@ spent is what the ledger charged to its run ID, that turn included, so the run's
 and the hold it gets after the restart both count it. A paused run
 keeps its hold across a restart and expires after seven days, which fails the task; the
 server checks every `orchestration.sweep_seconds` (an hour by default). `CancelTask`
-cancels a paused task at once and a working one before its next turn or step.
+cancels a paused task at once and a working one before its next turn or step. A run whose
+passport changed while it was open, as when a deploy brings a new version, takes no further
+turn or step: its task fails.
+
+**Errors.** A failed task's status message says why: a budget, the policy, or what the model
+provider or an MCP or A2A server answered. An error of the server's own, such as a token it
+couldn't get, is named only by its type there and in the run record, and its text goes to
+the server's log.
 
 **Approvals.** Before a gated step pauses its task, the executor, not the model, asks the
 delegate named in `orchestration.reviewer` (Patricia) to review the action. The paused

@@ -146,7 +146,10 @@ worker, cost nothing. A worker or model call that refuses before it does or spen
 can say so by raising `NotInvoked`. And one that measured what it spent can put it on what it
 raises, as `cost` with its `usd` and `tokens`: that is recorded and counted, though a step's
 effect is still unknown. Both speak for everything the call did, and the engine takes its word
-for them, as it does for the cost a call returns. While a delegate has an unknown charge, its
+for them, as it does for the cost a call returns. In that cost `usd` is a number and `tokens` a
+whole number, neither below 0, and one left out counts as 0. A call that returns anything
+else, such as a cost that isn't a number, fails its run, and its charge is unknown, since a
+budget can't count it. While a delegate has an unknown charge, its
 delegator counts its whole reserve, or what it is known to have spent if that is more. A
 delegate that handed all it had to its own delegate can then take no further turn that costs
 anything: it fails as over its budget, on money "spent or reserved for its delegates".
@@ -164,7 +167,9 @@ waiting or active), what it spent, the reserve it still holds as an open delegat
 unknown charges, the calls running in it and whether a stop can interrupt them, and what
 needs doing next, such as resuming a run no process is driving so it can stop. It exits 0
 when nothing in the job is still active, waiting or stopping. The run records stay the
-source of truth (`--json` prints the same view as JSON).
+source of truth (`--json` prints the same view as JSON). A record whose costs, times or
+earlier attempts can't be read, as after an edit by hand, is refused by name here and by a
+rollback, and before the next step or turn of a run with a budget. It can still be cancelled.
 
 The commands exit 0 when the run completed, 2 when it's waiting for approval, and 1
 otherwise.
@@ -474,7 +479,8 @@ call the loop makes is appended as a step, and `execute` runs it, decided by the
 held to its budget and checkpointed like a planned step. Each model turn goes through
 `turn`, which records the reply and its cost, and returns the recorded reply instead of
 calling again once the turn has completed. So a loop restarted after a crash replays its
-turns and steps from the record and repeats neither. `finish` completes the run with its
+turns and steps from the record and repeats neither. Like a step, a turn is refused, and no
+model called, once the run's passport has changed. `finish` completes the run with its
 result. `open` takes a `run_id`, for a server whose task IDs are its run IDs, and a step
 with `"literal": true` keeps its input and actions as written, without `${…}` references,
 for the arguments a model chose. `amend` replaces what a step that hasn't run will do,

@@ -494,6 +494,8 @@ class OrchestrateTest(unittest.TestCase):
                          "untimed": {"startedAt": "2026-01-01T00:00:00Z", "endedAt": "2026-01-01T00:00:04Z"}},
                "turns": {"t1": dict(long, **short)}}
         self.assertEqual(orchestrate.working_seconds(run), 9)
+        run["turns"]["t1"]["history"] = [{"seconds": 3}]
+        self.assertEqual(orchestrate.working_seconds(run), 12, "an earlier attempt's time counts")
 
     def test_a_failed_turns_cost_is_in_the_record_only_when_it_is_known(self):
         cut_off = ProviderError("cut off", completion=final())
@@ -509,6 +511,47 @@ class OrchestrateTest(unittest.TestCase):
                 cost = {"usd": charged["usd"], "tokens": charged["tokens"]} if known else None
                 self.assertEqual(run["turns"]["t1"]["cost"], cost)
                 self.assertEqual(run["cost"], cost or {"usd": 0.0, "tokens": 0})
+
+    def test_the_caller_sees_the_type_of_the_servers_own_error_and_not_its_text(self):
+        secret = RuntimeError("secret detail from the credential chain")
+
+        def no_token_for(name):
+            async def token(scope):
+                if name in scope:
+                    raise secret
+                return await fake_token(scope)
+            return token
+
+        def unopened(*args, **kwargs):
+            raise secret
+
+        for name, replies, token, patch in (
+                ("a turn", [secret], fake_token, None),
+                ("a step", [call("delegate__patricia", {"proposal": "p"})], no_token_for("patricia"), None),
+                ("a tool", [call("lineup__send_message", {"channel": "sms", "audience": "bullpen", "recipients": ["m1"],
+                                                          "text": "hi"})], fake_token, "call"),
+                ("the tools", [], no_token_for("lineup"), None),
+                ("the start", [], fake_token, unopened)):
+            with self.subTest(name), self.assertLogs("hive_a2a", "ERROR") as logged:
+                with self.client(write_config(self.root), Scripted(*replies), token=token) as c:
+                    o = self.app.state.orchestrator
+                    if patch == "call":  # only the step's own call, not the lookups before it
+                        real = o.network.call
+
+                        async def unsent(server, tool, *args):
+                            if tool == "send_message":
+                                raise secret
+                            return await real(server, tool, *args)
+                        o.network.call = unsent
+                    elif patch:
+                        o.open = patch
+                    task = self.wait(c, self.start(c, trigger="bullpen.slot-opened")["id"])
+                self.assertEqual(task["status"]["state"], "TASK_STATE_FAILED")
+                self.assertIn("RuntimeError, which the server's log explains", self.text(task))
+                self.assertNotIn("secret detail", json.dumps(task))
+                self.assertIn("secret detail", "".join(logged.output))
+                if name != "the start":
+                    self.assertNotIn("secret detail", json.dumps(self.record(task["id"])))
 
     def test_another_provider_error_isnt_retried(self):
         model = Scripted(ProviderError("scripted returned HTTP 500", status=500))
