@@ -190,6 +190,10 @@ class EngineError(Exception):
     """A plan, policy, input or command the engine refuses. The CLI prints it and exits 1."""
 
 
+class PassportChanged(EngineError):
+    """A run's next step or turn, refused since its passport has changed (passport_of)."""
+
+
 class ItemUnreadable(EngineError, ValueError):
     """A queue file that can't be read as an item. What decides on the queue stops at it, with
     its name, since it may hold a denial (items)."""
@@ -650,6 +654,37 @@ def add_cost(total, cost):
     total["tokens"] += cost.get("tokens", 0)
 
 
+def usable_cost(cost):
+    """Whether a budget can count cost's usd and tokens: each a finite number that isn't
+    negative, tokens a whole one, also when written as 1200.0. One left out counts as 0."""
+    return isinstance(cost, dict) and usable(cost.get("usd", 0)) and usable(cost.get("tokens", 0)) \
+        and cost.get("tokens", 0) == int(cost.get("tokens", 0))
+
+
+def usable(figure):
+    """Whether figure is a finite number that isn't negative."""
+    return isinstance(figure, (int, float)) and not isinstance(figure, bool) and 0 <= figure <= sys.float_info.max
+
+
+def whole_tokens(cost):
+    """A usable cost with its tokens, if it has any, as an int."""
+    return dict(cost, tokens=int(cost["tokens"])) if "tokens" in cost else cost
+
+
+class UnusableCost(Exception):
+    """A call returned, but with a cost no budget can count (usable_cost), such as one that isn't
+    a number. What it spent is unknown, so its step or turn fails rather than count it as free."""
+
+
+def counted(result):
+    """A call's (output, cost), refused if the cost isn't usable."""
+    output, cost = result
+    if not usable_cost(cost):
+        raise UnusableCost(f"it returned the cost {cost!r}; its usd must be a number and its tokens a whole "
+                           "number, neither below 0")
+    return output, whole_tokens(cost)
+
+
 class OverBudget(Exception):
     pass
 
@@ -671,10 +706,7 @@ def charge_of(e):
     if isinstance(e, NotInvoked):
         return {"usd": 0.0, "tokens": 0}
     cost = getattr(e, "cost", None)
-    if isinstance(cost, dict) and set(cost) == {"usd", "tokens"} and type(cost["tokens"]) is int \
-            and all(type(v) in (int, float) and 0 <= v <= sys.float_info.max for v in cost.values()):
-        return dict(cost)
-    return None
+    return whole_tokens(cost) if usable_cost(cost) and set(cost) == {"usd", "tokens"} else None
 
 
 class Interrupted(Exception):
@@ -740,8 +772,8 @@ def seconds(figure):
 def end_unrun(state, status):
     """End a step without running its worker. An attempt its process died in keeps its start,
     but nobody measured it, and what came next, such as the wait for a person who then
-    declines the step, isn't work: so the step took no time."""
-    state.update(status=status, endedAt=now(), seconds=0)
+    declines the step, isn't work: so the step took no time but what was measured."""
+    state.update(status=status, endedAt=now(), seconds=state.get("seconds", 0))
 
 
 def took_seconds(state):
@@ -752,6 +784,37 @@ def took_seconds(state):
     if state.get("startedAt") and state.get("endedAt"):
         return (parse_time(state["endedAt"]) - parse_time(state["startedAt"])).total_seconds()
     return 0
+
+
+def check_counts(run):
+    """Refuse a run record whose costs, times, budget or earlier attempts can't be read, as one
+    edited by hand may have: what the run spent and worked can't be counted from it, or held to
+    its budget."""
+    whose = "the run its job started with" if run.get("parent") else "the run"
+
+    def refuse(what):
+        raise EngineError(f"run {run.get('runId')}'s record is damaged: {what}, so what it spent and worked can't be "
+                          f"counted; restore it from a copy, or cancel {whose}")
+    if not usable_cost(run.get("cost")) or not {"usd", "tokens"} <= set(run["cost"]):
+        refuse("its cost isn't usable")
+    budget = run.get("budget")
+    if budget is not None and not (isinstance(budget, dict) and all(usable(v) for v in budget.values())):
+        refuse("its budget isn't usable")
+    for part, label in (("steps", "step"), ("turns", "turn")):
+        for name, state in (run.get(part) or {}).items():
+            if not isinstance(state, dict) or not isinstance(state.get("history", []), list):
+                refuse(f"{label} {name} or its history isn't what the engine writes")
+            for attempt in [state, *state.get("history", [])]:
+                if not isinstance(attempt, dict):
+                    refuse(f"{label} {name} has an earlier attempt that isn't what the engine writes")
+                if attempt.get("cost") is not None and not usable_cost(attempt["cost"]):
+                    refuse(f"{label} {name} has a cost that isn't usable")
+                try:
+                    timed = usable(took_seconds(attempt))
+                except (TypeError, ValueError):  # its timestamps, in a record from before steps were timed
+                    timed = False
+                if not timed:
+                    refuse(f"{label} {name} has a time that isn't usable")
 
 
 def own_seconds(run):
@@ -1070,9 +1133,9 @@ class Engine:
             return None
         passport, sha = load_passport(agent["passport"], self.passports_dir)
         if sha != agent["sha256"]:
-            raise EngineError(f"run {run['runId']} started under passport {agent['passport']} version "
-                              f"{agent['version']}, which has changed since (it is now version "
-                              f"{passport['version']}); a run keeps the passport it started under")
+            raise PassportChanged(f"run {run['runId']} started under passport {agent['passport']} version "
+                                  f"{agent['version']}, which has changed since (it is now version "
+                                  f"{passport['version']}); a run keeps the passport it started under")
         return passport
 
     def team_of(self, run):
@@ -1316,7 +1379,8 @@ class Engine:
         """Run one step: resolve its input, decide its actions, wait for a person or run its
         worker, and checkpoint, with after as the run's next step once it completes. Returns
         the run if it has to stop here, because it ended or is waiting, else None."""
-        self.still_approved(run)  # an earlier step, or the wait before this one, may have outlasted it
+        self.passport_of(run)  # an earlier step, or the wait before this one, may have outlasted it
+        self.still_approved(run)  # and its team's approval
         sid = step["id"]
         state = run["steps"][sid]
         run["next"] = sid
@@ -1382,8 +1446,8 @@ class Engine:
                 elif step["worker"] not in self.workers:
                     raise NotInvoked(f"this engine has no worker '{step['worker']}'")
                 else:
-                    output, cost = call_worker(self.workers[step["worker"]], inp, state["idempotencyKey"], cap,
-                                               stopping=lambda: self.cancel_path(run["runId"]).is_file())
+                    output, cost = counted(call_worker(self.workers[step["worker"]], inp, state["idempotencyKey"], cap,
+                                                       stopping=lambda: self.cancel_path(run["runId"]).is_file()))
         except Interrupted as e:  # ended part way: its effect and its cost are unknown, never undone or free
             state.update(status="interrupted", endedAt=now(), seconds=took(began), cost=None,
                          effect="unknown")
@@ -1467,6 +1531,7 @@ class Engine:
         if not isinstance(reason, str) or not reason.strip():
             raise EngineError("a rollback needs a reason")
         by = actor_id(by or self.actor)
+        check_counts(run)
         for state in [*run["steps"].values(), *(run.get("turns") or {}).values()]:
             if state["status"] == "working":  # its process died before the run ended
                 cut_off(state)
@@ -1630,10 +1695,11 @@ class Engine:
         call spent stays unknown, in the turn's history. If call raises,
         the run fails, unless its cancel was requested meanwhile, as when call gave up
         waiting because of it: then the run is cancelled. Raises Stopped when the run has
-        failed or been cancelled, and EngineError, without calling, when its job's team has
-        changed (still_approved) or its policy can't be read. A run already over its budget
-        fails without calling. What a call that raised spent is unknown, unless what it raised
-        says (charge_of).
+        failed or been cancelled, and EngineError, without calling, when its passport or its
+        job's team has changed (passport_of, still_approved), or its policy, or what it spent
+        under a budget, can't be read. A run already over its budget fails without calling.
+        What a call that raised spent is unknown, unless what it raised says (charge_of), and
+        so is what one that returned an unusable cost spent, which fails the run too.
         """
         if run["status"] != "working" or self.cancel_requested(run):
             raise Stopped(run, f"run {run['runId']} is {run['status']}")
@@ -1642,6 +1708,7 @@ class Engine:
         if recorded and recorded["status"] == "completed":
             self.log(f"skip  turn {turn_id} (completed)")
             return recorded["output"]
+        self.passport_of(run)
         self.still_approved(run)
         load_policy(run.get("policy", CHARTER_POLICY))  # no turn is paid for under one that can't be read
         self.keep_budget(run)
@@ -1660,7 +1727,7 @@ class Engine:
         began = monotonic()
         try:
             with marked(run["runId"]):
-                output, cost = call(state["idempotencyKey"])
+                output, cost = counted(call(state["idempotencyKey"]))
         except Exception as e:
             message = f"{type(e).__name__}: {e}"
             state.update(status="failed", endedAt=now(), seconds=took(began), cost=charge_of(e))
@@ -1831,6 +1898,7 @@ class Engine:
         reserve, and what an ended one spent. An ended delegate with a charge it never
         recorded (unknown_charges) keeps holding its whole reserve: unknown isn't free. One
         known to have spent more than its reserve counts as what it spent."""
+        check_counts(run)
         total = {"usd": run["cost"]["usd"], "tokens": run["cost"]["tokens"]}
         for child_id in run.get("delegations", []):
             child = self.load(child_id)
@@ -1847,6 +1915,7 @@ class Engine:
         once run has ended, one still marked working, as when its process died. What each did
         outside the system is unknown too. Earlier attempts count: resuming, or rolling back and
         running a step or turn again, settles nothing."""
+        check_counts(run)
         out = []
         for part, label in (("steps", "step"), ("turns", "turn")):
             for name, state in (run.get(part) or {}).items():
@@ -1860,6 +1929,7 @@ class Engine:
         """The seconds run has worked: the time its steps and turns took, at every attempt, and the
         time each delegate it started has worked, counted down the tree. Waiting on a person or
         on its delegator isn't work."""
+        check_counts(run)
         total = own_seconds(run) + sum(self.worked(self.load(child_id)) for child_id in run.get("delegations", []))
         return round(total, 3)
 

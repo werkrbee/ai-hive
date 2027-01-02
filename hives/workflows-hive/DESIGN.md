@@ -143,6 +143,7 @@ Each run persists one record, keyed by its run ID:
   "workflowVersion": 1,
   "policy": "hives/rules-hive/rules/queen-charter/policy.json",
   "agent": { "passport": "barry", "version": 3, "sha256": "…" },
+  "budget": { "usd": 5, "tokens": 2000000, "seconds": 3600 },
   "status": "input_required",
   "inputs": { "url": "https://example.com" },
   "next": "summarize",
@@ -255,7 +256,8 @@ no one is driving the delegator. A delegate made while the request lands checks 
 delegator after its record is saved, so the request and the new record can't miss each
 other. A stop never claims an effect was undone: a call it cut short has an unknown effect
 and an unknown charge, and so has one that ran past its time or raised after it may have
-started, unless what it raised says what it spent or that it never ran. The reference engine takes no lock on the record, so a cancel that lands at the
+started, unless what it raised says what it spent or that it never ran. One that returned a
+cost no budget can count, such as one that isn't a number, has an unknown charge too. The reference engine takes no lock on the record, so a cancel that lands at the
 same moment as an approval in another process can still lose to it. It does lock the audit
 log while it appends, so two processes never write the same entry.
 

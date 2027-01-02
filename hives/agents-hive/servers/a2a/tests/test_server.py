@@ -161,6 +161,19 @@ class ServerTest(unittest.TestCase):
 
     # --- card and auth ---------------------------------------------------
 
+    def test_a_request_the_server_fails_on_is_answered_with_the_errors_type_only(self):
+        from a2a.server.tasks import DatabaseTaskStore
+        with self.client(write_config(self.root), provider=Fixed("{}")) as c, \
+                unittest.mock.patch.object(DatabaseTaskStore, "get", side_effect=OSError("/secret/path")), \
+                self.assertLogs("hive_a2a", "ERROR") as logged:
+            reply = self.rpc(c, "GetTask", {"id": "x"})
+            rest = c.get("/tasks/x", headers={"A2A-Version": "1.0", "Authorization": f"Bearer {token()}"})
+        self.assertEqual(reply.json()["error"]["message"], "OSError, which the server's log explains")
+        self.assertEqual(rest.status_code, 500, rest.text)
+        for r in (reply, rest):
+            self.assertNotIn("secret", r.text)
+        self.assertIn("secret", "".join(logged.output))
+
     def test_card_is_public_and_declares_oauth2(self):
         with self.client(write_config(self.root)) as c:
             r = c.get("/.well-known/agent-card.json")
