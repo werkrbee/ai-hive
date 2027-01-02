@@ -900,6 +900,31 @@ class DamagedRecords(Base):
             self.assertEqual(e.turn(run, f"t{n}", lambda key: ("hi", cost)), "hi")
         self.assertEqual(run["cost"], {"usd": 1.0, "tokens": 2}, "a figure left out is 0")
 
+    def test_a_whole_token_count_written_as_a_decimal_counts(self):
+        e = self.engine
+
+        def raises(key):
+            error = RuntimeError("cut off")
+            error.cost = {"usd": 0.5, "tokens": 1200.0}
+            raise error
+
+        run = e.open("loop", passport="barry")
+        self.assertEqual(e.turn(run, "t1", lambda key: ("hi", {"usd": 0.5, "tokens": 1200.0})), "hi")
+        self.assertEqual(repr(run["turns"]["t1"]["cost"]["tokens"]), "1200")
+        with self.assertRaises(engine.Stopped):
+            e.turn(run, "t2", raises)
+        run = e.load(run["runId"])
+        self.assertEqual((repr(run["cost"]["tokens"]), e.unknown_charges(run)), ("2400", []))
+        # A record an earlier version wrote, which kept the figure as the call returned it.
+        run = e.execute(e.append(e.open("loop", passport="barry"), {"id": "a", "worker": "echo", "input": {}}))
+        e.turn(run, "t1", lambda key: ("hi", {"usd": 0.5, "tokens": 1200}))
+        run["turns"]["t1"]["cost"]["tokens"] = run["cost"]["tokens"] = 1200.0
+        e.save(run)
+        run = e.load(run["runId"])
+        e.tree(run["runId"])
+        e.turn(run, "t2", self.model("there"))
+        e.rollback(e.finish(run, {})["runId"], "a", by="ci", reason="undo it")
+
     def test_a_turn_is_refused_once_the_runs_passport_has_changed(self):
         e = self.engine
         e.passports_dir = self.tmp / "passports"
@@ -909,7 +934,7 @@ class DamagedRecords(Base):
         path = e.passports_dir / "barry" / "passport.json"
         before = path.read_text()
         path.write_text(json.dumps(dict(json.loads(before), version=99)))
-        with self.assertRaisesRegex(engine.EngineError, "has changed since"):
+        with self.assertRaisesRegex(engine.PassportChanged, "has changed since"):
             e.turn(run, "t2", lambda key: self.fail("the model was called"))
         self.assertEqual(e.turn(run, "t1", None), "hi", "a completed turn still replays")
         run = e.load(run["runId"])
@@ -925,7 +950,18 @@ class DamagedRecords(Base):
             e.save(run)
             return e.load(run["runId"])
 
-        for name, change in (("history null", lambda r: r["steps"]["a"].update(history=None)),
+        def timed(start, end):
+            def change(r):
+                r["turns"]["t1"].pop("seconds")
+                r["turns"]["t1"].update(startedAt=start, endedAt=end)
+            return change
+
+        for name, change in (("start not a time", timed("yesterday", "2026-01-01T00:00:00Z")),
+                             ("end not text", timed("2026-01-01T00:00:00Z", 5)),
+                             ("ends before it starts", timed("2026-01-01T00:00:09Z", "2026-01-01T00:00:00Z")),
+                             ("budget nan", lambda r: r.update(budget={"usd": float("nan"), "tokens": 5})),
+                             ("budget text", lambda r: r.update(budget="5")),
+                             ("history null", lambda r: r["steps"]["a"].update(history=None)),
                              ("history of numbers", lambda r: r["steps"]["a"].update(history=[5])),
                              ("turn", lambda r: r["turns"]["t1"].update(history="x")),
                              ("not a state", lambda r: r["steps"].update(a=5)),
@@ -953,6 +989,8 @@ class DamagedRecords(Base):
                         e.tree(run["runId"])
                     e.cancel(run["runId"], "usr_7f3a")
                     self.assertEqual(e.resume(run["runId"])["status"], "cancelled")
+        with self.assertRaisesRegex(engine.EngineError, "cancel the run that delegated to it"):
+            engine.check_counts({"runId": "run_1", "parent": {"runId": "run_0"}, "cost": None})
         run = e.execute(e.append(e.open("loop"), {"id": "a", "worker": "echo", "input": {}}))
         run = damage(e.finish(run, {}), lambda r: r["steps"]["a"].update(history=None))
         with self.assertRaisesRegex(engine.EngineError, "record is damaged"):

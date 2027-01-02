@@ -343,12 +343,13 @@ keeps its hold across a restart and expires after seven days, which fails the ta
 server checks every `orchestration.sweep_seconds` (an hour by default). `CancelTask`
 cancels a paused task at once and a working one before its next turn or step. A run whose
 passport changed while it was open, as when a deploy brings a new version, takes no further
-turn or step: its task fails.
+turn or step: its task fails, and says to start a new one.
 
 **Errors.** A failed task's status message says why: a budget, the policy, or what the model
 provider or an MCP or A2A server answered. An error of the server's own, such as a token it
 couldn't get, is named only by its type there and in the run record, and its text goes to
-the server's log.
+the server's log. So is one met while answering an A2A request, on a reviewer's server too,
+which gets `InternalError` (-32603), and one met while asking the reviewer.
 
 **Approvals.** Before a gated step pauses its task, the executor, not the model, asks the
 delegate named in `orchestration.reviewer` (Patricia) to review the action. The paused

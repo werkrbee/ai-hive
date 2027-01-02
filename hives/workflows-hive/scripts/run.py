@@ -190,6 +190,10 @@ class EngineError(Exception):
     """A plan, policy, input or command the engine refuses. The CLI prints it and exits 1."""
 
 
+class PassportChanged(EngineError):
+    """A run's next step or turn, refused since its passport has changed (passport_of)."""
+
+
 class ItemUnreadable(EngineError, ValueError):
     """A queue file that can't be read as an item. What decides on the queue stops at it, with
     its name, since it may hold a denial (items)."""
@@ -652,10 +656,19 @@ def add_cost(total, cost):
 
 def usable_cost(cost):
     """Whether a budget can count cost's usd and tokens: each a finite number that isn't
-    negative, tokens a whole one. One left out counts as 0."""
-    def number(v, kind):
-        return isinstance(v, kind) and not isinstance(v, bool) and 0 <= v <= sys.float_info.max
-    return isinstance(cost, dict) and number(cost.get("usd", 0), (int, float)) and number(cost.get("tokens", 0), int)
+    negative, tokens a whole one, also when written as 1200.0. One left out counts as 0."""
+    return isinstance(cost, dict) and usable(cost.get("usd", 0)) and usable(cost.get("tokens", 0)) \
+        and cost.get("tokens", 0) == int(cost.get("tokens", 0))
+
+
+def usable(figure):
+    """Whether figure is a finite number that isn't negative."""
+    return isinstance(figure, (int, float)) and not isinstance(figure, bool) and 0 <= figure <= sys.float_info.max
+
+
+def whole_tokens(cost):
+    """A usable cost with its tokens, if it has any, as an int."""
+    return dict(cost, tokens=int(cost["tokens"])) if "tokens" in cost else cost
 
 
 class UnusableCost(Exception):
@@ -669,7 +682,7 @@ def counted(result):
     if not usable_cost(cost):
         raise UnusableCost(f"it returned the cost {cost!r}; its usd must be a number and its tokens a whole "
                            "number, neither below 0")
-    return output, cost
+    return output, whole_tokens(cost)
 
 
 class OverBudget(Exception):
@@ -693,7 +706,7 @@ def charge_of(e):
     if isinstance(e, NotInvoked):
         return {"usd": 0.0, "tokens": 0}
     cost = getattr(e, "cost", None)
-    return dict(cost) if usable_cost(cost) and set(cost) == {"usd", "tokens"} else None
+    return whole_tokens(cost) if usable_cost(cost) and set(cost) == {"usd", "tokens"} else None
 
 
 class Interrupted(Exception):
@@ -774,13 +787,19 @@ def took_seconds(state):
 
 
 def check_counts(run):
-    """Refuse a run record whose costs, times or earlier attempts can't be read, as one edited by
-    hand may have: what the run spent and worked can't be counted from it."""
+    """Refuse a run record whose costs, times, budget or earlier attempts can't be read, as one
+    edited by hand may have: what the run spent and worked can't be counted from it, or held to
+    its budget."""
+    whose = "the run that delegated to it" if run.get("parent") else "the run"
+
     def refuse(what):
         raise EngineError(f"run {run.get('runId')}'s record is damaged: {what}, so what it spent and worked can't be "
-                          "counted; restore it from a copy, or cancel the run")
+                          f"counted; restore it from a copy, or cancel {whose}")
     if not usable_cost(run.get("cost")) or not {"usd", "tokens"} <= set(run["cost"]):
         refuse("its cost isn't usable")
+    budget = run.get("budget")
+    if budget is not None and not (isinstance(budget, dict) and all(usable(v) for v in budget.values())):
+        refuse("its budget isn't usable")
     for part, label in (("steps", "step"), ("turns", "turn")):
         for name, state in (run.get(part) or {}).items():
             if not isinstance(state, dict) or not isinstance(state.get("history", []), list):
@@ -790,7 +809,11 @@ def check_counts(run):
                     refuse(f"{label} {name} has an earlier attempt that isn't what the engine writes")
                 if attempt.get("cost") is not None and not usable_cost(attempt["cost"]):
                     refuse(f"{label} {name} has a cost that isn't usable")
-                if "seconds" in attempt and not usable_cost({"usd": attempt["seconds"]}):
+                try:
+                    timed = usable(took_seconds(attempt))
+                except (TypeError, ValueError):  # its timestamps, in a record from before steps were timed
+                    timed = False
+                if not timed:
                     refuse(f"{label} {name} has a time that isn't usable")
 
 
@@ -1110,9 +1133,9 @@ class Engine:
             return None
         passport, sha = load_passport(agent["passport"], self.passports_dir)
         if sha != agent["sha256"]:
-            raise EngineError(f"run {run['runId']} started under passport {agent['passport']} version "
-                              f"{agent['version']}, which has changed since (it is now version "
-                              f"{passport['version']}); a run keeps the passport it started under")
+            raise PassportChanged(f"run {run['runId']} started under passport {agent['passport']} version "
+                                  f"{agent['version']}, which has changed since (it is now version "
+                                  f"{passport['version']}); a run keeps the passport it started under")
         return passport
 
     def team_of(self, run):

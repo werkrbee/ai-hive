@@ -22,6 +22,9 @@ Reviewer.review are shared, so both bindings hold the same contract, budget, led
 ceiling.
 """
 import asyncio
+import contextlib
+import functools
+import inspect
 import json
 import logging
 import math
@@ -33,7 +36,7 @@ from a2a.helpers.proto_helpers import new_data_part, new_task_from_user_message,
 from a2a.server.agent_execution import AgentExecutor
 from a2a.server.request_handlers import DefaultRequestHandler
 from a2a.server.tasks import TaskUpdater
-from a2a.utils.errors import InvalidParamsError
+from a2a.utils.errors import A2AError, InternalError, InvalidParamsError
 from a2a.utils.input_mode_validator import validate_input_modes
 
 from . import contract, limits, telemetry
@@ -298,6 +301,41 @@ class Executor(AgentExecutor):
         await TaskUpdater(event_queue, context.task_id, context.context_id).cancel()
 
 
+def quiet(handler):
+    """A request handler class whose unexpected errors reach the caller by type only, with the
+    rest in the server's log. The A2A library would answer with an error's whole text."""
+    @contextlib.contextmanager
+    def typed(name):
+        try:
+            yield
+        except A2AError:
+            raise
+        except Exception as e:
+            log.exception("%s failed", name)
+            raise InternalError(message=f"{type(e).__name__}, which the server's log explains") from e
+
+    def wrap(name, method):
+        if inspect.isasyncgenfunction(inspect.unwrap(method)):
+            @functools.wraps(method)
+            async def wrapped(*args, **kwargs):
+                with typed(name):
+                    async with contextlib.aclosing(method(*args, **kwargs)) as events:
+                        async for event in events:
+                            yield event
+        else:
+            @functools.wraps(method)
+            async def wrapped(*args, **kwargs):
+                with typed(name):
+                    return await method(*args, **kwargs)
+        return wrapped
+
+    for name in dir(handler):
+        if name.startswith("on_"):
+            setattr(handler, name, wrap(name, getattr(handler, name)))
+    return handler
+
+
+@quiet
 class Handler(DefaultRequestHandler):
     """Refuses media types the card doesn't declare (ContentTypeNotSupportedError) and input
     that doesn't meet the contract (InvalidParamsError) before any task is created, and drops

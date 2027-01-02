@@ -553,6 +553,43 @@ class OrchestrateTest(unittest.TestCase):
                 if name != "the start":
                     self.assertNotIn("secret detail", json.dumps(self.record(task["id"])))
 
+    def test_a_request_the_server_fails_on_is_answered_with_the_errors_type_only(self):
+        for name, error in (("a path", PermissionError(13, "Permission denied", "/secret/runs/x.json")),
+                            ("a parser's text", json.JSONDecodeError("secret", "{", 0))):
+            with self.subTest(name), self.client(write_config(self.root), Scripted(call("lineup__send_message", self.BLAST))) as c:
+                task = self.paused(c)
+                e, asked = self.app.state.orchestrator.engine, self.request(task)
+                real = e.load
+
+                def unread(run_id):
+                    raise error
+                for method, ask in (("answer", lambda: self.answer(c, task, id=asked["id"], decision="approve", by="usr_1")),
+                                    ("cancel", lambda: self.rpc(c, "CancelTask", {"id": task["id"]}))):
+                    e.load = unread
+                    try:
+                        with self.assertLogs("hive_a2a", "ERROR") as logged:
+                            reply = ask()
+                    finally:
+                        e.load = real
+                    self.assertEqual((reply["error"]["code"], reply["error"]["message"]),
+                                     (-32603, f"{type(error).__name__}, which the server's log explains"), method)
+                    self.assertNotIn("secret", json.dumps(reply))
+                    self.assertIn("secret", "".join(logged.output))
+                self.assertEqual(self.rpc(c, "GetTask", {"id": "no-such-task"})["error"]["code"], -32001,
+                                 "an A2A error still reaches the caller as it is")
+
+    def test_a_task_whose_passport_changed_says_to_start_a_new_one(self):
+        with self.client(write_config(self.root), Scripted(call("lineup__send_message", self.BLAST), final())) as c:
+            task = self.paused(c)
+            e = self.app.state.orchestrator.engine
+            run = e.load(task["id"])
+            run["agent"]["sha256"] = "0" * 64  # as a deploy of another version leaves it
+            e.save(run)
+            self.answer(c, task, id=self.request(task)["id"], decision="approve", by="usr_7f3a")
+            done = self.wait(c, task["id"], until=("TASK_STATE_COMPLETED", "TASK_STATE_FAILED"))
+        self.assertEqual((done["status"]["state"], self.text(done)), ("TASK_STATE_FAILED", orchestrate.PASSPORT_CHANGED))
+        self.assertEqual(self.servers.sent("send_message"), [])
+
     def test_another_provider_error_isnt_retried(self):
         model = Scripted(ProviderError("scripted returned HTTP 500", status=500))
         with self.client(write_config(self.root), model) as c:
@@ -775,6 +812,27 @@ class OrchestrateTest(unittest.TestCase):
             done = self.wait(c, task["id"], until=("TASK_STATE_COMPLETED", "TASK_STATE_FAILED"))
         self.assertEqual(done["status"]["state"], "TASK_STATE_COMPLETED", self.text(done))
         self.assertEqual(len(self.servers.sent("send_message")), 1)
+
+    def test_a_review_that_fails_says_why_without_the_servers_own_text(self):
+        async def bad_token(scope):
+            if "patricia" in scope:
+                raise ValueError("secret detail from the credential chain")
+            return await fake_token(scope)
+
+        async def not_json(*args):
+            return "secret, not JSON", False
+
+        for name, tok, delegate, said in (("token", bad_token, None, "ValueError"),
+                                          ("answer", fake_token, not_json, "isn't JSON")):
+            model = Scripted(call("lineup__send_message", self.BLAST))
+            with self.subTest(name), self.client(write_config(self.root, reviewer="patricia"), model, token=tok) as c:
+                if delegate:
+                    self.app.state.orchestrator.network.delegate = delegate
+                task = self.paused(c)
+                review = self.request(task)["review"]
+                self.assertEqual(review["verdict"], "unreviewed")
+                self.assertIn(said, review["reason"])
+                self.assertNotIn("secret", json.dumps(task))
 
     def test_concurrent_publishes_ask_the_reviewer_once(self):
         async def slow(scope):  # so the second publish arrives while the first is still asking

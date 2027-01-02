@@ -103,7 +103,7 @@ from . import contract
 from .config import REPO_ROOT, _registrations
 from .ledger import measured
 from .providers import Completion, ProviderError, Result, Tool, ToolCall, User
-from .review import keep_metadata, read_input
+from .review import keep_metadata, quiet, read_input
 
 log = logging.getLogger("hive_a2a")
 
@@ -196,6 +196,10 @@ class TurnTimeout(TimeoutError):
 class ServerFault(Exception):
     """An error of the server's own, such as a token it couldn't get. The run's record, which
     its caller reads, keeps the error's type; its text is in the server's log only."""
+
+
+PASSPORT_CHANGED = ("The server's agent has changed since this task started, as when a new version is deployed, so "
+                    "the task can't go on. Start a new one.")
 
 
 def told(e):
@@ -592,7 +596,8 @@ class Orchestrator:
             return
         except Exception as e:  # nothing the loop raises should leave a run working
             log.exception("run %s stopped on an error", run_id)
-            await asyncio.to_thread(self._fail, run_id, f"The server failed: {told(e)}")
+            await asyncio.to_thread(self._fail, run_id, PASSPORT_CHANGED if isinstance(e, engine.PassportChanged)
+                                    else f"The server failed: {told(e)}")
         finally:
             self.drives.pop(run_id, None)
             self.claimed.discard(run_id)
@@ -985,8 +990,13 @@ class Orchestrator:
             try:
                 content, error = await self.network.delegate(
                     d, {"proposal": proposal, "context": context}, f"{run['runId']}:review:{p['id'][7:23]}")
-                verdict = None if error else json.loads(content)
-            except (McpError, ValueError) as e:
+                verdict = None
+                if not error:
+                    try:
+                        verdict = json.loads(content)
+                    except ValueError:
+                        content = "the reviewer's answer isn't JSON."
+            except McpError as e:
                 content, verdict = str(e), None
             except Exception as e:  # a token failure, say: unreviewed, never stuck, and no internals in the text
                 log.warning("reviewing %s failed: %r", run["runId"], e)
@@ -1248,6 +1258,7 @@ class Executor(AgentExecutor):
         await TaskUpdater(event_queue, context.task_id, context.context_id).cancel()
 
 
+@quiet
 class Handler(DefaultRequestHandler):
     """Refuses media types the card doesn't declare, a token without the role a method needs,
     input that doesn't meet the contract, and an answer that doesn't answer what its task
